@@ -4,3 +4,6 @@ test-results/
 playwright-report/
 allure-results/
 allure-report/
+pacts/
+.idea/
+.DS_Store

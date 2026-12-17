@@ -6,7 +6,7 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | --- | --- | --- |
 | OpenAPI / JSON Schema validation | `contracts/`, `tests/support/contract.ts` | ✅ v0.1 |
 | Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
-| Contract testing (Pact) | `tests/contract/` | ⏳ weeks 3-4 |
+| Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
 | Kafka / event-driven | `tests/events/` | ⏳ weeks 5-6 |
 | Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
 | Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |
@@ -27,6 +27,13 @@ npx playwright test            # starts the mock + the API, runs the tests
 docker compose up --build      # mock + API on http://localhost:3000
 docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
 ```
+
+## What v0.3 checks — contract testing (Pact)
+
+- `checkout-client` (consumer) records 5 interactions with `payments-api`: create payer, 400 without email, 422 key reused, read payer, 404 unknown payer. This writes `pacts/checkout-client-payments-api.json`.
+- The provider test replays that contract against the real `payments-api` (provider states seed data through `/__test/*` hooks, enabled only with `TEST_HOOKS=1`).
+- Proof it bites: renaming `providerUserId` in the API makes the provider verification fail (1 pact failure) while all functional tests still pass.
+- `npm run test:contract` runs consumer then provider (Playwright project dependencies). `docker compose --profile pact up` starts a local Pact Broker on :9292.
 
 ## What v0.2 checks
 

@@ -39,3 +39,12 @@ services:
     ports:
       - "9092:9092"
     profiles: ["kafka"]
+
+  pact-broker:
+    image: pactfoundation/pact-broker:latest
+    environment:
+      PACT_BROKER_DATABASE_ADAPTER: sqlite
+      PACT_BROKER_DATABASE_NAME: /tmp/pact_broker.sqlite
+    ports:
+      - "9292:9292"
+    profiles: ["pact"]

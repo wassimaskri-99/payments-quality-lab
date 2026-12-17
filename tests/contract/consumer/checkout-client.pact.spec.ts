@@ -1,0 +1,129 @@
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { PactV3, MatchersV3 } from '@pact-foundation/pact';
+import { PaymentsClient, PaymentsApiError } from '../../../services/checkout-client/src/client';
+
+// CONSUMER side: checkout-client says what it sends and the minimum it needs back.
+// Running these tests writes pacts/checkout-client-payments-api.json (the contract).
+const { like, regex, email, iso8601DateTimeWithMillis, string } = MatchersV3;
+
+const pact = new PactV3({
+  consumer: 'checkout-client',
+  provider: 'payments-api',
+  dir: path.resolve('pacts'),
+  logLevel: 'warn',
+});
+
+const KEY_FORMAT = '^[A-Za-z0-9_-]{16,64}$';
+const userBody = {
+  id: regex('^usr_[a-z0-9]{12}$', 'usr_0123456789ab'),
+  firstName: string('Wassim'),
+  lastName: string('Askri'),
+  email: email('wassim@example.com'),
+  providerUserId: string('user_m_01JMOCK0000000000000000001'),
+  createdAt: iso8601DateTimeWithMillis('2026-12-17T14:00:00.000Z'),
+};
+const errorBody = (code: string) => ({ code, message: string('explanation for humans') });
+
+test.describe.configure({ mode: 'serial' });
+
+test.describe('checkout-client -> payments-api (Pact consumer)', () => {
+  test('creates a payer', async () => {
+    pact
+      .given('Mangopay is available')
+      .uponReceiving('a request to create a payer')
+      .withRequest({
+        method: 'POST',
+        path: '/users',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': regex(KEY_FORMAT, '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e'),
+        },
+        body: { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
+      })
+      .willRespondWith({ status: 201, headers: { 'Content-Type': regex('application/json.*', 'application/json') }, body: userBody });
+
+    await pact.executeTest(async server => {
+      const client = new PaymentsClient(server.url);
+      const user = await client.createUser(
+        { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
+        '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e',
+      );
+      expect(user.id).toMatch(/^usr_/);
+      expect(user.providerUserId).toBeTruthy();
+    });
+  });
+
+  test('gets an invalid-request error it can show to the user', async () => {
+    pact
+      .uponReceiving('a request to create a payer without email')
+      .withRequest({
+        method: 'POST',
+        path: '/users',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': regex(KEY_FORMAT, '0b9d8c7e-6f5a-4b3c-9d2e-1f0a9b8c7d6e') },
+        body: { firstName: 'Wassim', lastName: 'Askri' },
+      })
+      .willRespondWith({ status: 400, body: errorBody('VALIDATION_ERROR') });
+
+    await pact.executeTest(async server => {
+      const client = new PaymentsClient(server.url);
+      const err = await client
+        .createUser({ firstName: 'Wassim', lastName: 'Askri' } as any, '0b9d8c7e-6f5a-4b3c-9d2e-1f0a9b8c7d6e')
+        .catch(e => e);
+      expect(err).toBeInstanceOf(PaymentsApiError);
+      expect(err.status).toBe(400);
+      expect(err.code).toBe('VALIDATION_ERROR');
+    });
+  });
+
+  test('is told when an idempotency key was reused for another payer', async () => {
+    pact
+      .given('idempotency key 11111111-2222-3333-4444-555555555555 was used for another payer')
+      .uponReceiving('a create request reusing that key with a different body')
+      .withRequest({
+        method: 'POST',
+        path: '/users',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': '11111111-2222-3333-4444-555555555555' },
+        body: { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
+      })
+      .willRespondWith({ status: 422, body: errorBody('IDEMPOTENCY_KEY_REUSED') });
+
+    await pact.executeTest(async server => {
+      const err = await new PaymentsClient(server.url)
+        .createUser({ firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' }, '11111111-2222-3333-4444-555555555555')
+        .catch(e => e);
+      expect(err.status).toBe(422);
+      expect(err.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    });
+  });
+
+  test('reads an existing payer', async () => {
+    pact
+      .given('a payer usr_0123456789ab exists')
+      .uponReceiving('a request for payer usr_0123456789ab')
+      .withRequest({ method: 'GET', path: '/users/usr_0123456789ab' })
+      .willRespondWith({ status: 200, body: { ...userBody, id: 'usr_0123456789ab' } });
+
+    await pact.executeTest(async server => {
+      const user = await new PaymentsClient(server.url).getUser('usr_0123456789ab');
+      expect(user.id).toBe('usr_0123456789ab');
+    });
+  });
+
+  test('gets 404 for an unknown payer', async () => {
+    pact
+      .given('no payer usr_000000000000 exists')
+      .uponReceiving('a request for an unknown payer')
+      .withRequest({ method: 'GET', path: '/users/usr_000000000000' })
+      .willRespondWith({ status: 404, body: errorBody('NOT_FOUND') });
+
+    await pact.executeTest(async server => {
+      const err = await new PaymentsClient(server.url).getUser('usr_000000000000').catch(e => e);
+      expect(err.status).toBe(404);
+      expect(err.code).toBe('NOT_FOUND');
+    });
+  });
+});
+
+// keep `like` imported for readers extending the contract
+void like;

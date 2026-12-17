@@ -9,12 +9,14 @@
     "test": "playwright test",
     "lint:contracts": "node scripts/check-contracts.mjs",
     "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
-    "test:resilience": "playwright test tests/resilience"
+    "test:resilience": "playwright test tests/resilience",
+    "test:contract": "playwright test --project=contract-provider"
   },
   "dependencies": {
     "fastify": "^5.2.0"
   },
   "devDependencies": {
+    "@pact-foundation/pact": "^17.1.4",
     "@playwright/test": "^1.49.0",
     "@stoplight/prism-cli": "^5.12.0",
     "@types/js-yaml": "^4.0.9",

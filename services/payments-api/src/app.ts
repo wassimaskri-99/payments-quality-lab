@@ -91,6 +91,15 @@ export function buildApp(cfg: ProviderConfig): FastifyInstance {
     },
   );
 
+  // Test hooks: only when TEST_HOOKS=1 (Pact provider states). Never enabled in a real deployment.
+  if (process.env.TEST_HOOKS === '1') {
+    app.post<{ Body: Omit<User, 'providerUserId' | 'createdAt'> }>('/__test/users', async (req, reply) => {
+      const user: User = { ...req.body, providerUserId: 'user_m_seeded', createdAt: new Date().toISOString() };
+      users.set(user.id, user);
+      return reply.code(201).send(user);
+    });
+  }
+
   app.get<{ Params: { id: string } }>('/users/:id', async (req, reply) => {
     const user = users.get(req.params.id);
     if (!user) return reply.code(404).send({ code: 'NOT_FOUND', message: `User ${req.params.id} not found` });

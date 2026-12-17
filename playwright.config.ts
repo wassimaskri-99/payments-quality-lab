@@ -10,6 +10,13 @@ export default defineConfig({
   workers: 1, // tests share the WireMock instance (stubs + request journal)
   reporter: [['list'], ['html', { open: 'never' }]],
   use: { baseURL: `http://127.0.0.1:${API_PORT}` },
+  projects: [
+    { name: 'api', testDir: 'tests/api' },
+    { name: 'resilience', testDir: 'tests/resilience' },
+    { name: 'contract-consumer', testDir: 'tests/contract/consumer' },
+    // the provider verifies the contract the consumer tests just wrote
+    { name: 'contract-provider', testDir: 'tests/contract/provider', dependencies: ['contract-consumer'] },
+  ],
   webServer: [
     ...(mode === 'mock'
       ? [
@@ -34,6 +41,7 @@ export default defineConfig({
         PROVIDER_TIMEOUT_MS: '800',
         PROVIDER_MAX_ATTEMPTS: '3',
         PROVIDER_BACKOFF_MS: '50',
+        TEST_HOOKS: '1',
       },
     },
   ],
