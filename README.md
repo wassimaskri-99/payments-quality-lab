@@ -26,11 +26,18 @@ tests/
   integration/          api/ · resilience/ (WireMock faults) · events/ (webhook -> bus)
   contract/             Pact consumer + provider verification
   e2e/                  Kafka end to end (runs when KAFKA_BROKERS is set)
+  smoke/                smoke suite run against every deployed environment (TARGET_URL)
   postman/              Postman collection + environment (Newman in CI)
   karate/               Karate (Gherkin) API tests, Maven project
   support/              shared helpers (contract validation, WireMock admin, event helpers)
-docs/                   architecture.md · adr/ · prompts/
+config/env/             test.env · preprod.env · prod.env (non-secret settings per environment)
+scripts/                setup-github.sh (branches, environments, protections)
+docs/                   architecture.md · git-workflow.md · adr/ · prompts/
 ```
+
+## Environments: test, preprod, prod
+
+`develop` → **test** · `release/x.y` → **preprod** · tag `vX.Y.Z` on `main` → **prod** (manual approval). Same pipeline and images; settings in `config/env/`. Smoke tests (`tests/smoke`, `--project=smoke`) run against every deployed environment through `TARGET_URL`. Details: [`docs/git-workflow.md`](docs/git-workflow.md). One-time set-up: `bash scripts/setup-github.sh`.
 
 ## Architecture & quality gates
 

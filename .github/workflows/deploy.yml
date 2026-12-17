@@ -1,0 +1,132 @@
+name: deploy
+# One pipeline, three environments, chosen by the Git ref:
+#   develop        -> test     (automatic)
+#   release/x.y    -> preprod  (automatic, release candidate)
+#   tag vX.Y.Z     -> prod     (manual approval in GitHub Environments)
+# Each run: quality gates + full suite (ci.yml) -> build & push images -> deploy the stack with
+# config/env/<env>.env -> run that environment's test level against the deployed API.
+on:
+  push:
+    branches: [develop, 'release/**']
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  target:
+    name: pick environment
+    runs-on: ubuntu-latest
+    outputs:
+      env: ${{ steps.pick.outputs.env }}
+    steps:
+      - id: pick
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/develop)    echo "env=test"    >> "$GITHUB_OUTPUT" ;;
+            refs/heads/release/*)  echo "env=preprod" >> "$GITHUB_OUTPUT" ;;
+            refs/tags/v*)          echo "env=prod"    >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::no environment for $GITHUB_REF"; exit 1 ;;
+          esac
+
+  quality:
+    name: quality gates + full suite
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build & push images
+    needs: [target, quality]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push payments-api and ledger-worker
+        env:
+          ENV_NAME: ${{ needs.target.outputs.env }}
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          for svc in payments-api ledger-worker; do
+            IMAGE=ghcr.io/$OWNER/pql-$svc
+            docker build -f services/$svc/Dockerfile -t $IMAGE:${GITHUB_SHA::7} -t $IMAGE:$ENV_NAME .
+            [ "$GITHUB_REF_TYPE" = "tag" ] && docker tag $IMAGE:$ENV_NAME $IMAGE:$GITHUB_REF_NAME
+            docker push --all-tags $IMAGE
+          done
+
+  deploy:
+    name: deploy + verify (${{ needs.target.outputs.env }})
+    needs: [target, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.target.outputs.env }}
+    env:
+      ENV_NAME: ${{ needs.target.outputs.env }}
+      TARGET_URL: http://127.0.0.1:3000
+      PACT_DO_NOT_TRACK: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: npm ci
+
+      - name: Provider mode (sandbox only when its keys exist)
+        env:
+          HAS_KEYS: ${{ secrets.MANGOPAY_CLIENT_ID != '' && secrets.MANGOPAY_API_KEY != '' }}
+        run: |
+          if grep -q '^PROVIDER_MODE=sandbox' config/env/$ENV_NAME.env && [ "$HAS_KEYS" != "true" ]; then
+            echo "::warning::$ENV_NAME has no Mangopay sandbox keys: deployed with the mock provider"
+            echo "PROVIDER_MODE=mock" >> "$GITHUB_ENV"
+            echo "MANGOPAY_BASE_URL=http://mangopay-mock:4010" >> "$GITHUB_ENV"
+          fi
+
+      - name: Deploy the stack (config/env/${{ needs.target.outputs.env }}.env)
+        env:
+          MANGOPAY_CLIENT_ID: ${{ secrets.MANGOPAY_CLIENT_ID }}
+          MANGOPAY_API_KEY: ${{ secrets.MANGOPAY_API_KEY }}
+        run: |
+          docker compose --env-file config/env/$ENV_NAME.env --profile kafka up -d --build
+          npx wait-on -t 120000 http://127.0.0.1:3000/health http://127.0.0.1:3100/health
+          curl -s http://127.0.0.1:3000/health
+
+      - name: Smoke tests (every environment)
+        run: npx playwright test --project=smoke
+
+      - name: Regression - API, events, Postman (test only)
+        if: env.ENV_NAME == 'test'
+        run: |
+          npx playwright test --project=api --project=events
+          npm run test:postman -- --env-var baseUrl=$TARGET_URL
+
+      - name: Acceptance - Postman + Karate (preprod only)
+        if: env.ENV_NAME == 'preprod'
+        run: |
+          npm run test:postman -- --env-var baseUrl=$TARGET_URL
+          mvn -B -f tests/karate/pom.xml test -DbaseUrl=$TARGET_URL
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose --profile kafka logs --no-color --tail 200
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ needs.target.outputs.env }}-reports
+          path: |
+            playwright-report
+            reports
+            tests/karate/target/karate-reports

@@ -1,7 +1,11 @@
 name: ci
+# Quality gates + full test suite. Runs on every feature/fix branch and pull request,
+# and is reused by deploy.yml before anything is deployed to test / preprod / prod.
 on:
   push:
+    branches-ignore: [develop, 'release/**']
   pull_request:
+  workflow_call:
 jobs:
   api-contract:
     runs-on: ubuntu-latest

@@ -3,6 +3,8 @@ import { defineConfig } from '@playwright/test';
 const API_PORT = Number(process.env.PORT ?? 3000);
 const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
+// TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
+const target = process.env.TARGET_URL;
 
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020) -> Prism (Mangopay mock, :4010)
 export default defineConfig({
@@ -10,9 +12,10 @@ export default defineConfig({
   globalSetup: './tests/support/global-setup.ts',
   workers: 1, // tests share the WireMock instance (stubs + request journal)
   reporter: [['list'], ['html', { open: 'never' }]],
-  use: { baseURL: `http://127.0.0.1:${API_PORT}` },
+  use: { baseURL: target ?? `http://127.0.0.1:${API_PORT}` },
   projects: [
     { name: 'unit', testDir: 'tests/unit' },
+    { name: 'smoke', testDir: 'tests/smoke' },
     { name: 'api', testDir: 'tests/integration/api' },
     { name: 'resilience', testDir: 'tests/integration/resilience' },
     { name: 'events', testDir: 'tests/integration/events' },
@@ -21,36 +24,45 @@ export default defineConfig({
     // the provider verifies the contract the consumer tests just wrote
     { name: 'contract-provider', testDir: 'tests/contract/provider', dependencies: ['contract-consumer'] },
   ],
-  webServer: [
-    ...(mode === 'mock'
-      ? [
-          { command: 'npm run mock', port: 4010, reuseExistingServer: true, timeout: 60_000 },
-          {
-            command: 'npm run wiremock',
-            url: 'http://127.0.0.1:4020/__admin/mappings',
-            reuseExistingServer: true,
-            timeout: 90_000,
+  webServer: target
+    ? []
+    : [
+        ...(mode === 'mock'
+          ? [
+              { command: 'npm run mock', port: 4010, reuseExistingServer: true, timeout: 60_000 },
+              {
+                command: 'npm run wiremock',
+                url: 'http://127.0.0.1:4020/__admin/mappings',
+                reuseExistingServer: true,
+                timeout: 90_000,
+              },
+            ]
+          : []),
+        ...(kafka
+          ? [
+              {
+                command: 'npm run worker',
+                url: 'http://127.0.0.1:3100/health',
+                reuseExistingServer: true,
+                timeout: 90_000,
+              },
+            ]
+          : []),
+        {
+          command: 'npm run api',
+          url: `http://127.0.0.1:${API_PORT}/health`,
+          reuseExistingServer: true,
+          timeout: 60_000,
+          env: {
+            LOG: 'off',
+            PROVIDER_MODE: mode,
+            ...(mode === 'mock' ? { MANGOPAY_BASE_URL: 'http://127.0.0.1:4020' } : {}),
+            PROVIDER_TIMEOUT_MS: '800',
+            PROVIDER_MAX_ATTEMPTS: '3',
+            PROVIDER_BACKOFF_MS: '50',
+            TEST_HOOKS: '1',
+            ...(kafka ? { KAFKA_BROKERS: kafka } : {}),
           },
-        ]
-      : []),
-    ...(kafka
-      ? [{ command: 'npm run worker', url: 'http://127.0.0.1:3100/health', reuseExistingServer: true, timeout: 90_000 }]
-      : []),
-    {
-      command: 'npm run api',
-      url: `http://127.0.0.1:${API_PORT}/health`,
-      reuseExistingServer: true,
-      timeout: 60_000,
-      env: {
-        LOG: 'off',
-        PROVIDER_MODE: mode,
-        ...(mode === 'mock' ? { MANGOPAY_BASE_URL: 'http://127.0.0.1:4020' } : {}),
-        PROVIDER_TIMEOUT_MS: '800',
-        PROVIDER_MAX_ATTEMPTS: '3',
-        PROVIDER_BACKOFF_MS: '50',
-        TEST_HOOKS: '1',
-        ...(kafka ? { KAFKA_BROKERS: kafka } : {}),
-      },
-    },
-  ],
+        },
+      ],
 });

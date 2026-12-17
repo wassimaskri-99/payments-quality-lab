@@ -5,7 +5,7 @@ import { resetWireMock } from '@support/wiremock';
 
 test.describe('Users API — contract checks', () => {
   test.beforeEach(async () => {
-    if ((process.env.PROVIDER_MODE ?? 'mock') === 'mock') await resetWireMock();
+    if (!process.env.TARGET_URL && (process.env.PROVIDER_MODE ?? 'mock') === 'mock') await resetWireMock();
   });
 
   test('health answers and matches the contract', async ({ request }) => {
