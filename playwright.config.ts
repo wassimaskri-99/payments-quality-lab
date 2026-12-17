@@ -1,6 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-const API_PORT = Number(process.env.PORT ?? 3000);
+// 3300, not 3000: docker compose publishes its API on 3000, and `reuseExistingServer` would silently
+// run the tests against it (no test hooks, no WireMock) instead of the API started below
+const API_PORT = Number(process.env.PORT ?? 3300);
 const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 // TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
@@ -60,6 +62,7 @@ export default defineConfig({
           timeout: 60_000,
           gracefulShutdown,
           env: {
+            PORT: String(API_PORT),
             LOG: 'off',
             PROVIDER_MODE: mode,
             ...(mode === 'mock' ? { MANGOPAY_BASE_URL: 'http://127.0.0.1:4020' } : {}),

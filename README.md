@@ -58,11 +58,13 @@ Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architectur
 
 ```bash
 npm install
-npx playwright test            # starts the mock + the API, runs the tests
+npx playwright test            # starts the mock + its own API on :3300 (PORT to change it), runs the tests
 # or with Docker
 docker compose up --build      # mock + API on http://localhost:3000
 docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
 ```
+
+Playwright uses its own port (3300) so it never reuses a docker compose API on 3000 by mistake: that one runs without test hooks and without WireMock. Postman and Karate keep targeting :3000 (`npm run api` or docker compose).
 
 ## Postman / Newman
 
