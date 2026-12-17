@@ -6,16 +6,12 @@ import { AjvEventValidator } from '../infrastructure/ajv-event-validator.js';
 import { KafkaDeadLetterPublisher } from '../infrastructure/kafka/kafka-dead-letter-publisher.js';
 import { KafkaRuntime } from '../infrastructure/kafka/kafka-runtime.js';
 import { startLedgerView } from '../interface/http/ledger-view.js';
+import { loadWorkerConfig } from './config.js';
 
 // Composition root of ledger-worker.
-const env = process.env;
-const settings = {
-  brokers: (env['KAFKA_BROKERS'] ?? 'localhost:9092').split(','),
-  topic: env['KAFKA_TOPIC'] ?? 'payments.events',
-  group: env['KAFKA_GROUP'] ?? 'ledger-worker',
-};
-const port = Number(env['WORKER_PORT'] ?? 3100);
-const host = env['WORKER_HOST'] ?? '127.0.0.1';
+const cfg = loadWorkerConfig();
+const settings = cfg.kafka;
+const { port, host } = cfg;
 const schemaPath = resolve(__dirname, '../../../../contracts/events/payment-event.schema.json');
 
 const ledger = new Ledger();

@@ -67,6 +67,18 @@ function providerConfig(env: Env): ProviderConfig {
   };
 }
 
+// Kafka topic names allow [a-zA-Z0-9._-]; 40 characters leave room for the topic and its ".dlq" (max 249)
+const TOPIC_PREFIX = /^[a-zA-Z0-9._-]{0,40}$/;
+
+/** KAFKA_TOPIC_PREFIX: two runs sharing one broker (parallel lanes, see docs/parallel) never read each other's events. */
+function topicPrefix(env: Env): string {
+  const prefix = env['KAFKA_TOPIC_PREFIX'] ?? '';
+  if (!TOPIC_PREFIX.test(prefix)) {
+    throw new Error(`KAFKA_TOPIC_PREFIX must match ${TOPIC_PREFIX.source}, got "${prefix}"`);
+  }
+  return prefix;
+}
+
 function kafkaConfig(env: Env): KafkaConfig | undefined {
   const brokers = (env['KAFKA_BROKERS'] ?? '')
     .split(',')
@@ -75,7 +87,7 @@ function kafkaConfig(env: Env): KafkaConfig | undefined {
   if (brokers.length === 0) return undefined;
   return {
     brokers,
-    topic: env['KAFKA_TOPIC'] ?? 'payments.events',
+    topic: topicPrefix(env) + (env['KAFKA_TOPIC'] ?? 'payments.events'),
     publishTimeoutMs: int(env, 'KAFKA_PUBLISH_TIMEOUT_MS', 1500, 100, 30_000),
   };
 }

@@ -9,7 +9,7 @@
     "lint": "eslint . && prettier --check \"services/**/*.ts\" \"tests/**/*.ts\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
     "lint:arch": "depcruise services --config .dependency-cruiser.cjs",
     "lint:contracts": "node scripts/check-contracts.mjs",
-    "mock": "prism mock contracts/mangopay-subset.yaml -p 4010 -h 127.0.0.1",
+    "mock": "prism mock contracts/mangopay-subset.yaml -p ${PRISM_PORT:-4010} -h 127.0.0.1",
     "test": "playwright test",
     "test:contract": "playwright test --project=contract-provider",
     "test:coverage": "c8 playwright test",
@@ -22,7 +22,7 @@
     "test:unit": "playwright test --project=unit",
     "typecheck": "tsc -p .",
     "verify": "npm run typecheck && npm run lint && npm run lint:arch && npm run lint:contracts && playwright test",
-    "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
+    "wiremock": "wiremock --root-dir mocks/wiremock --port ${WIREMOCK_PORT:-4020} --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:${PRISM_PORT:-4010} --disable-banner",
     "worker": "tsx services/ledger-worker/src/main/worker.ts"
   },
   "dependencies": {

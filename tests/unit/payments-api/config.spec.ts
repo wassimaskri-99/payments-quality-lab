@@ -27,6 +27,19 @@ test.describe('main/config (unit)', () => {
     });
   }
 
+  test('KAFKA_TOPIC_PREFIX isolates the topic of a parallel run', () => {
+    expect(loadConfig({ KAFKA_BROKERS: 'a:9092' }).kafka?.topic).toBe('payments.events');
+    expect(loadConfig({ KAFKA_BROKERS: 'a:9092', KAFKA_TOPIC_PREFIX: 'lane1.' }).kafka?.topic).toBe(
+      'lane1.payments.events',
+    );
+  });
+
+  for (const prefix of ['lane 1.', 'lane/1.', 'é.', 'x'.repeat(41)]) {
+    test(`refuses KAFKA_TOPIC_PREFIX="${prefix.slice(0, 12)}" (not a legal Kafka topic part)`, () => {
+      expect(() => loadConfig({ KAFKA_BROKERS: 'a:9092', KAFKA_TOPIC_PREFIX: prefix })).toThrow(/KAFKA_TOPIC_PREFIX/);
+    });
+  }
+
   test('KAFKA_BROKERS is trimmed and enables Kafka', () => {
     expect(loadConfig({ KAFKA_BROKERS: ' a:9092 , b:9092 ,' }).kafka?.brokers).toEqual(['a:9092', 'b:9092']);
   });
