@@ -9,7 +9,11 @@ const API = `http://127.0.0.1:${process.env.PORT ?? 3000}`;
 const PACT_FILE = path.resolve('pacts/checkout-client-payments-api.json');
 
 const post = (p: string, body: object, headers: Record<string, string> = {}) =>
-  fetch(`${API}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  fetch(`${API}${p}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
 
 test('payments-api honours the checkout-client contract', async () => {
   test.setTimeout(60_000);

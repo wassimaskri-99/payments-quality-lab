@@ -26,7 +26,10 @@ jobs:
             sleep 2
           done
       - run: npm ci
-      - run: npx tsc -p .
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Architecture rules (dependency-cruiser)
+        run: npm run lint:arch
       - run: npx playwright test
         env:
           PROVIDER_MODE: mock

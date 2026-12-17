@@ -13,6 +13,11 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | Performance (k6 + JMeter) | `perf/` | ⏳ week 10 |
 | AI-assisted testing | `docs/AI-WORKFLOW.md` | ⏳ week 11 |
 
+## Architecture & quality gates
+
+Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
+`npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + all tests. CI runs the same gates.
+
 ## Two provider modes
 
 - **mock** (default, CI): a local Mangopay mock served by Prism from `contracts/mangopay-subset.yaml`. No keys needed.

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { PactV3, MatchersV3 } from '@pact-foundation/pact';
-import { PaymentsClient, PaymentsApiError } from '../../../services/checkout-client/src/client';
+import { PaymentsClient, PaymentsApiError, type CreateUserInput } from '../../../services/checkout-client/src/client';
 
 // CONSUMER side: checkout-client says what it sends and the minimum it needs back.
 // Running these tests writes pacts/checkout-client-payments-api.json (the contract).
@@ -41,7 +41,11 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
         },
         body: { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
       })
-      .willRespondWith({ status: 201, headers: { 'Content-Type': regex('application/json.*', 'application/json') }, body: userBody });
+      .willRespondWith({
+        status: 201,
+        headers: { 'Content-Type': regex('application/json.*', 'application/json') },
+        body: userBody,
+      });
 
     await pact.executeTest(async server => {
       const client = new PaymentsClient(server.url);
@@ -60,7 +64,10 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
       .withRequest({
         method: 'POST',
         path: '/users',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': regex(KEY_FORMAT, '0b9d8c7e-6f5a-4b3c-9d2e-1f0a9b8c7d6e') },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': regex(KEY_FORMAT, '0b9d8c7e-6f5a-4b3c-9d2e-1f0a9b8c7d6e'),
+        },
         body: { firstName: 'Wassim', lastName: 'Askri' },
       })
       .willRespondWith({ status: 400, body: errorBody('VALIDATION_ERROR') });
@@ -68,7 +75,10 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
     await pact.executeTest(async server => {
       const client = new PaymentsClient(server.url);
       const err = await client
-        .createUser({ firstName: 'Wassim', lastName: 'Askri' } as any, '0b9d8c7e-6f5a-4b3c-9d2e-1f0a9b8c7d6e')
+        .createUser(
+          { firstName: 'Wassim', lastName: 'Askri' } as unknown as CreateUserInput,
+          '0b9d8c7e-6f5a-4b3c-9d2e-1f0a9b8c7d6e',
+        )
         .catch(e => e);
       expect(err).toBeInstanceOf(PaymentsApiError);
       expect(err.status).toBe(400);
@@ -90,7 +100,10 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
 
     await pact.executeTest(async server => {
       const err = await new PaymentsClient(server.url)
-        .createUser({ firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' }, '11111111-2222-3333-4444-555555555555')
+        .createUser(
+          { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
+          '11111111-2222-3333-4444-555555555555',
+        )
         .catch(e => e);
       expect(err.status).toBe(422);
       expect(err.code).toBe('IDEMPOTENCY_KEY_REUSED');

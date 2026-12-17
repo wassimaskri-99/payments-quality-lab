@@ -20,7 +20,11 @@ export async function resetWireMock() {
 }
 
 export async function stub(mapping: object) {
-  await admin('/mappings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapping) });
+  await admin('/mappings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(mapping),
+  });
 }
 
 /** Requests that reached the Mangopay "create natural user" endpoint, oldest first. */
@@ -65,6 +69,5 @@ export const faults = {
     stub({ priority: 1, request: onUsers(), response: { proxyBaseUrl: PRISM, fixedDelayMilliseconds: ms } }),
 
   /** The connection is dropped without any HTTP answer. */
-  connectionReset: () =>
-    stub({ priority: 1, request: onUsers(), response: { fault: 'CONNECTION_RESET_BY_PEER' } }),
+  connectionReset: () => stub({ priority: 1, request: onUsers(), response: { fault: 'CONNECTION_RESET_BY_PEER' } }),
 };

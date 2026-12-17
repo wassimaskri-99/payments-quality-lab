@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '@playwright/test';
 import { validateAgainst } from '../support/contract';
 import { eventSchemaErrors, hookUrl, newResourceId } from '../support/events';
 
@@ -14,10 +14,17 @@ test.describe('Mangopay webhook -> payments.events', () => {
     await request.put('/__test/event-bus', { data: { down: false } });
   });
 
-  const published = async (request: any, resourceId: string) =>
-    ((await (await request.get('/__test/published')).json()) as any[]).filter(e => e.key === resourceId);
+  interface Published {
+    key: string;
+    topic: string;
+    value: { type: string; eventId: string } & Record<string, unknown>;
+  }
+  const published = async (request: APIRequestContext, resourceId: string) =>
+    ((await (await request.get('/__test/published')).json()) as Published[]).filter(e => e.key === resourceId);
 
-  test('a payin-succeeded notification is published once, keyed by resource, matching the event schema', async ({ request }) => {
+  test('a payin-succeeded notification is published once, keyed by resource, matching the event schema', async ({
+    request,
+  }) => {
     const rid = newResourceId();
     const res = await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE }));
     expect(res.status()).toBe(200);
@@ -26,9 +33,10 @@ test.describe('Mangopay webhook -> payments.events', () => {
 
     const events = await published(request, rid);
     expect(events).toHaveLength(1);
-    expect(events[0].topic).toBe('payments.events');
-    expect(eventSchemaErrors(events[0].value)).toEqual([]);
-    expect(events[0].value).toMatchObject({
+    const [event] = events;
+    expect(event!.topic).toBe('payments.events');
+    expect(eventSchemaErrors(event!.value)).toEqual([]);
+    expect(event!.value).toMatchObject({
       type: 'PAYIN_NORMAL_SUCCEEDED',
       resourceId: rid,
       occurredAt: '2025-12-17T14:00:00.000Z',
@@ -36,7 +44,9 @@ test.describe('Mangopay webhook -> payments.events', () => {
     });
   });
 
-  test('Mangopay retries the same notification: second call is acknowledged as duplicate, nothing new published', async ({ request }) => {
+  test('Mangopay retries the same notification: second call is acknowledged as duplicate, nothing new published', async ({
+    request,
+  }) => {
     const rid = newResourceId();
     const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
     await request.get(url);
@@ -70,14 +80,16 @@ test.describe('Mangopay webhook -> payments.events', () => {
     ['lower-case EventType', { EventType: 'payin_normal_succeeded', RessourceId: 'payin_1', Date: DATE }],
   ] as const) {
     test(`rejects ${label} with 400 and publishes nothing`, async ({ request }) => {
-      const res = await request.get(hookUrl(params as any));
+      const res = await request.get(hookUrl(params));
       expect(res.status()).toBe(400);
       expect(validateAgainst('Error', await res.json())).toEqual([]);
       expect(await (await request.get('/__test/published')).json()).toEqual([]);
     });
   }
 
-  test('event bus down: 503 so Mangopay retries; the retry after recovery is published (not lost as "duplicate")', async ({ request }) => {
+  test('event bus down: 503 so Mangopay retries; the retry after recovery is published (not lost as "duplicate")', async ({
+    request,
+  }) => {
     const rid = newResourceId();
     const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
 
@@ -95,7 +107,9 @@ test.describe('Mangopay webhook -> payments.events', () => {
 
   test('answers well under the 2 s Mangopay limit', async ({ request }) => {
     const started = Date.now();
-    const res = await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: newResourceId(), Date: DATE }));
+    const res = await request.get(
+      hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: newResourceId(), Date: DATE }),
+    );
     expect(res.status()).toBe(200);
     expect(Date.now() - started).toBeLessThan(2000);
   });

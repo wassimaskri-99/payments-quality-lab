@@ -1,0 +1,8 @@
+node_modules
+karate/target
+playwright-report
+test-results
+reports
+pacts
+package-lock.json
+postman

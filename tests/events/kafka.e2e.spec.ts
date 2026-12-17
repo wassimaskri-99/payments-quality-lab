@@ -9,7 +9,8 @@ test.skip(!KAFKA_BROKERS, 'KAFKA_BROKERS not set: no broker to test against');
 const TOPIC = 'payments.events';
 const DLQ = 'payments.events.dlq';
 const DATE = 1765980000;
-const kafka = () => new Kafka({ clientId: 'e2e-tests', brokers: KAFKA_BROKERS!.split(','), logLevel: logLevel.NOTHING });
+const kafka = () =>
+  new Kafka({ clientId: 'e2e-tests', brokers: KAFKA_BROKERS!.split(','), logLevel: logLevel.NOTHING });
 
 /** Reads a topic from the beginning with a throw-away group and returns the messages matching `keep`. */
 async function readTopic(topic: string, keep: (key: string) => boolean, expected: number, timeoutMs = 15_000) {
@@ -23,7 +24,9 @@ async function readTopic(topic: string, keep: (key: string) => boolean, expected
       eachMessage: async ({ message, partition }) => {
         const key = message.key?.toString() ?? '';
         if (!keep(key)) return;
-        const headers = Object.fromEntries(Object.entries(message.headers ?? {}).map(([k, v]) => [k, v?.toString() ?? '']));
+        const headers = Object.fromEntries(
+          Object.entries(message.headers ?? {}).map(([k, v]) => [k, v?.toString() ?? '']),
+        );
         found.push({ key, value: message.value?.toString() ?? '', headers, partition });
         if (found.length >= expected) {
           clearTimeout(timer);
@@ -36,19 +39,23 @@ async function readTopic(topic: string, keep: (key: string) => boolean, expected
   return found;
 }
 
-const ledger = async (resourceId: string) => (await fetch(`${WORKER}/entries?resourceId=${resourceId}`)).json() as Promise<any[]>;
+const ledger = async (resourceId: string) =>
+  (await fetch(`${WORKER}/entries?resourceId=${resourceId}`)).json() as Promise<{ type: string; partition: number }[]>;
 
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Kafka end to end (Redpanda)', () => {
   test('webhook -> one message on payments.events, key = resourceId, value matches the schema', async ({ request }) => {
     const rid = newResourceId();
-    expect((await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE }))).status()).toBe(200);
+    expect(
+      (await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE }))).status(),
+    ).toBe(200);
 
     const messages = await readTopic(TOPIC, k => k === rid, 1);
     expect(messages).toHaveLength(1);
-    expect(eventSchemaErrors(JSON.parse(messages[0].value))).toEqual([]);
-    expect(messages[0].headers['content-type']).toBe('application/json');
+    const [message] = messages;
+    expect(eventSchemaErrors(JSON.parse(message!.value))).toEqual([]);
+    expect(message!.headers['content-type']).toBe('application/json');
   });
 
   test('ledger-worker records the payment once, even when Mangopay sends it twice', async ({ request }) => {
@@ -72,11 +79,19 @@ test.describe('Kafka end to end (Redpanda)', () => {
     const producer = kafka().producer();
     await producer.connect();
     const before = await (await fetch(`${WORKER}/stats`)).json();
-    await producer.send({ topic: TOPIC, messages: [{ key: rid, value: JSON.stringify(event) }, { key: rid, value: JSON.stringify(event) }] });
+    await producer.send({
+      topic: TOPIC,
+      messages: [
+        { key: rid, value: JSON.stringify(event) },
+        { key: rid, value: JSON.stringify(event) },
+      ],
+    });
     await producer.disconnect();
 
     await expect.poll(() => ledger(rid), { timeout: 15_000 }).toHaveLength(1);
-    await expect.poll(async () => (await (await fetch(`${WORKER}/stats`)).json()).duplicates, { timeout: 15_000 }).toBeGreaterThan(before.duplicates);
+    await expect
+      .poll(async () => (await (await fetch(`${WORKER}/stats`)).json()).duplicates, { timeout: 15_000 })
+      .toBeGreaterThan(before.duplicates);
   });
 
   test('a poison message goes to the DLQ with the reason, and the worker keeps processing', async ({ request }) => {
@@ -88,8 +103,9 @@ test.describe('Kafka end to end (Redpanda)', () => {
 
     const dead = await readTopic(DLQ, k => k === poisonKey, 1);
     expect(dead).toHaveLength(1);
-    expect(dead[0].headers.error).toContain('invalid JSON');
-    expect(dead[0].headers['original-topic']).toBe(TOPIC);
+    const [deadLetter] = dead;
+    expect(deadLetter!.headers['error']).toContain('invalid JSON');
+    expect(deadLetter!.headers['original-topic']).toBe(TOPIC);
 
     // the worker is not stuck behind the poison message
     const rid = newResourceId();
@@ -97,7 +113,9 @@ test.describe('Kafka end to end (Redpanda)', () => {
     await expect.poll(() => ledger(rid), { timeout: 15_000 }).toHaveLength(1);
   });
 
-  test('events of one payment are processed in the order Mangopay sent them (same key = same partition)', async ({ request }) => {
+  test('events of one payment are processed in the order Mangopay sent them (same key = same partition)', async ({
+    request,
+  }) => {
     const rid = newResourceId();
     const types = ['PAYIN_NORMAL_CREATED', 'PAYIN_NORMAL_SUCCEEDED', 'PAYIN_REFUND_SUCCEEDED'];
     for (const [i, type] of types.entries()) {

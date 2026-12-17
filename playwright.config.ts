@@ -12,6 +12,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: { baseURL: `http://127.0.0.1:${API_PORT}` },
   projects: [
+    { name: 'unit', testDir: 'tests/unit' },
     { name: 'api', testDir: 'tests/api' },
     { name: 'resilience', testDir: 'tests/resilience' },
     { name: 'events', testDir: 'tests/events' },

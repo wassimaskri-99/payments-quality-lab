@@ -6,9 +6,22 @@
   "additionalProperties": false,
   "required": ["eventId", "type", "resourceId", "occurredAt", "receivedAt", "source"],
   "properties": {
-    "eventId": { "type": "string", "pattern": "^evt_[a-f0-9]{24}$", "description": "Stable hash of type + resourceId + occurredAt: the same webhook always gives the same eventId" },
-    "type": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,63}$", "description": "Mangopay EventType, e.g. PAYIN_NORMAL_SUCCEEDED" },
-    "resourceId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Mangopay RessourceId; also the Kafka message key (ordering per resource)" },
+    "eventId": {
+      "type": "string",
+      "pattern": "^evt_[a-f0-9]{24}$",
+      "description": "Stable hash of type + resourceId + occurredAt: the same webhook always gives the same eventId"
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{2,63}$",
+      "description": "Mangopay EventType, e.g. PAYIN_NORMAL_SUCCEEDED"
+    },
+    "resourceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Mangopay RessourceId; also the Kafka message key (ordering per resource)"
+    },
     "occurredAt": { "type": "string", "format": "date-time" },
     "receivedAt": { "type": "string", "format": "date-time" },
     "source": { "type": "string", "enum": ["mangopay-webhook"] }

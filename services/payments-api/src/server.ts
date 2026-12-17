@@ -1,12 +1,21 @@
 import { buildApp } from './app.js';
-import { loadProviderConfig } from './mangopay.js';
+import { loadConfig } from './config.js';
 
-const cfg = loadProviderConfig();
+const cfg = loadConfig();
 const app = buildApp(cfg);
-const port = Number(process.env.PORT ?? 3000);
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => void app.close().then(() => process.exit(0)));
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => void app.close().then(() => process.exit(0)));
+}
 
-app.listen({ port, host: process.env.HOST ?? '127.0.0.1' }).then(() => {
-  app.log.info(`payments-api on :${port} (provider mode: ${cfg.mode}, base: ${cfg.baseUrl})`);
-});
+app
+  .listen({ port: cfg.port, host: cfg.host })
+  .then(() =>
+    app.log.info(
+      `payments-api on :${cfg.port} (provider: ${cfg.provider.mode}, events: ${cfg.kafka ? 'kafka' : 'memory'})`,
+    ),
+  )
+  .catch(err => {
+    app.log.error(err);
+    process.exit(1);
+  });

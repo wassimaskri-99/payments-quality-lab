@@ -1,11 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '@playwright/test';
 import { validateAgainst } from '../support/contract';
 import { newKey } from '../support/keys';
 import { faults, resetWireMock, userCalls } from '../support/wiremock';
 
 // The API under test runs with PROVIDER_MAX_ATTEMPTS=3 and PROVIDER_TIMEOUT_MS=800 (see playwright.config.ts).
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
-const create = (request: any, key = newKey()) =>
+const create = (request: APIRequestContext, key = newKey()) =>
   request.post('/users', { headers: { 'Idempotency-Key': key }, data: body });
 
 test.describe('Provider faults — Mangopay down, slow or refusing', () => {
@@ -68,7 +68,9 @@ test.describe('Provider faults — Mangopay down, slow or refusing', () => {
     expect(await userCalls()).toHaveLength(3);
   });
 
-  test('a failed call is not cached: the client can retry with the same key once Mangopay is back', async ({ request }) => {
+  test('a failed call is not cached: the client can retry with the same key once Mangopay is back', async ({
+    request,
+  }) => {
     const key = newKey();
     await faults.always(503);
     expect((await create(request, key)).status()).toBe(502);

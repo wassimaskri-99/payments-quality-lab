@@ -4,23 +4,31 @@
   "private": true,
   "description": "QA portfolio: payments API on top of Mangopay (mock or sandbox) - OpenAPI, Pact, Kafka, resilience, Python, k6/JMeter",
   "scripts": {
-    "mock": "prism mock contracts/mangopay-subset.yaml -p 4010 -h 127.0.0.1",
     "api": "tsx services/payments-api/src/server.ts",
-    "test": "playwright test",
+    "format": "prettier --write \"services/**/*.ts\" \"tests/**/*.ts\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
+    "lint": "eslint . && prettier --check \"services/**/*.ts\" \"tests/**/*.ts\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
+    "lint:arch": "depcruise services --config .dependency-cruiser.cjs",
     "lint:contracts": "node scripts/check-contracts.mjs",
-    "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
-    "test:resilience": "playwright test tests/resilience",
+    "mock": "prism mock contracts/mangopay-subset.yaml -p 4010 -h 127.0.0.1",
+    "test": "playwright test",
     "test:contract": "playwright test --project=contract-provider",
-    "worker": "tsx services/ledger-worker/src/worker.ts",
     "test:events": "playwright test --project=events",
+    "test:karate": "mvn -B -f karate/pom.xml test",
     "test:postman": "newman run postman/payments-api.postman_collection.json -e postman/local.postman_environment.json --reporters cli,junit --reporter-junit-export reports/newman-junit.xml",
-    "test:karate": "mvn -B -f karate/pom.xml test"
+    "test:resilience": "playwright test tests/resilience",
+    "test:unit": "playwright test --project=unit",
+    "typecheck": "tsc -p .",
+    "verify": "npm run typecheck && npm run lint && npm run lint:arch && playwright test",
+    "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
+    "worker": "tsx services/ledger-worker/src/worker.ts"
   },
   "dependencies": {
     "fastify": "^5.2.0",
+    "js-yaml": "^4.1.0",
     "kafkajs": "^2.2.4"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@pact-foundation/pact": "^17.1.4",
     "@playwright/test": "^1.49.0",
     "@stoplight/prism-cli": "^5.12.0",
@@ -28,10 +36,14 @@
     "@types/node": "^22.10.0",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
-    "js-yaml": "^4.1.0",
+    "dependency-cruiser": "^18.9.1",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
     "newman": "^6.2.3",
+    "prettier": "^3.10.3",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
+    "typescript-eslint": "^8.76.0",
     "wait-on": "^9.5.1",
     "wiremock": "^3.13.3"
   }
