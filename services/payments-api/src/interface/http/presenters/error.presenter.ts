@@ -27,7 +27,7 @@ export function registerErrorPresenter(app: FastifyInstance): void {
       if (err.details['attempts'] !== undefined) reply.header('Provider-Attempts', String(err.details['attempts']));
       return reply.code(STATUS[err.code]).send({ code: err.code, message: err.message } satisfies ErrorBody);
     }
-    if (err instanceof DomainError || isValidationError(err)) {
+    if (err instanceof DomainError || isValidationError(err) || isUnreadableBody(err)) {
       return reply.code(400).send({ code: 'VALIDATION_ERROR', message: (err as Error).message } satisfies ErrorBody);
     }
     req.log.error({ err }, 'unexpected error');
@@ -40,3 +40,15 @@ const isValidationError = (err: unknown): boolean =>
   err !== null &&
   'validation' in err &&
   Boolean((err as { validation: unknown }).validation);
+
+/**
+ * Fastify could not read the body (invalid or empty JSON, unsupported Content-Type, body too large): the
+ * caller's mistake, so 400 like any other invalid input, never 500. Fastify's messages for these are fixed
+ * texts that never repeat the body (no personal data in the response or the logs).
+ */
+const isUnreadableBody = (err: unknown): boolean =>
+  typeof err === 'object' &&
+  err !== null &&
+  'code' in err &&
+  typeof (err as { code: unknown }).code === 'string' &&
+  (err as { code: string }).code.startsWith('FST_ERR_CTP_');
