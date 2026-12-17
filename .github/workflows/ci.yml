@@ -36,6 +36,8 @@ jobs:
         run: npm run lint:arch
       - name: Contracts (OpenAPI valid, examples match schemas, public API rules)
         run: npm run lint:contracts
+      - name: Duplication (jscpd, < 3 % of TypeScript)
+        run: npm run lint:dup
       - name: Full suite with coverage (c8, threshold in .c8rc.json)
         run: npm run test:coverage
         env:
@@ -95,3 +97,4 @@ jobs:
         with:
           name: mutation-report
           path: reports/mutation
+
