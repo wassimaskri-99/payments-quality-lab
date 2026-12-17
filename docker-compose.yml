@@ -1,12 +1,18 @@
 # docker compose up  -> mock Mangopay + payments-api + Kafka (Redpanda, used from week 5)
 services:
   mangopay-mock:
-    image: stoplight/prism:5
+    image: stoplight/prism:5.14.2 # same version as @stoplight/prism-cli, used by the tests
     command: mock -h 0.0.0.0 -p 4010 /contracts/mangopay-subset.yaml
     volumes:
       - ./contracts:/contracts:ro
     ports:
       - "4010:4010"
+    # the API is only started once the mock listens: otherwise its first calls fail with 502
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "4010"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
 
   payments-api:
     build:
@@ -26,7 +32,9 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - mangopay-mock
+      mangopay-mock:
+        condition: service_healthy
+    stop_grace_period: 15s
 
   ledger-worker:
     build:
@@ -37,6 +45,8 @@ services:
     ports:
       - "3100:3100"
     restart: on-failure
+    # leaving the consumer group takes ~5 s: without this Docker kills the worker (exit 137) before it is done
+    stop_grace_period: 15s
     depends_on:
       redpanda:
         condition: service_healthy
