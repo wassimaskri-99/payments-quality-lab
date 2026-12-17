@@ -56,7 +56,11 @@ jobs:
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           for svc in payments-api ledger-worker; do
             IMAGE=ghcr.io/$OWNER/pql-$svc
-            docker build -f services/$svc/Dockerfile -t $IMAGE:${GITHUB_SHA::7} -t $IMAGE:$ENV_NAME .
+            # the source label links the package to this repo, so GITHUB_TOKEN may write to it
+            docker build -f services/$svc/Dockerfile \
+              --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -t $IMAGE:${GITHUB_SHA::7} -t $IMAGE:$ENV_NAME .
             [ "$GITHUB_REF_TYPE" = "tag" ] && docker tag $IMAGE:$ENV_NAME $IMAGE:$GITHUB_REF_NAME
             docker push --all-tags $IMAGE
           done

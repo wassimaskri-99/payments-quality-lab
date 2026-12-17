@@ -1,4 +1,5 @@
 FROM node:22-alpine
+LABEL org.opencontainers.image.source="https://github.com/wassimaskri-99/payments-quality-lab"
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
