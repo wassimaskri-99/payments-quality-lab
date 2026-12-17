@@ -1,0 +1,56 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run *)",
+      "Bash(npx playwright test *)",
+      "Bash(npx stryker run*)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git checkout -b feature/*)",
+      "Bash(git push -u origin feature/*)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr view *)"
+    ],
+    "ask": [
+      "Bash(gh pr merge *)",
+      "Bash(docker pull *)",
+      "Bash(npm install *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./**/.env)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * main*)",
+      "Bash(git tag *)",
+      "Bash(gh pr merge *main*)",
+      "Edit(./.github/workflows/deploy.yml)",
+      "Edit(./scripts/setup-github.sh)",
+      "Edit(./.claude/settings.json)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "N=$(ls -d \"$HOME\"/.nvm/versions/node/v22.*/bin 2>/dev/null | tail -1); [ -n \"$N\" ] && export PATH=\"$N:$PATH\"; f=$(node -e 'let d=\"\";process.stdin.on(\"data\",c=>d+=c).on(\"end\",()=>{try{console.log(JSON.parse(d).tool_input.file_path||\"\")}catch{}})') && [ -n \"$f\" ] && case \"$f\" in *docs/quality/definition-of-done.md|*docs/prompts/*) exit 0;; esac; [ -n \"$f\" ] && npx prettier --write --ignore-unknown \"$f\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "N=$(ls -d \"$HOME\"/.nvm/versions/node/v22.*/bin 2>/dev/null | tail -1); [ -n \"$N\" ] && export PATH=\"$N:$PATH\"; npm run -s typecheck 1>&2 && npm run -s lint 1>&2 && npm run -s lint:arch 1>&2 || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
