@@ -12,31 +12,45 @@ Contracts are the single source of truth, in `contracts/`:
 `payments-api.yaml` (OpenAPI: the API validates requests with these schemas at runtime),
 `mangopay-subset.yaml` (the provider mock), `events/payment-event.schema.json` (Kafka events).
 
-## payments-api: layers
+## Clean Architecture (both services)
 
 ```
-http/            Fastify routes + error handler      (only layer that knows Fastify)
-  └─> users/, events/      use cases                 (throw ApiError, no HTTP types)
-        └─> idempotency/, providers/   adapters/infra (Mangopay client, Kafka publisher, stores)
-              └─> domain/   types + pure functions   (no I/O, no framework)
-app.ts           composition root: the only file that wires everything
-config.ts        the only file that reads process.env (validated at start-up)
-contract.ts      loads request schemas from contracts/payments-api.yaml
-errors.ts        every error code the API can return (mirrored in the contract)
+domain/          entities + value objects + pure rules          depends on nothing
+application/     use cases, ports (interfaces), DTOs, mappers    depends on domain
+infrastructure/  adapters implementing the ports                 Mangopay HTTP, Kafka, ajv, in-memory stores
+interface/       HTTP controllers, presenters, OpenAPI schemas   Fastify lives here only
+main/            config + composition root + entry point        the only place that wires concrete classes
 ```
 
-| Folder | Contains | May import |
+Dependencies point inwards only: `main -> interface / infrastructure -> application -> domain`.
+
+### payments-api
+
+| Layer | Files | Role |
 | --- | --- | --- |
-| `domain/` | `User`, `PaymentEvent`, `eventIdOf()` | nothing (Node crypto only) |
-| `providers/` | `MangopayClient` (timeout, retry, Idempotency-Key) | `config`, `domain` |
-| `idempotency/` | `IdempotencyStore` | nothing |
-| `users/` | `UserService`, `UserRepository` | `domain`, `providers`, `idempotency`, `errors` |
-| `events/` | `WebhookHandler`, publishers (Kafka / memory / recording) | `domain`, `config`, `errors` |
-| `http/` | routes, error handler | everything above, never imported except by `app.ts` |
+| domain | `payer/payer.ts`, `payer/value-objects.ts` (`PayerId`, `Email`, `PersonName`), `payment-event/payment-event.ts`, `shared/domain-error.ts` | a value that exists is valid; `eventIdOf()` makes duplicates detectable |
+| application | `use-cases/create-payer.ts`, `get-payer.ts`, `receive-provider-notification.ts`; `ports/` (`PaymentProvider`, `PayerRepository`, `IdempotencyStore`, `PaymentEventPublisher`, `Clock`, `IdGenerator`); `dto/` + mapper; `application-error.ts` | business flows; no HTTP status, no library |
+| infrastructure | `mangopay/` (gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message), `persistence/`, `idempotency/`, `system/` | the outside world behind the ports |
+| interface | `http/routes/*`, `http/presenters/error.presenter.ts` (the only `code -> HTTP status` table), `http/openapi-contract.ts` | request validation from `contracts/payments-api.yaml` |
+| main | `config.ts`, `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
+
+### ledger-worker
+
+`domain/ledger.ts` (dedup by eventId) · `application/use-cases/process-payment-event.ts` + ports (`EventValidator`, `DeadLetterPublisher`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher) · `interface/http/ledger-view.ts` · `main/worker.ts`.
+
+### Structured data at each boundary
+
+| Boundary | Type | Example |
+| --- | --- | --- |
+| HTTP in/out | request body / `PayerView` (JSON, ISO dates) | `CreateUserRequest` from the OpenAPI |
+| Use case in/out | command / result DTOs | `CreatePayerCommand`, `CreatePayerResult` |
+| Domain | entities + branded value objects | `Payer { id: PayerId, email: Email, createdAt: Date }` |
+| Mangopay | PascalCase DTOs, mapped in one place | `MangopayNaturalUserDto` -> `{ providerUserId }` (200 without `Id` = failure) |
+| Kafka | `PaymentEventMessage` (JSON Schema) | dates as ISO strings, key = resourceId |
 
 ## Enforced, not just written
 
-- `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): domain is pure, the core never imports HTTP/Fastify, only `app.ts` wires routes, services never import each other, production code never imports tests, no cycles.
+- `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): domain depends on nothing, application only on domain, adapters never call controllers, controllers never touch adapters, nothing imports `main/`, Fastify only in interface/main, kafkajs only in infrastructure, services never import each other, no cycles.
 - `npm run typecheck`: `strict` + `noUncheckedIndexedAccess`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`.
 - `npm run lint`: ESLint (typescript-eslint strict + stylistic, max 40 lines per function, complexity ≤ 10, no `any`) + Prettier.
 - All of it runs in CI before the tests; `npm run verify` runs it locally.
@@ -45,7 +59,7 @@ errors.ts        every error code the API can return (mirrored in the contract)
 
 | Level | Where | What |
 | --- | --- | --- |
-| Unit | `tests/unit` | config, idempotency store, webhook handler, ledger rules (no server) |
+| Unit | `tests/unit` | domain value objects, use cases with fake ports (provider, publisher, clock, ids), mappers, config, ledger use case |
 | API / contract | `tests/api`, Postman, Karate | every route and status against the OpenAPI schemas |
 | Resilience | `tests/resilience` | WireMock faults: 5xx, 429, timeout, reset; idempotency under concurrency |
 | Consumer contract | `tests/contract` | Pact: checkout-client ↔ payments-api |

@@ -1,0 +1,21 @@
+// Errors a use case can end with. No HTTP status here: the interface layer decides how to show them.
+export type ApplicationErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'IDEMPOTENCY_KEY_REQUIRED'
+  | 'IDEMPOTENCY_KEY_REUSED'
+  | 'NOT_FOUND'
+  | 'PROVIDER_UNAVAILABLE'
+  | 'PROVIDER_REJECTED'
+  | 'PROVIDER_TIMEOUT'
+  | 'EVENT_BUS_UNAVAILABLE';
+
+export class ApplicationError extends Error {
+  constructor(
+    readonly code: ApplicationErrorCode,
+    message: string,
+    readonly details: Readonly<Record<string, string | number>> = {},
+  ) {
+    super(message);
+    this.name = 'ApplicationError';
+  }
+}

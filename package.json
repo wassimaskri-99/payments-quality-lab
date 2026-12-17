@@ -4,7 +4,7 @@
   "private": true,
   "description": "QA portfolio: payments API on top of Mangopay (mock or sandbox) - OpenAPI, Pact, Kafka, resilience, Python, k6/JMeter",
   "scripts": {
-    "api": "tsx services/payments-api/src/server.ts",
+    "api": "tsx services/payments-api/src/main/server.ts",
     "format": "prettier --write \"services/**/*.ts\" \"tests/**/*.ts\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
     "lint": "eslint . && prettier --check \"services/**/*.ts\" \"tests/**/*.ts\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
     "lint:arch": "depcruise services --config .dependency-cruiser.cjs",
@@ -20,7 +20,7 @@
     "typecheck": "tsc -p .",
     "verify": "npm run typecheck && npm run lint && npm run lint:arch && playwright test",
     "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
-    "worker": "tsx services/ledger-worker/src/worker.ts"
+    "worker": "tsx services/ledger-worker/src/main/worker.ts"
   },
   "dependencies": {
     "fastify": "^5.2.0",

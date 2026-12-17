@@ -6,4 +6,4 @@ COPY tsconfig.json ./
 COPY contracts ./contracts
 COPY services ./services
 EXPOSE 3000
-CMD ["npx", "tsx", "services/payments-api/src/server.ts"]
+CMD ["npx", "tsx", "services/payments-api/src/main/server.ts"]

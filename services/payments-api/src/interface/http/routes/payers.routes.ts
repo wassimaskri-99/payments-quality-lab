@@ -1,0 +1,28 @@
+import type { FastifyInstance } from 'fastify';
+import type { CreatePayer } from '../../../application/use-cases/create-payer.js';
+import type { GetPayer } from '../../../application/use-cases/get-payer.js';
+import { bodySchema } from '../openapi-contract.js';
+
+/** HTTP body of POST /users (schema CreateUserRequest of the contract). */
+interface CreateUserRequest {
+  readonly firstName: string;
+  readonly lastName: string;
+  readonly email: string;
+}
+
+export function payersRoutes(app: FastifyInstance, useCases: { createPayer: CreatePayer; getPayer: GetPayer }): void {
+  app.post<{ Body: CreateUserRequest }>(
+    '/users',
+    { schema: { body: bodySchema('CreateUserRequest') } },
+    async (req, reply) => {
+      const key = req.headers['idempotency-key'];
+      const { payer, replayed } = await useCases.createPayer.execute({
+        ...req.body,
+        idempotencyKey: typeof key === 'string' ? key : undefined,
+      });
+      return reply.code(201).header('Idempotent-Replayed', String(replayed)).send(payer);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>('/users/:id', async req => useCases.getPayer.execute(req.params.id));
+}
