@@ -15,12 +15,23 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Start Redpanda (Kafka API)
+        run: |
+          docker run -d --name redpanda -p 9092:9092 docker.redpanda.com/redpandadata/redpanda:v24.2.7 \
+            redpanda start --mode dev-container --smp 1 --overprovisioned \
+            --kafka-addr PLAINTEXT://0.0.0.0:9092 --advertise-kafka-addr PLAINTEXT://localhost:9092
+          for i in $(seq 1 30); do
+            docker exec redpanda rpk cluster health 2>/dev/null | grep -Eq 'Healthy:\s+true' && echo "Redpanda ready" && break
+            sleep 2
+          done
       - run: npm ci
       - run: npx tsc -p .
       - run: npx playwright test
         env:
           PROVIDER_MODE: mock
           PACT_DO_NOT_TRACK: 'true'
+          KAFKA_BROKERS: localhost:9092
+          KAFKAJS_NO_PARTITIONER_WARNING: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

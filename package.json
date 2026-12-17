@@ -10,10 +10,13 @@
     "lint:contracts": "node scripts/check-contracts.mjs",
     "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
     "test:resilience": "playwright test tests/resilience",
-    "test:contract": "playwright test --project=contract-provider"
+    "test:contract": "playwright test --project=contract-provider",
+    "worker": "tsx services/ledger-worker/src/worker.ts",
+    "test:events": "playwright test --project=events"
   },
   "dependencies": {
-    "fastify": "^5.2.0"
+    "fastify": "^5.2.0",
+    "kafkajs": "^2.2.4"
   },
   "devDependencies": {
     "@pact-foundation/pact": "^17.1.4",

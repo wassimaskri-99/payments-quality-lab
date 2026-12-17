@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 const API_PORT = Number(process.env.PORT ?? 3000);
 const mode = process.env.PROVIDER_MODE ?? 'mock';
+const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020) -> Prism (Mangopay mock, :4010)
 export default defineConfig({
@@ -13,6 +14,7 @@ export default defineConfig({
   projects: [
     { name: 'api', testDir: 'tests/api' },
     { name: 'resilience', testDir: 'tests/resilience' },
+    { name: 'events', testDir: 'tests/events' },
     { name: 'contract-consumer', testDir: 'tests/contract/consumer' },
     // the provider verifies the contract the consumer tests just wrote
     { name: 'contract-provider', testDir: 'tests/contract/provider', dependencies: ['contract-consumer'] },
@@ -29,6 +31,9 @@ export default defineConfig({
           },
         ]
       : []),
+    ...(kafka
+      ? [{ command: 'npm run worker', url: 'http://127.0.0.1:3100/health', reuseExistingServer: true, timeout: 90_000 }]
+      : []),
     {
       command: 'npm run api',
       url: `http://127.0.0.1:${API_PORT}/health`,
@@ -42,6 +47,7 @@ export default defineConfig({
         PROVIDER_MAX_ATTEMPTS: '3',
         PROVIDER_BACKOFF_MS: '50',
         TEST_HOOKS: '1',
+        ...(kafka ? { KAFKA_BROKERS: kafka } : {}),
       },
     },
   ],

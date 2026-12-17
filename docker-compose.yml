@@ -25,15 +25,12 @@ services:
       - mangopay-mock
 
   redpanda:
-    image: redpandadata/redpanda:latest
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
     command:
       - redpanda start
-      - --overprovisioned
+      - --mode dev-container
       - --smp 1
-      - --memory 512M
-      - --reserve-memory 0M
-      - --node-id 0
-      - --check=false
+      - --overprovisioned
       - --kafka-addr PLAINTEXT://0.0.0.0:9092
       - --advertise-kafka-addr PLAINTEXT://localhost:9092
     ports:

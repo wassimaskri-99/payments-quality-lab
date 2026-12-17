@@ -7,7 +7,7 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | OpenAPI / JSON Schema validation | `contracts/`, `tests/support/contract.ts` | ✅ v0.1 |
 | Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
 | Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
-| Kafka / event-driven | `tests/events/` | ⏳ weeks 5-6 |
+| Kafka / event-driven | `services/ledger-worker/`, `tests/events/` | ✅ v0.4 |
 | Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
 | Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |
 | Performance (k6 + JMeter) | `perf/` | ⏳ week 10 |
@@ -26,6 +26,18 @@ npx playwright test            # starts the mock + the API, runs the tests
 # or with Docker
 docker compose up --build      # mock + API on http://localhost:3000
 docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
+```
+
+## What v0.4 checks — events (Mangopay webhook -> Kafka -> ledger-worker)
+
+- `GET /hooks/mangopay?EventType=&RessourceId=&Date=` (Mangopay's real format; `RessourceId` is their spelling) publishes an event on `payments.events`, key = resource id, value = `contracts/events/payment-event.schema.json`.
+- Mangopay retries until it gets a 200 within 2 s, so duplicates are expected: the same notification (also 5 at once) publishes **one** event. Event bus down -> **503** so Mangopay retries, and the retry is not lost.
+- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. Events of one payment keep their order (same key, same partition).
+- Without a broker the webhook tests still run (in-memory bus). With `KAFKA_BROKERS` set, the end-to-end Kafka tests run too:
+
+```bash
+docker compose --profile kafka up -d redpanda
+KAFKA_BROKERS=localhost:9092 npx playwright test
 ```
 
 ## What v0.3 checks — contract testing (Pact)

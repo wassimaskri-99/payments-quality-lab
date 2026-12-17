@@ -2,6 +2,8 @@ import Fastify, { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { MangopayClient, ProviderConfig, ProviderError } from './mangopay.js';
 import { IdempotencyStore, KEY_PATTERN, hashBody } from './idempotency.js';
+import { RecordingPublisher, createPublisher } from './events/publisher.js';
+import { HookQuery, WebhookHandler, hookQuerySchema } from './events/webhook.js';
 
 interface User {
   id: string;
@@ -20,7 +22,7 @@ class ApiError extends Error {
   }
 }
 
-export function buildApp(cfg: ProviderConfig): FastifyInstance {
+export function buildApp(cfg: ProviderConfig, publisher: RecordingPublisher = createPublisher()): FastifyInstance {
   const app = Fastify({
     logger: process.env.LOG !== 'off',
     // Reject unknown fields instead of silently dropping them (Fastify default is removeAdditional: true)
@@ -29,6 +31,8 @@ export function buildApp(cfg: ProviderConfig): FastifyInstance {
   const provider = new MangopayClient(cfg);
   const users = new Map<string, User>();
   const idem = new IdempotencyStore<User>();
+  const webhooks = new WebhookHandler(publisher);
+  app.addHook('onClose', async () => publisher.close());
 
   // Same rules as contracts/payments-api.yaml (CreateUserRequest)
   const createUserBody = {
@@ -55,7 +59,22 @@ export function buildApp(cfg: ProviderConfig): FastifyInstance {
     return reply.code(500).send({ code: 'INTERNAL_ERROR', message: 'Unexpected error' });
   });
 
-  app.get('/health', async () => ({ status: 'ok', providerMode: cfg.mode }));
+  app.get('/health', async () => ({ status: 'ok', providerMode: cfg.mode, eventBus: publisher.kind }));
+
+  // Mangopay webhook -> Kafka. 200 = accepted (published or already published); 503 = Mangopay must retry.
+  app.get<{ Querystring: HookQuery }>(
+    '/hooks/mangopay',
+    { schema: { querystring: hookQuerySchema } },
+    async (req, reply) => {
+      try {
+        const outcome = await webhooks.handle(req.query);
+        return reply.code(200).send({ status: outcome });
+      } catch (e) {
+        req.log.error({ err: e }, 'event bus unavailable');
+        return reply.code(503).send({ code: 'EVENT_BUS_UNAVAILABLE', message: 'Event not stored, retry later' });
+      }
+    },
+  );
 
   app.post<{ Body: { firstName: string; lastName: string; email: string } }>(
     '/users',
@@ -97,6 +116,15 @@ export function buildApp(cfg: ProviderConfig): FastifyInstance {
       const user: User = { ...req.body, providerUserId: 'user_m_seeded', createdAt: new Date().toISOString() };
       users.set(user.id, user);
       return reply.code(201).send(user);
+    });
+    app.get('/__test/published', async () => publisher.published.map(e => ({ key: e.key, topic: e.topic, value: e.value })));
+    app.delete('/__test/published', async (_req, reply) => {
+      publisher.published.length = 0;
+      return reply.code(204).send();
+    });
+    app.put<{ Body: { down: boolean } }>('/__test/event-bus', async (req, reply) => {
+      publisher.down = req.body.down;
+      return reply.code(204).send();
     });
   }
 

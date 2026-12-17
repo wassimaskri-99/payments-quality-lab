@@ -16,6 +16,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+  /hooks/mangopay:
+    get:
+      operationId: mangopayWebhook
+      summary: Mangopay webhook (Hook) - turned into an event on Kafka topic payments.events
+      description: >
+        Mangopay calls this URL with GET and query parameters (RessourceId is Mangopay's spelling).
+        It must answer 200 within 2 s, otherwise Mangopay retries, so duplicates are expected and ignored.
+        The event published on Kafka follows contracts/events/payment-event.schema.json; its key is the RessourceId.
+      parameters:
+        - { name: EventType, in: query, required: true, schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{2,63}$' } }
+        - { name: RessourceId, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - { name: Date, in: query, required: true, schema: { type: string, pattern: '^[0-9]{9,11}$' } }
+      responses:
+        '200':
+          description: Event published, or already published before (duplicate notification)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HookAck'
+        '400':
+          description: Missing or invalid query parameter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Event bus unavailable - nothing stored, Mangopay will retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /users:
     post:
       operationId: createUser
@@ -107,6 +138,17 @@ components:
         providerMode:
           type: string
           enum: [mock, sandbox]
+        eventBus:
+          type: string
+          enum: [kafka, memory]
+    HookAck:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [published, duplicate]
     CreateUserRequest:
       type: object
       additionalProperties: false
@@ -159,6 +201,7 @@ components:
             - PROVIDER_UNAVAILABLE
             - PROVIDER_REJECTED
             - PROVIDER_TIMEOUT
+            - EVENT_BUS_UNAVAILABLE
             - INTERNAL_ERROR
         message:
           type: string

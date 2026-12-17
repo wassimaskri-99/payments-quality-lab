@@ -1,0 +1,102 @@
+import { test, expect } from '@playwright/test';
+import { validateAgainst } from '../support/contract';
+import { eventSchemaErrors, hookUrl, newResourceId } from '../support/events';
+
+// Webhook -> event, checked through what payments-api published (works with or without Kafka).
+const DATE = 1765980000; // 2025-12-17T14:00:00Z
+
+test.describe('Mangopay webhook -> payments.events', () => {
+  test.beforeEach(async ({ request }) => {
+    await request.delete('/__test/published');
+    await request.put('/__test/event-bus', { data: { down: false } });
+  });
+  test.afterEach(async ({ request }) => {
+    await request.put('/__test/event-bus', { data: { down: false } });
+  });
+
+  const published = async (request: any, resourceId: string) =>
+    ((await (await request.get('/__test/published')).json()) as any[]).filter(e => e.key === resourceId);
+
+  test('a payin-succeeded notification is published once, keyed by resource, matching the event schema', async ({ request }) => {
+    const rid = newResourceId();
+    const res = await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE }));
+    expect(res.status()).toBe(200);
+    expect(validateAgainst('HookAck', await res.json())).toEqual([]);
+    expect((await res.json()).status).toBe('published');
+
+    const events = await published(request, rid);
+    expect(events).toHaveLength(1);
+    expect(events[0].topic).toBe('payments.events');
+    expect(eventSchemaErrors(events[0].value)).toEqual([]);
+    expect(events[0].value).toMatchObject({
+      type: 'PAYIN_NORMAL_SUCCEEDED',
+      resourceId: rid,
+      occurredAt: '2025-12-17T14:00:00.000Z',
+      source: 'mangopay-webhook',
+    });
+  });
+
+  test('Mangopay retries the same notification: second call is acknowledged as duplicate, nothing new published', async ({ request }) => {
+    const rid = newResourceId();
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+    await request.get(url);
+    const again = await request.get(url);
+    expect(again.status()).toBe(200);
+    expect((await again.json()).status).toBe('duplicate');
+    expect(await published(request, rid)).toHaveLength(1);
+  });
+
+  test('5 identical notifications at the same time publish a single event', async ({ request }) => {
+    const rid = newResourceId();
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+    const statuses = await Promise.all(Array.from({ length: 5 }, () => request.get(url).then(r => r.status())));
+    expect(statuses).toEqual([200, 200, 200, 200, 200]);
+    expect(await published(request, rid)).toHaveLength(1);
+  });
+
+  test('same resource, different event or date = a different event (not a duplicate)', async ({ request }) => {
+    const rid = newResourceId();
+    await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_CREATED', RessourceId: rid, Date: DATE }));
+    await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE + 5 }));
+    const events = await published(request, rid);
+    expect(events.map(e => e.value.type)).toEqual(['PAYIN_NORMAL_CREATED', 'PAYIN_NORMAL_SUCCEEDED']);
+    expect(new Set(events.map(e => e.value.eventId)).size).toBe(2);
+  });
+
+  for (const [label, params] of [
+    ['missing RessourceId', { EventType: 'PAYIN_NORMAL_SUCCEEDED', Date: DATE }],
+    ['missing EventType', { RessourceId: 'payin_1', Date: DATE }],
+    ['Date not a unix timestamp', { EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: 'payin_1', Date: '2025-12-17' }],
+    ['lower-case EventType', { EventType: 'payin_normal_succeeded', RessourceId: 'payin_1', Date: DATE }],
+  ] as const) {
+    test(`rejects ${label} with 400 and publishes nothing`, async ({ request }) => {
+      const res = await request.get(hookUrl(params as any));
+      expect(res.status()).toBe(400);
+      expect(validateAgainst('Error', await res.json())).toEqual([]);
+      expect(await (await request.get('/__test/published')).json()).toEqual([]);
+    });
+  }
+
+  test('event bus down: 503 so Mangopay retries; the retry after recovery is published (not lost as "duplicate")', async ({ request }) => {
+    const rid = newResourceId();
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+
+    await request.put('/__test/event-bus', { data: { down: true } });
+    const failed = await request.get(url);
+    expect(failed.status()).toBe(503);
+    expect((await failed.json()).code).toBe('EVENT_BUS_UNAVAILABLE');
+    expect(await published(request, rid)).toHaveLength(0);
+
+    await request.put('/__test/event-bus', { data: { down: false } });
+    const retry = await request.get(url);
+    expect((await retry.json()).status).toBe('published');
+    expect(await published(request, rid)).toHaveLength(1);
+  });
+
+  test('answers well under the 2 s Mangopay limit', async ({ request }) => {
+    const started = Date.now();
+    const res = await request.get(hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: newResourceId(), Date: DATE }));
+    expect(res.status()).toBe(200);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
