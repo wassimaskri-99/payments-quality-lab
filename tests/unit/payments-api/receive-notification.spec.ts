@@ -30,6 +30,7 @@ test.describe('ReceiveProviderNotification use case (unit, fake publisher)', () 
     const err = await useCase.execute(cmd).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApplicationError);
     expect((err as ApplicationError).code).toBe('EVENT_BUS_UNAVAILABLE');
+    expect((err as ApplicationError).message).toBe('Event not stored, retry later');
     expect(await useCase.execute(cmd)).toBe('published');
   });
 });

@@ -75,4 +75,22 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
       expect(ledger.stats.deadLettered).toBe(1);
     });
   }
+
+  test('a message without value (Kafka tombstone) goes to the DLQ as invalid JSON', async () => {
+    const { ledger, dlq, useCase } = setup();
+    const tombstone: IncomingMessage = { key: 'payin_1', value: undefined, partition: 0, offset: '0' };
+    expect(await useCase.execute(tombstone)).toEqual({ action: 'dead-lettered', reason: 'invalid JSON' });
+    expect(dlq.sent).toEqual([{ message: tombstone, reason: 'invalid JSON' }]);
+    expect(ledger.list()).toHaveLength(0);
+  });
+
+  test('the ledger lists the entries of one resource, or all of them', async () => {
+    const { ledger, useCase } = setup();
+    const other = { ...event, eventId: 'evt_fedcba9876543210fedcba98', resourceId: 'payin_2' };
+    await useCase.execute(message(event, 'payin_1', '0'));
+    await useCase.execute(message(other, 'payin_2', '1'));
+    expect(ledger.list('payin_2').map(e => e.eventId)).toEqual([other.eventId]);
+    expect(ledger.list('payin_unknown')).toEqual([]);
+    expect(ledger.list().map(e => e.resourceId)).toEqual(['payin_1', 'payin_2']);
+  });
 });

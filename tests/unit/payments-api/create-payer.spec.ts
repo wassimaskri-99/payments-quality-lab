@@ -66,13 +66,24 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
     await createPayer.execute({ ...input, idempotencyKey: KEY });
     const err = await errorOf(createPayer.execute({ ...input, firstName: 'Autre', idempotencyKey: KEY }));
     expect(err.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(err.message).toBe('This Idempotency-Key was already used with a different body');
   });
 
   for (const key of [undefined, 'short', 'x'.repeat(65), 'has spaces in it 1234']) {
     test(`refuses idempotency key ${JSON.stringify(key)}`, async () => {
       const { provider, createPayer } = setup();
-      expect((await errorOf(createPayer.execute({ ...input, idempotencyKey: key }))).code).toBe(
-        'IDEMPOTENCY_KEY_REQUIRED',
+      const err = await errorOf(createPayer.execute({ ...input, idempotencyKey: key }));
+      expect(err.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+      expect(err.message).toBe('Header Idempotency-Key is required (16-64 chars: letters, digits, - or _)');
+      expect(provider.calls).toHaveLength(0);
+    });
+  }
+
+  for (const field of ['firstName', 'lastName'] as const) {
+    test(`blank ${field} is refused with the field name in the message`, async () => {
+      const { provider, createPayer } = setup();
+      await expect(createPayer.execute({ ...input, [field]: ' ', idempotencyKey: KEY })).rejects.toThrow(
+        `${field} must be 1 to 100 characters`,
       );
       expect(provider.calls).toHaveLength(0);
     });
@@ -112,7 +123,16 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
 
   test('GetPayer: unknown or malformed id is NOT_FOUND', async () => {
     const { getPayer } = setup();
-    expect((await errorOf(getPayer.execute('usr_000000000000'))).code).toBe('NOT_FOUND');
-    expect((await errorOf(getPayer.execute('../etc/passwd'))).code).toBe('NOT_FOUND');
+    const unknown = await errorOf(getPayer.execute('usr_000000000000'));
+    expect(unknown.code).toBe('NOT_FOUND');
+    expect(unknown.message).toBe('User usr_000000000000 not found');
+    const malformed = await errorOf(getPayer.execute('../etc/passwd'));
+    expect(malformed.code).toBe('NOT_FOUND');
+    expect(malformed.message).toBe('User ../etc/passwd not found');
+  });
+
+  test('application and provider errors are named after their class (the label in logs)', () => {
+    expect(new ApplicationError('NOT_FOUND', 'm').name).toBe('ApplicationError');
+    expect(failure('TIMEOUT').name).toBe('ProviderFailure');
   });
 });
