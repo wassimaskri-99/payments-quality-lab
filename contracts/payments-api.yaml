@@ -1,0 +1,164 @@
+openapi: 3.0.3
+info:
+  title: payments-api
+  version: 0.1.0
+  description: Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
+servers:
+  - url: http://localhost:3000
+paths:
+  /health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /users:
+    post:
+      operationId: createUser
+      summary: Create a payer user (creates a Natural User at Mangopay)
+      description: >
+        Idempotent. The same Idempotency-Key with the same body replays the first result
+        (header Idempotent-Replayed: true) and Mangopay is called once. The same key with another body is refused (422).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{16,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: User created (or replayed)
+          headers:
+            Idempotent-Replayed:
+              schema:
+                type: string
+                enum: ['true', 'false']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Idempotency-Key already used with a different body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Payment provider unavailable (after retries) or rejected the request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '504':
+          description: Payment provider timed out (after retries)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /users/{id}:
+    get:
+      operationId: getUser
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: User found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, providerMode]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        providerMode:
+          type: string
+          enum: [mock, sandbox]
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email]
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, firstName, lastName, email, providerUserId, createdAt]
+      properties:
+        id:
+          type: string
+          pattern: '^usr_[a-z0-9]{12}$'
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+        providerUserId:
+          type: string
+          minLength: 1
+        createdAt:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - VALIDATION_ERROR
+            - IDEMPOTENCY_KEY_REQUIRED
+            - IDEMPOTENCY_KEY_REUSED
+            - NOT_FOUND
+            - PROVIDER_UNAVAILABLE
+            - PROVIDER_REJECTED
+            - PROVIDER_TIMEOUT
+            - INTERNAL_ERROR
+        message:
+          type: string

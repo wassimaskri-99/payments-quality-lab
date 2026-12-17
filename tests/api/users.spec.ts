@@ -1,0 +1,56 @@
+import { test, expect } from '@playwright/test';
+import { validateAgainst } from '../support/contract';
+import { newKey } from '../support/keys';
+import { resetWireMock } from '../support/wiremock';
+
+test.describe('Users API — contract checks', () => {
+  test.beforeEach(async () => {
+    if ((process.env.PROVIDER_MODE ?? 'mock') === 'mock') await resetWireMock();
+  });
+
+  test('health answers and matches the contract', async ({ request }) => {
+    const res = await request.get('/health');
+    expect(res.status()).toBe(200);
+    expect(validateAgainst('Health', await res.json())).toEqual([]);
+  });
+
+  test('POST /users creates a user that matches the User schema', async ({ request }) => {
+    const res = await request.post('/users', {
+      headers: { 'Idempotency-Key': newKey() },
+      data: { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
+    });
+    expect(res.status()).toBe(201);
+    const body = await res.json();
+    expect(validateAgainst('User', body)).toEqual([]);
+    expect(body.providerUserId).toBeTruthy();
+
+    const again = await request.get(`/users/${body.id}`);
+    expect(again.status()).toBe(200);
+    expect(await again.json()).toEqual(body);
+  });
+
+  for (const [label, data] of [
+    ['missing email', { firstName: 'A', lastName: 'B' }],
+    ['invalid email', { firstName: 'A', lastName: 'B', email: 'not-an-email' }],
+    ['empty first name', { firstName: '', lastName: 'B', email: 'a@b.co' }],
+    ['unknown field', { firstName: 'A', lastName: 'B', email: 'a@b.co', iban: 'FR76...' }],
+  ] as const) {
+    test(`POST /users rejects ${label} with a 400 that matches the Error schema`, async ({ request }) => {
+      const res = await request.post('/users', { headers: { 'Idempotency-Key': newKey() }, data });
+      expect(res.status()).toBe(400);
+      expect(validateAgainst('Error', await res.json())).toEqual([]);
+    });
+  }
+
+  test('GET unknown user returns 404 Error', async ({ request }) => {
+    const res = await request.get('/users/usr_000000000000');
+    expect(res.status()).toBe(404);
+    expect(validateAgainst('Error', await res.json())).toEqual([]);
+  });
+
+  test('the schema validator itself catches a broken payload', () => {
+    // Guard: proves the contract check is not a no-op.
+    const errors = validateAgainst('User', { id: 'bad', firstName: 'x' });
+    expect(errors.length).toBeGreaterThan(0);
+  });
+});

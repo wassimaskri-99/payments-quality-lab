@@ -1,0 +1,29 @@
+{
+  "name": "payments-quality-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QA portfolio: payments API on top of Mangopay (mock or sandbox) - OpenAPI, Pact, Kafka, resilience, Python, k6/JMeter",
+  "scripts": {
+    "mock": "prism mock contracts/mangopay-subset.yaml -p 4010 -h 127.0.0.1",
+    "api": "tsx services/payments-api/src/server.ts",
+    "test": "playwright test",
+    "lint:contracts": "node scripts/check-contracts.mjs",
+    "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
+    "test:resilience": "playwright test tests/resilience"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@stoplight/prism-cli": "^5.12.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.0",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "js-yaml": "^4.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "wiremock": "^3.13.3"
+  }
+}

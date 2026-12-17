@@ -1,0 +1,90 @@
+openapi: 3.0.3
+info:
+  title: Mangopay API v2.01 (subset used by payments-api)
+  version: 2.01-subset
+  description: >
+    Hand-written subset of the Mangopay API, used to run a local mock with Prism.
+    It only covers the calls payments-api makes. Field names follow Mangopay (PascalCase).
+servers:
+  - url: http://127.0.0.1:4010
+paths:
+  /v2.01/oauth/token:
+    post:
+      operationId: getToken
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [client_credentials] }
+      responses:
+        '200':
+          description: OAuth token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in]
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string }
+                  expires_in: { type: integer }
+              example:
+                access_token: mock-token
+                token_type: Bearer
+                expires_in: 3600
+  /v2.01/{ClientId}/users/natural:
+    post:
+      operationId: createNaturalUser
+      parameters:
+        - name: ClientId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [FirstName, LastName, Email, UserCategory, TermsAndConditionsAccepted]
+              properties:
+                FirstName: { type: string }
+                LastName: { type: string }
+                Email: { type: string, format: email }
+                UserCategory: { type: string, enum: [PAYER, OWNER] }
+                TermsAndConditionsAccepted: { type: boolean }
+                Tag: { type: string }
+      responses:
+        '200':
+          description: Natural user created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NaturalUser'
+              example:
+                Id: user_m_01JMOCK0000000000000000001
+                FirstName: Wassim
+                LastName: Askri
+                Email: wassim@example.com
+                PersonType: NATURAL
+                UserCategory: PAYER
+                CreationDate: 1765900800
+                Tag: payments-quality-lab
+components:
+  schemas:
+    NaturalUser:
+      type: object
+      required: [Id, FirstName, LastName, Email, PersonType, UserCategory, CreationDate]
+      properties:
+        Id: { type: string }
+        FirstName: { type: string }
+        LastName: { type: string }
+        Email: { type: string }
+        PersonType: { type: string, enum: [NATURAL] }
+        UserCategory: { type: string, enum: [PAYER, OWNER] }
+        CreationDate: { type: integer }
+        Tag: { type: string }

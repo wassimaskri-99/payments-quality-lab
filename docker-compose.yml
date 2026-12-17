@@ -1,0 +1,41 @@
+# docker compose up  -> mock Mangopay + payments-api + Kafka (Redpanda, used from week 5)
+services:
+  mangopay-mock:
+    image: stoplight/prism:5
+    command: mock -h 0.0.0.0 -p 4010 /contracts/mangopay-subset.yaml
+    volumes:
+      - ./contracts:/contracts:ro
+    ports:
+      - "4010:4010"
+
+  payments-api:
+    build:
+      context: .
+      dockerfile: services/payments-api/Dockerfile
+    environment:
+      PROVIDER_MODE: ${PROVIDER_MODE:-mock}
+      MANGOPAY_BASE_URL: ${MANGOPAY_BASE_URL:-http://mangopay-mock:4010}
+      MANGOPAY_CLIENT_ID: ${MANGOPAY_CLIENT_ID:-mock-client}
+      MANGOPAY_API_KEY: ${MANGOPAY_API_KEY:-mock-key}
+      HOST: 0.0.0.0
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - mangopay-mock
+
+  redpanda:
+    image: redpandadata/redpanda:latest
+    command:
+      - redpanda start
+      - --overprovisioned
+      - --smp 1
+      - --memory 512M
+      - --reserve-memory 0M
+      - --node-id 0
+      - --check=false
+      - --kafka-addr PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://localhost:9092
+    ports:
+      - "9092:9092"
+    profiles: ["kafka"]

@@ -1,0 +1,40 @@
+import { defineConfig } from '@playwright/test';
+
+const API_PORT = Number(process.env.PORT ?? 3000);
+const mode = process.env.PROVIDER_MODE ?? 'mock';
+
+// mock mode: tests -> payments-api -> WireMock (fault injection, :4020) -> Prism (Mangopay mock, :4010)
+export default defineConfig({
+  testDir: 'tests',
+  globalSetup: './tests/support/global-setup.ts',
+  workers: 1, // tests share the WireMock instance (stubs + request journal)
+  reporter: [['list'], ['html', { open: 'never' }]],
+  use: { baseURL: `http://127.0.0.1:${API_PORT}` },
+  webServer: [
+    ...(mode === 'mock'
+      ? [
+          { command: 'npm run mock', port: 4010, reuseExistingServer: true, timeout: 60_000 },
+          {
+            command: 'npm run wiremock',
+            url: 'http://127.0.0.1:4020/__admin/mappings',
+            reuseExistingServer: true,
+            timeout: 90_000,
+          },
+        ]
+      : []),
+    {
+      command: 'npm run api',
+      url: `http://127.0.0.1:${API_PORT}/health`,
+      reuseExistingServer: true,
+      timeout: 60_000,
+      env: {
+        LOG: 'off',
+        PROVIDER_MODE: mode,
+        ...(mode === 'mock' ? { MANGOPAY_BASE_URL: 'http://127.0.0.1:4020' } : {}),
+        PROVIDER_TIMEOUT_MS: '800',
+        PROVIDER_MAX_ATTEMPTS: '3',
+        PROVIDER_BACKOFF_MS: '50',
+      },
+    },
+  ],
+});
