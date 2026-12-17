@@ -23,6 +23,7 @@
                   "  pm.expect(b.status).to.eql('ok');",
                   "  pm.expect(['mock', 'sandbox']).to.include(b.providerMode);",
                   "});",
+                  "pm.test('X-Request-Id is a UUID', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
                   "pm.test('answers in < 500 ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
                 ]
               }
@@ -38,6 +39,53 @@
               ],
               "path": [
                 "health"
+              ]
+            }
+          }
+        },
+        {
+          "name": "01b Ready",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('ready, event bus known', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql('ready');",
+                  "  pm.expect(['kafka', 'memory']).to.include(b.eventBus);",
+                  "});",
+                  "pm.test('the X-Request-Id sent is returned', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.eql(pm.collectionVariables.get('requestId')));"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('requestId', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{requestId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ready"
               ]
             }
           }
@@ -602,6 +650,10 @@
     },
     {
       "key": "payinId",
+      "value": ""
+    },
+    {
+      "key": "requestId",
       "value": ""
     }
   ]

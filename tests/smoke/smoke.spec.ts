@@ -14,6 +14,14 @@ test.describe('smoke', () => {
     expect(['kafka', 'memory']).toContain(body.eventBus);
   });
 
+  test('ready: the event bus is reachable, and the X-Request-Id sent comes back', async ({ request }) => {
+    const requestId = randomUUID();
+    const res = await request.get('/ready', { headers: { 'X-Request-Id': requestId } });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).status).toBe('ready');
+    expect(res.headers()['x-request-id']).toBe(requestId);
+  });
+
   test('payer: create, replay with the same key, read back', async ({ request }) => {
     const key = randomUUID();
     const data = { firstName: 'Smoke', lastName: 'Test', email: `smoke+${Date.now()}@example.com` };
