@@ -34,7 +34,8 @@ jobs:
       - run: npm run lint
       - name: Architecture rules (dependency-cruiser)
         run: npm run lint:arch
-      - run: npx playwright test
+      - name: Full suite with coverage (c8, threshold in .c8rc.json)
+        run: npm run test:coverage
         env:
           PROVIDER_MODE: mock
           PACT_DO_NOT_TRACK: 'true'
@@ -52,7 +53,12 @@ jobs:
         if: always()
         with:
           name: newman-report
-          path: reports
+          path: reports/newman-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: reports/coverage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,3 +74,22 @@ jobs:
         with:
           name: pact-contract
           path: pacts
+
+  # Mutation testing (Stryker) on domain + application: are the unit tests able to catch a bug?
+  # Separate job: it only needs Node and runs in parallel with api-contract.
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Stryker (fails under 80 %, see stryker.config.mjs)
+        run: npm run test:mutation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: reports/mutation

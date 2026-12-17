@@ -6,6 +6,7 @@ allure-results/
 allure-report/
 pacts/
 reports/
+.stryker-tmp/
 .idea/
 .DS_Store
 tests/karate/target/

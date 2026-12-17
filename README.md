@@ -44,6 +44,11 @@ docs/                   architecture.md · git-workflow.md · adr/ · prompts/
 Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
 `npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + all tests. CI runs the same gates.
 
+## Coverage and mutation testing
+
+- **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI.
+- **Mutation** (`npm run test:mutation`): Stryker mutates `domain/` and `application/` of both services and runs the unit tests against each mutant (`tests/unit/playwright.config.ts`, no server). CI job `mutation` fails under **80 %**; HTML report in `reports/mutation/`.
+
 ## Two provider modes
 
 - **mock** (default, CI): a local Mangopay mock served by Prism from `contracts/mangopay-subset.yaml`. No keys needed.
@@ -53,11 +58,13 @@ Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architectur
 
 ```bash
 npm install
-npx playwright test            # starts the mock + the API, runs the tests
+npx playwright test            # starts the mock + its own API on :3300 (PORT to change it), runs the tests
 # or with Docker
 docker compose up --build      # mock + API on http://localhost:3000
 docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
 ```
+
+Playwright uses its own port (3300) so it never reuses a docker compose API on 3000 by mistake: that one runs without test hooks and without WireMock. Postman and Karate keep targeting :3000 (`npm run api` or docker compose).
 
 ## Postman / Newman
 

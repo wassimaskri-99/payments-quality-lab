@@ -1,5 +1,4 @@
 import { PayerId } from '../../domain/payer/value-objects.js';
-import { DomainError } from '../../domain/shared/domain-error.js';
 import { ApplicationError } from '../application-error.js';
 import type { PayerView } from '../dto/payer.dto.js';
 import { toPayerView } from '../dto/payer.mapper.js';
@@ -18,9 +17,8 @@ export class GetPayer {
   private parse(rawId: string): PayerId {
     try {
       return PayerId.parse(rawId);
-    } catch (e) {
-      if (e instanceof DomainError) throw notFound(rawId);
-      throw e;
+    } catch {
+      throw notFound(rawId); // PayerId.parse only fails on a malformed id
     }
   }
 }
