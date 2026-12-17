@@ -13,6 +13,7 @@ export default tseslint.config(
       'test-results/',
       'reports/',
       'pacts/',
+      '.stryker-tmp/',
     ],
   },
   js.configs.recommended,
