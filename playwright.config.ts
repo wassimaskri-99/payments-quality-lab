@@ -5,7 +5,9 @@ const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 // TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
 const target = process.env.TARGET_URL;
-// SIGTERM instead of the default SIGKILL: our servers exit cleanly, so c8 can collect their coverage
+// SIGTERM instead of the default SIGKILL: our servers exit cleanly, so c8 can collect their coverage.
+// Servers run as one node process each: an npm/tsx wrapper would relay a second SIGTERM and kill the
+// server while it is still closing, before it writes its coverage.
 const gracefulShutdown = { signal: 'SIGTERM' as const, timeout: 15_000 }; // worker: ~4 s to leave Kafka
 
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020) -> Prism (Mangopay mock, :4010)
@@ -43,7 +45,6 @@ export default defineConfig({
         ...(kafka
           ? [
               {
-                // one process (no npm/tsx wrapper relaying a second SIGTERM): the worker gets time to leave Kafka and write its coverage
                 command: 'node --import tsx services/ledger-worker/src/main/worker.ts',
                 url: 'http://127.0.0.1:3100/health',
                 reuseExistingServer: true,
@@ -53,7 +54,7 @@ export default defineConfig({
             ]
           : []),
         {
-          command: 'npm run api',
+          command: 'node --import tsx services/payments-api/src/main/server.ts',
           url: `http://127.0.0.1:${API_PORT}/health`,
           reuseExistingServer: true,
           timeout: 60_000,
