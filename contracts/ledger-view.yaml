@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: ledger-view
+  version: 0.1.0
+  description: >
+    Read-only HTTP view of ledger-worker (tests and humans). The ledger itself is fed by Kafka
+    (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded.
+    Fields marked `x-planned-in` are part of the contract but not produced yet.
+servers:
+  - url: http://127.0.0.1:3100
+paths:
+  /health:
+    get:
+      operationId: ledgerHealth
+      responses:
+        '200':
+          description: Worker up and consuming
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok] }
+  /stats:
+    get:
+      operationId: ledgerStats
+      responses:
+        '200':
+          description: Counters since the worker started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Stats'
+  /entries:
+    get:
+      operationId: ledgerEntries
+      parameters:
+        - name: resourceId
+          in: query
+          required: false
+          description: Only the entries of this resource (Mangopay RessourceId)
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Entries in the order they were recorded (empty list when nothing matches)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Entry'
+components:
+  schemas:
+    Stats:
+      type: object
+      additionalProperties: false
+      required: [processed, duplicates, deadLettered]
+      properties:
+        processed: { type: integer, minimum: 0 }
+        duplicates: { type: integer, minimum: 0 }
+        deadLettered: { type: integer, minimum: 0 }
+      example: { processed: 3, duplicates: 1, deadLettered: 0 }
+    Entry:
+      type: object
+      additionalProperties: false
+      required: [eventId, type, resourceId, occurredAt, partition, offset]
+      properties:
+        eventId: { type: string, pattern: '^evt_[a-f0-9]{24}$' }
+        type: { type: string, pattern: '^[A-Z][A-Z0-9_]{2,63}$' }
+        resourceId: { type: string, minLength: 1, maxLength: 128 }
+        occurredAt: { type: string, format: date-time }
+        partition: { type: integer, minimum: 0 }
+        offset: { type: string, pattern: '^[0-9]+$' }
+        amount:
+          x-planned-in: PQL-07
+          description: Amount booked by a pay-in event, in integer cents
+          type: object
+          additionalProperties: false
+          required: [value, currency]
+          properties:
+            value: { type: integer, minimum: 1, maximum: 1000000 }
+            currency: { type: string, enum: [EUR, USD, GBP] }
+        requestId:
+          x-planned-in: PQL-04
+          description: x-request-id header of the Kafka message (correlation id)
+          type: string
+          format: uuid
+      example:
+        eventId: evt_0123456789abcdef01234567
+        type: PAYIN_NORMAL_SUCCEEDED
+        resourceId: payin_m_01JMOCK0000000000000000001
+        occurredAt: '2025-12-17T14:00:00.000Z'
+        partition: 0
+        offset: '0'

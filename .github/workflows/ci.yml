@@ -34,6 +34,8 @@ jobs:
       - run: npm run lint
       - name: Architecture rules (dependency-cruiser)
         run: npm run lint:arch
+      - name: Contracts (OpenAPI valid, examples match schemas, public API rules)
+        run: npm run lint:contracts
       - name: Full suite with coverage (c8, threshold in .c8rc.json)
         run: npm run test:coverage
         env:
