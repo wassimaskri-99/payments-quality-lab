@@ -28,6 +28,23 @@ docker compose up --build      # mock + API on http://localhost:3000
 docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
 ```
 
+## Postman / Newman
+
+`postman/payments-api.postman_collection.json` + `postman/local.postman_environment.json`: 12 requests, 19 assertions (status, JSON schema, idempotency replay, 4xx codes, webhook duplicate, response time).
+
+- **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
+- **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). The CI runs it on every push.
+
+## Karate (Gherkin API tests)
+
+`karate/` is a small Maven project: `users.feature` (health, create + replay + 422 + read back, missing key, 4 invalid bodies, 404) and `webhook.feature` (published then duplicate, 3 invalid notifications). Same API, same rules as Postman, written in Gherkin like a banking QA team would.
+
+```bash
+# needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000
+npm run test:karate                 # or: mvn -f karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
+open karate/target/karate-reports/karate-summary.html
+```
+
 ## What v0.4 checks — events (Mangopay webhook -> Kafka -> ledger-worker)
 
 - `GET /hooks/mangopay?EventType=&RessourceId=&Date=` (Mangopay's real format; `RessourceId` is their spelling) publishes an event on `payments.events`, key = resource id, value = `contracts/events/payment-event.schema.json`.

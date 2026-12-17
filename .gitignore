@@ -5,5 +5,7 @@ playwright-report/
 allure-results/
 allure-report/
 pacts/
+reports/
 .idea/
 .DS_Store
+karate/target/

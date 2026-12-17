@@ -15,6 +15,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: maven
       - name: Start Redpanda (Kafka API)
         run: |
           docker run -d --name redpanda -p 9092:9092 docker.redpanda.com/redpandadata/redpanda:v24.2.7 \
@@ -32,6 +33,24 @@ jobs:
           PACT_DO_NOT_TRACK: 'true'
           KAFKA_BROKERS: localhost:9092
           KAFKAJS_NO_PARTITIONER_WARNING: '1'
+      - name: API tests against the running API (Postman/Newman + Karate)
+        run: |
+          npm run mock > /tmp/mock.log 2>&1 &
+          MANGOPAY_BASE_URL=http://127.0.0.1:4010 LOG=off npm run api > /tmp/api.log 2>&1 &
+          npx wait-on -t 60000 tcp:127.0.0.1:4010 http://127.0.0.1:3000/health
+          npm run test:postman -- --env-var baseUrl=http://127.0.0.1:3000
+          echo "--- Karate (same running API) ---"
+          mvn -B -f karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: newman-report
+          path: reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: karate-report
+          path: karate/target/karate-reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:

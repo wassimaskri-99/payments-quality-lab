@@ -1,0 +1,608 @@
+{
+  "info": {
+    "_postman_id": "aad73ab9-37ca-49ee-a606-30642ea45888",
+    "name": "Payments Quality Lab - payments-api",
+    "description": "Functional + negative tests of payments-api (mock mode). Run in order: requests share variables (idemKey, userId, payinId). CLI: npm run test:postman",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "01 Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('status ok, provider mode known', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql('ok');",
+                  "  pm.expect(['mock', 'sandbox']).to.include(b.providerMode);",
+                  "});",
+                  "pm.test('answers in < 500 ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          }
+        },
+        {
+          "name": "02 Create payer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// a fresh key per run; the next requests reuse it on purpose",
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const userSchema = {",
+                  "  type: 'object', additionalProperties: false,",
+                  "  required: ['id', 'firstName', 'lastName', 'email', 'providerUserId', 'createdAt'],",
+                  "  properties: {",
+                  "    id: { type: 'string', pattern: '^usr_[a-z0-9]{12}$' },",
+                  "    firstName: { type: 'string' }, lastName: { type: 'string' },",
+                  "    email: { type: 'string' }, providerUserId: { type: 'string', minLength: 1 },",
+                  "    createdAt: { type: 'string' }",
+                  "  }",
+                  "};",
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('body matches the User schema of the contract', () => pm.response.to.have.jsonSchema(userSchema));",
+                  "pm.test('first call is not a replay', () => pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('false'));",
+                  "pm.test('echoes the input', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.email).to.eql('wassim@example.com');",
+                  "  pm.expect(b.firstName).to.eql('Wassim');",
+                  "});",
+                  "pm.collectionVariables.set('userId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Wassim\",\n  \"lastName\": \"Askri\",\n  \"email\": \"wassim@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "03 Same key + same body = replay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201, replayed', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "});",
+                  "pm.test('same payer as request 02 (no second payer created)', () =>",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('userId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Wassim\",\n  \"lastName\": \"Askri\",\n  \"email\": \"wassim@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "04 Same key + other body = 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('422 IDEMPOTENCY_KEY_REUSED', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REUSED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Autre\",\n  \"lastName\": \"Askri\",\n  \"email\": \"wassim@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "05 Missing Idempotency-Key = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 IDEMPOTENCY_KEY_REQUIRED', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Wassim\",\n  \"lastName\": \"Askri\",\n  \"email\": \"wassim@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "06 Invalid email = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Wassim\",\n  \"lastName\": \"Askri\",\n  \"email\": \"pas-un-email\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "07 Unknown field = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400: an unknown field is refused, not silently dropped', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Wassim\",\n  \"lastName\": \"Askri\",\n  \"email\": \"wassim@example.com\",\n  \"iban\": \"FR7612345\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "08 Get payer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const userSchema = {",
+                  "  type: 'object', additionalProperties: false,",
+                  "  required: ['id', 'firstName', 'lastName', 'email', 'providerUserId', 'createdAt'],",
+                  "  properties: {",
+                  "    id: { type: 'string', pattern: '^usr_[a-z0-9]{12}$' },",
+                  "    firstName: { type: 'string' }, lastName: { type: 'string' },",
+                  "    email: { type: 'string' }, providerUserId: { type: 'string', minLength: 1 },",
+                  "    createdAt: { type: 'string' }",
+                  "  }",
+                  "};",
+                  "pm.test('200 + same payer', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.response.to.have.jsonSchema(userSchema);",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('userId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{userId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "09 Unknown payer = 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/usr_000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "usr_000000000000"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mangopay webhook",
+      "item": [
+        {
+          "name": "10 Webhook payin succeeded",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('payinId', 'payin_pm_' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 published', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('published');",
+                  "});",
+                  "pm.test('answers under the 2 s Mangopay limit', () => pm.expect(pm.response.responseTime).to.be.below(2000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId={{payinId}}&Date=1765980000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "{{payinId}}"
+                },
+                {
+                  "key": "Date",
+                  "value": "1765980000"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "11 Same webhook again = duplicate",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 duplicate (Mangopay retry is absorbed)', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('duplicate');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId={{payinId}}&Date=1765980000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "{{payinId}}"
+                },
+                {
+                  "key": "Date",
+                  "value": "1765980000"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "12 Webhook with bad Date = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=payin_x&Date=2025-12-17",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "payin_x"
+                },
+                {
+                  "key": "Date",
+                  "value": "2025-12-17"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "idemKey",
+      "value": ""
+    },
+    {
+      "key": "userId",
+      "value": ""
+    },
+    {
+      "key": "payinId",
+      "value": ""
+    }
+  ]
+}
