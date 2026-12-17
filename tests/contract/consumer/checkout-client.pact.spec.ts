@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { PactV3, MatchersV3 } from '@pact-foundation/pact';
-import { PaymentsClient, PaymentsApiError, type CreateUserInput } from '../../../services/checkout-client/src/client';
+import { PaymentsClient, PaymentsApiError, type CreateUserInput } from '@checkout-client/client';
 
 // CONSUMER side: checkout-client says what it sends and the minimum it needs back.
 // Running these tests writes pacts/checkout-client-payments-api.json (the contract).

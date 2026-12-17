@@ -8,7 +8,7 @@ export default tseslint.config(
     ignores: [
       '.dependency-cruiser.cjs',
       'node_modules/',
-      'karate/',
+      'tests/karate/',
       'playwright-report/',
       'test-results/',
       'reports/',

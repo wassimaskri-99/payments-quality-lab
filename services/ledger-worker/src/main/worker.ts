@@ -15,6 +15,7 @@ const settings = {
   group: env['KAFKA_GROUP'] ?? 'ledger-worker',
 };
 const port = Number(env['WORKER_PORT'] ?? 3100);
+const host = env['WORKER_HOST'] ?? '127.0.0.1';
 const schemaPath = resolve(__dirname, '../../../../contracts/events/payment-event.schema.json');
 
 const ledger = new Ledger();
@@ -32,7 +33,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 runtime
   .start(message => processEvent.execute(message))
   .then(() => {
-    startLedgerView(ledger, port);
+    startLedgerView(ledger, port, host);
     console.log(`ledger-worker on :${port}, consuming ${settings.topic} as ${settings.group}`);
   })
   .catch((err: unknown) => {

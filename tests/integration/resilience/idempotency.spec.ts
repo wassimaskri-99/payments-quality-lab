@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { validateAgainst } from '../support/contract';
-import { newKey } from '../support/keys';
-import { resetWireMock, userCalls } from '../support/wiremock';
+import { validateAgainst } from '@support/contract';
+import { newKey } from '@support/keys';
+import { resetWireMock, userCalls } from '@support/wiremock';
 
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
 

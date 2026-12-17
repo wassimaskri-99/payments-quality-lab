@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { validateAgainst } from '../support/contract';
-import { newKey } from '../support/keys';
-import { resetWireMock } from '../support/wiremock';
+import { validateAgainst } from '@support/contract';
+import { newKey } from '@support/keys';
+import { resetWireMock } from '@support/wiremock';
 
 test.describe('Users API — contract checks', () => {
   test.beforeEach(async () => {

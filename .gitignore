@@ -8,4 +8,4 @@ pacts/
 reports/
 .idea/
 .DS_Store
-karate/target/
+tests/karate/target/

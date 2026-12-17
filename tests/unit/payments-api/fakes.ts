@@ -1,12 +1,9 @@
-import type { PaymentEventPublisher } from '../../../services/payments-api/src/application/ports/event-publisher';
-import {
-  type PaymentProvider,
-  ProviderFailure,
-} from '../../../services/payments-api/src/application/ports/payment-provider';
-import type { Clock, IdGenerator } from '../../../services/payments-api/src/application/ports/system';
-import type { PayerIdentity } from '../../../services/payments-api/src/domain/payer/payer';
-import { PayerId } from '../../../services/payments-api/src/domain/payer/value-objects';
-import type { PaymentEvent } from '../../../services/payments-api/src/domain/payment-event/payment-event';
+import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
+import { type PaymentProvider, ProviderFailure } from '@payments-api/application/ports/payment-provider';
+import type { Clock, IdGenerator } from '@payments-api/application/ports/system';
+import type { PayerIdentity } from '@payments-api/domain/payer/payer';
+import { PayerId } from '@payments-api/domain/payer/value-objects';
+import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 
 // Hand-written test doubles for the ports: use cases are tested without HTTP, Mangopay or Kafka.
 export const fixedClock = (iso = '2026-12-17T15:00:00.000Z'): Clock => ({ now: () => new Date(iso) });

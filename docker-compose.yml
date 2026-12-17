@@ -24,6 +24,18 @@ services:
     depends_on:
       - mangopay-mock
 
+  ledger-worker:
+    build:
+      context: .
+      dockerfile: services/ledger-worker/Dockerfile
+    environment:
+      KAFKA_BROKERS: redpanda:29092
+    ports:
+      - "3100:3100"
+    depends_on:
+      - redpanda
+    profiles: ["kafka"]
+
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
     command:
@@ -31,8 +43,8 @@ services:
       - --mode dev-container
       - --smp 1
       - --overprovisioned
-      - --kafka-addr PLAINTEXT://0.0.0.0:9092
-      - --advertise-kafka-addr PLAINTEXT://localhost:9092
+      - --kafka-addr internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr internal://redpanda:29092,external://localhost:9092
     ports:
       - "9092:9092"
     profiles: ["kafka"]

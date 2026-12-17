@@ -1,13 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { ProviderFailure } from '../../../services/payments-api/src/application/ports/payment-provider';
-import { InMemoryIdempotencyStore } from '../../../services/payments-api/src/infrastructure/idempotency/in-memory-idempotency-store';
-import {
-  fromNaturalUserDto,
-  toCreateNaturalUserDto,
-} from '../../../services/payments-api/src/infrastructure/mangopay/mangopay.mapper';
-import { toMessage } from '../../../services/payments-api/src/infrastructure/messaging/payment-event.message';
-import { Email, PersonName } from '../../../services/payments-api/src/domain/payer/value-objects';
-import { paymentEventFrom } from '../../../services/payments-api/src/domain/payment-event/payment-event';
+import { ProviderFailure } from '@payments-api/application/ports/payment-provider';
+import { InMemoryIdempotencyStore } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-store';
+import { fromNaturalUserDto, toCreateNaturalUserDto } from '@payments-api/infrastructure/mangopay/mangopay.mapper';
+import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
+import { Email, PersonName } from '@payments-api/domain/payer/value-objects';
+import { paymentEventFrom } from '@payments-api/domain/payment-event/payment-event';
 
 test.describe('infrastructure mappers and stores (unit)', () => {
   test('payer identity maps to the Mangopay PascalCase DTO (PAYER, T&C accepted)', () => {

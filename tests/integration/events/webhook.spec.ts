@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
-import { validateAgainst } from '../support/contract';
-import { eventSchemaErrors, hookUrl, newResourceId } from '../support/events';
+import { validateAgainst } from '@support/contract';
+import { eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
 
 // Webhook -> event, checked through what payments-api published (works with or without Kafka).
 const DATE = 1765980000; // 2025-12-17T14:00:00Z

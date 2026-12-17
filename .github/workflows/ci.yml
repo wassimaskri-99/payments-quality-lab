@@ -43,7 +43,7 @@ jobs:
           npx wait-on -t 60000 tcp:127.0.0.1:4010 http://127.0.0.1:3000/health
           npm run test:postman -- --env-var baseUrl=http://127.0.0.1:3000
           echo "--- Karate (same running API) ---"
-          mvn -B -f karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
+          mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,7 +53,7 @@ jobs:
         if: always()
         with:
           name: karate-report
-          path: karate/target/karate-reports
+          path: tests/karate/target/karate-reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:

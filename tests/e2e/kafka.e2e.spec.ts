@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { Kafka, logLevel } from 'kafkajs';
-import { KAFKA_BROKERS, WORKER, eventSchemaErrors, hookUrl, newResourceId } from '../support/events';
+import { KAFKA_BROKERS, WORKER, eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
 
 // End to end with a real broker: webhook -> payments-api -> Kafka -> ledger-worker.
 // Runs only when KAFKA_BROKERS is set (CI starts Redpanda; locally: docker compose --profile kafka up).

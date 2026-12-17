@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { Email, PayerId, PersonName } from '../../../services/payments-api/src/domain/payer/value-objects';
-import { eventIdOf, paymentEventFrom } from '../../../services/payments-api/src/domain/payment-event/payment-event';
-import { DomainError } from '../../../services/payments-api/src/domain/shared/domain-error';
+import { Email, PayerId, PersonName } from '@payments-api/domain/payer/value-objects';
+import { eventIdOf, paymentEventFrom } from '@payments-api/domain/payment-event/payment-event';
+import { DomainError } from '@payments-api/domain/shared/domain-error';
 
 const notification = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };
 

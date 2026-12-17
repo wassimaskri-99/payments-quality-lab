@@ -14,7 +14,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "forceConsistentCasingInFileNames": true,
-    "useUnknownInCatchVariables": true
+    "useUnknownInCatchVariables": true,
+    "baseUrl": ".",
+    "paths": {
+      "@payments-api/*": ["services/payments-api/src/*"],
+      "@ledger-worker/*": ["services/ledger-worker/src/*"],
+      "@checkout-client/*": ["services/checkout-client/src/*"],
+      "@support/*": ["tests/support/*"]
+    }
   },
   "include": ["services", "tests", "playwright.config.ts"]
 }

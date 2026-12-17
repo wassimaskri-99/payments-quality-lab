@@ -13,9 +13,10 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${API_PORT}` },
   projects: [
     { name: 'unit', testDir: 'tests/unit' },
-    { name: 'api', testDir: 'tests/api' },
-    { name: 'resilience', testDir: 'tests/resilience' },
-    { name: 'events', testDir: 'tests/events' },
+    { name: 'api', testDir: 'tests/integration/api' },
+    { name: 'resilience', testDir: 'tests/integration/resilience' },
+    { name: 'events', testDir: 'tests/integration/events' },
+    { name: 'e2e', testDir: 'tests/e2e' },
     { name: 'contract-consumer', testDir: 'tests/contract/consumer' },
     // the provider verifies the contract the consumer tests just wrote
     { name: 'contract-provider', testDir: 'tests/contract/provider', dependencies: ['contract-consumer'] },

@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
-import { validateAgainst } from '../support/contract';
-import { newKey } from '../support/keys';
-import { faults, resetWireMock, userCalls } from '../support/wiremock';
+import { validateAgainst } from '@support/contract';
+import { newKey } from '@support/keys';
+import { faults, resetWireMock, userCalls } from '@support/wiremock';
 
 // The API under test runs with PROVIDER_MAX_ATTEMPTS=3 and PROVIDER_TIMEOUT_MS=800 (see playwright.config.ts).
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };

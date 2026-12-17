@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loadConfig } from '../../../services/payments-api/src/main/config';
+import { loadConfig } from '@payments-api/main/config';
 
 test.describe('main/config (unit)', () => {
   test('defaults: mock provider, no Kafka, port 3000', () => {

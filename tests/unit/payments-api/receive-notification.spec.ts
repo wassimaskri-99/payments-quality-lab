@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { ApplicationError } from '../../../services/payments-api/src/application/application-error';
-import { ReceiveProviderNotification } from '../../../services/payments-api/src/application/use-cases/receive-provider-notification';
+import { ApplicationError } from '@payments-api/application/application-error';
+import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
 import { FakePublisher, fixedClock } from './fakes';
 
 const cmd = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };

@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import type { DeadLetterPublisher, IncomingMessage } from '../../../services/ledger-worker/src/application/ports/ports';
-import { ProcessPaymentEvent } from '../../../services/ledger-worker/src/application/use-cases/process-payment-event';
-import { Ledger } from '../../../services/ledger-worker/src/domain/ledger';
-import { AjvEventValidator } from '../../../services/ledger-worker/src/infrastructure/ajv-event-validator';
+import type { DeadLetterPublisher, IncomingMessage } from '@ledger-worker/application/ports/ports';
+import { ProcessPaymentEvent } from '@ledger-worker/application/use-cases/process-payment-event';
+import { Ledger } from '@ledger-worker/domain/ledger';
+import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-validator';
 
 const schema = JSON.parse(readFileSync('contracts/events/payment-event.schema.json', 'utf8')) as object;
 const event = {

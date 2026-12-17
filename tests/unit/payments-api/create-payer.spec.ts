@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
-import { ApplicationError } from '../../../services/payments-api/src/application/application-error';
-import { CreatePayer } from '../../../services/payments-api/src/application/use-cases/create-payer';
-import { GetPayer } from '../../../services/payments-api/src/application/use-cases/get-payer';
-import type { Payer } from '../../../services/payments-api/src/domain/payer/payer';
-import { DomainError } from '../../../services/payments-api/src/domain/shared/domain-error';
-import { InMemoryIdempotencyStore } from '../../../services/payments-api/src/infrastructure/idempotency/in-memory-idempotency-store';
-import { InMemoryPayerRepository } from '../../../services/payments-api/src/infrastructure/persistence/in-memory-payer-repository';
+import { ApplicationError } from '@payments-api/application/application-error';
+import { CreatePayer } from '@payments-api/application/use-cases/create-payer';
+import { GetPayer } from '@payments-api/application/use-cases/get-payer';
+import type { Payer } from '@payments-api/domain/payer/payer';
+import { DomainError } from '@payments-api/domain/shared/domain-error';
+import { InMemoryIdempotencyStore } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-store';
+import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
 import { FakeProvider, failure, fixedClock, sequentialIds } from './fakes';
 
 const KEY = '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e';

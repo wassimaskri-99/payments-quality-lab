@@ -13,6 +13,25 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | Performance (k6 + JMeter) | `perf/` | ⏳ week 10 |
 | AI-assisted testing | `docs/AI-WORKFLOW.md` | ⏳ week 11 |
 
+## Repository layout
+
+```
+contracts/              OpenAPI (payments-api, Mangopay subset) + JSON Schema of Kafka events  <- single source of truth
+services/
+  payments-api/         REST API (Clean Architecture: domain / application / infrastructure / interface / main)
+  ledger-worker/        Kafka consumer -> ledger + DLQ (same layers)
+  checkout-client/      TypeScript client, Pact consumer
+tests/
+  unit/                 domain, use cases with fake ports, mappers, config (no server)
+  integration/          api/ · resilience/ (WireMock faults) · events/ (webhook -> bus)
+  contract/             Pact consumer + provider verification
+  e2e/                  Kafka end to end (runs when KAFKA_BROKERS is set)
+  postman/              Postman collection + environment (Newman in CI)
+  karate/               Karate (Gherkin) API tests, Maven project
+  support/              shared helpers (contract validation, WireMock admin, event helpers)
+docs/                   architecture.md · adr/ · prompts/
+```
+
 ## Architecture & quality gates
 
 Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
@@ -35,19 +54,19 @@ docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
 
 ## Postman / Newman
 
-`postman/payments-api.postman_collection.json` + `postman/local.postman_environment.json`: 12 requests, 19 assertions (status, JSON schema, idempotency replay, 4xx codes, webhook duplicate, response time).
+`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 12 requests, 19 assertions (status, JSON schema, idempotency replay, 4xx codes, webhook duplicate, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
 - **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). The CI runs it on every push.
 
 ## Karate (Gherkin API tests)
 
-`karate/` is a small Maven project: `users.feature` (health, create + replay + 422 + read back, missing key, 4 invalid bodies, 404) and `webhook.feature` (published then duplicate, 3 invalid notifications). Same API, same rules as Postman, written in Gherkin like a banking QA team would.
+`tests/karate/` is a small Maven project: `users.feature` (health, create + replay + 422 + read back, missing key, 4 invalid bodies, 404) and `webhook.feature` (published then duplicate, 3 invalid notifications). Same API, same rules as Postman, written in Gherkin like a banking QA team would.
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000
-npm run test:karate                 # or: mvn -f karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
-open karate/target/karate-reports/karate-summary.html
+npm run test:karate                 # or: mvn -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
+open tests/karate/target/karate-reports/karate-summary.html
 ```
 
 ## What v0.4 checks — events (Mangopay webhook -> Kafka -> ledger-worker)

@@ -1,8 +1,8 @@
 node_modules
-karate/target
+tests/karate/target
 playwright-report
 test-results
 reports
 pacts
 package-lock.json
-postman
+tests/postman
