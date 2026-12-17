@@ -6,7 +6,7 @@ import type { Payer } from '@payments-api/domain/payer/payer';
 import { DomainError } from '@payments-api/domain/shared/domain-error';
 import { InMemoryIdempotencyStore } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-store';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
-import { FakeProvider, failure, fixedClock, sequentialIds } from './fakes';
+import { FakeProvider, context, failure, fixedClock, sequentialIds } from './fakes';
 
 const KEY = '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e';
 const input = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
@@ -33,7 +33,7 @@ const errorOf = async (p: Promise<unknown>) =>
 test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
   test('creates the payer at the provider with the key, stores it, returns a view', async () => {
     const { provider, createPayer, getPayer } = setup();
-    const { payer, replayed } = await createPayer.execute({ ...input, idempotencyKey: KEY });
+    const { payer, replayed } = await createPayer.execute({ ...input, idempotencyKey: KEY }, context());
     expect(replayed).toBe(false);
     expect(payer).toEqual({
       id: 'usr_000000000001',
@@ -41,14 +41,21 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
       providerUserId: 'user_m_1',
       createdAt: '2026-12-17T15:00:00.000Z',
     });
-    expect(provider.calls).toEqual([{ identity: input, key: KEY }]);
+    expect(provider.calls).toEqual([{ identity: input, key: KEY, requestId: context().requestId }]);
     expect(await getPayer.execute(payer.id)).toEqual(payer);
+  });
+
+  test('forwards the request id of the caller to the provider', async () => {
+    const { provider, createPayer } = setup();
+    const requestId = 'e3c1a7f0-58b2-4c9d-8e1f-2a3b4c5d6e7f';
+    await createPayer.execute({ ...input, idempotencyKey: KEY }, context(requestId));
+    expect(provider.calls.map(c => c.requestId)).toEqual([requestId]);
   });
 
   test('same key + same input replays without calling the provider again', async () => {
     const { provider, createPayer } = setup();
-    const first = await createPayer.execute({ ...input, idempotencyKey: KEY });
-    const second = await createPayer.execute({ ...input, idempotencyKey: KEY });
+    const first = await createPayer.execute({ ...input, idempotencyKey: KEY }, context());
+    const second = await createPayer.execute({ ...input, idempotencyKey: KEY }, context());
     expect(second).toEqual({ payer: first.payer, replayed: true });
     expect(provider.calls).toHaveLength(1);
   });
@@ -56,15 +63,17 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
   test('concurrent calls with the same key reach the provider once', async () => {
     const { provider, createPayer } = setup();
     provider.delayMs = 20;
-    const results = await Promise.all([1, 2, 3].map(() => createPayer.execute({ ...input, idempotencyKey: KEY })));
+    const results = await Promise.all(
+      [1, 2, 3].map(() => createPayer.execute({ ...input, idempotencyKey: KEY }, context())),
+    );
     expect(new Set(results.map(r => r.payer.id)).size).toBe(1);
     expect(provider.calls).toHaveLength(1);
   });
 
   test('same key + other input is a conflict', async () => {
     const { createPayer } = setup();
-    await createPayer.execute({ ...input, idempotencyKey: KEY });
-    const err = await errorOf(createPayer.execute({ ...input, firstName: 'Autre', idempotencyKey: KEY }));
+    await createPayer.execute({ ...input, idempotencyKey: KEY }, context());
+    const err = await errorOf(createPayer.execute({ ...input, firstName: 'Autre', idempotencyKey: KEY }, context()));
     expect(err.code).toBe('IDEMPOTENCY_KEY_REUSED');
     expect(err.message).toBe('This Idempotency-Key was already used with a different body');
   });
@@ -72,7 +81,7 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
   for (const key of [undefined, 'short', 'x'.repeat(65), 'has spaces in it 1234']) {
     test(`refuses idempotency key ${JSON.stringify(key)}`, async () => {
       const { provider, createPayer } = setup();
-      const err = await errorOf(createPayer.execute({ ...input, idempotencyKey: key }));
+      const err = await errorOf(createPayer.execute({ ...input, idempotencyKey: key }, context()));
       expect(err.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
       expect(err.message).toBe('Header Idempotency-Key is required (16-64 chars: letters, digits, - or _)');
       expect(provider.calls).toHaveLength(0);
@@ -82,7 +91,7 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
   for (const field of ['firstName', 'lastName'] as const) {
     test(`blank ${field} is refused with the field name in the message`, async () => {
       const { provider, createPayer } = setup();
-      await expect(createPayer.execute({ ...input, [field]: ' ', idempotencyKey: KEY })).rejects.toThrow(
+      await expect(createPayer.execute({ ...input, [field]: ' ', idempotencyKey: KEY }, context())).rejects.toThrow(
         `${field} must be 1 to 100 characters`,
       );
       expect(provider.calls).toHaveLength(0);
@@ -91,9 +100,9 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
 
   test('invalid email is a domain error and the provider is not called', async () => {
     const { provider, createPayer } = setup();
-    await expect(createPayer.execute({ ...input, email: 'nope', idempotencyKey: KEY })).rejects.toBeInstanceOf(
-      DomainError,
-    );
+    await expect(
+      createPayer.execute({ ...input, email: 'nope', idempotencyKey: KEY }, context()),
+    ).rejects.toBeInstanceOf(DomainError);
     expect(provider.calls).toHaveLength(0);
   });
 
@@ -105,7 +114,7 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
     test(`provider ${kind} becomes ${code} with the attempt count, and nothing is stored`, async () => {
       const { provider, payers, createPayer } = setup();
       provider.failWith = failure(kind, 3);
-      const err = await errorOf(createPayer.execute({ ...input, idempotencyKey: KEY }));
+      const err = await errorOf(createPayer.execute({ ...input, idempotencyKey: KEY }, context()));
       expect(err).toBeInstanceOf(ApplicationError);
       expect(err.code).toBe(code);
       expect(err.details).toEqual({ attempts: 3 });
@@ -116,9 +125,9 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
   test('after a provider failure the same key can be retried successfully', async () => {
     const { provider, createPayer } = setup();
     provider.failWith = failure('UNAVAILABLE');
-    await errorOf(createPayer.execute({ ...input, idempotencyKey: KEY }));
+    await errorOf(createPayer.execute({ ...input, idempotencyKey: KEY }, context()));
     provider.failWith = undefined;
-    expect((await createPayer.execute({ ...input, idempotencyKey: KEY })).replayed).toBe(false);
+    expect((await createPayer.execute({ ...input, idempotencyKey: KEY }, context())).replayed).toBe(false);
   });
 
   test('GetPayer: unknown or malformed id is NOT_FOUND', async () => {

@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { validateAgainst } from '@support/contract';
 import { eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
 
@@ -17,6 +18,7 @@ test.describe('Mangopay webhook -> payments.events', () => {
   interface Published {
     key: string;
     topic: string;
+    headers: Record<string, string>;
     value: { type: string; eventId: string } & Record<string, unknown>;
   }
   const published = async (request: APIRequestContext, resourceId: string) =>
@@ -42,6 +44,17 @@ test.describe('Mangopay webhook -> payments.events', () => {
       occurredAt: '2025-12-17T14:00:00.000Z',
       source: 'mangopay-webhook',
     });
+  });
+
+  test('the published event carries the X-Request-Id of the webhook call in its x-request-id header', async ({
+    request,
+  }) => {
+    const id = randomUUID();
+    const rid = newResourceId();
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+    expect((await request.get(url, { headers: { 'X-Request-Id': id } })).status()).toBe(200);
+    const [event] = await published(request, rid);
+    expect(event!.headers).toEqual({ 'content-type': 'application/json', 'x-request-id': id });
   });
 
   test('Mangopay retries the same notification: second call is acknowledged as duplicate, nothing new published', async ({
