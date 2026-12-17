@@ -34,7 +34,7 @@ test.describe('domain (unit)', () => {
     ['payer id with wrong prefix', () => PayerId.parse('usr_XYZ'), 'payer-id-format', 'Invalid payer id: usr_XYZ'],
     ['payer id with text before', () => PayerId.parse('xusr_0123456789ab'), 'payer-id-format', /Invalid payer id/],
     ['payer id with text after', () => PayerId.parse('usr_0123456789abX'), 'payer-id-format', /Invalid payer id/],
-    ['email without domain dot', () => Email.parse('a@b'), 'email-format', 'Invalid email: a@b'],
+    ['email without domain dot', () => Email.parse('a@b'), 'email-format', 'Invalid email format'],
     ['email with two @', () => Email.parse('a@b@c.co'), 'email-format', /Invalid email/],
     ['email with text after the tld', () => Email.parse('a@b.co@'), 'email-format', /Invalid email/],
     ['email over 254 chars', () => Email.parse(`${'a'.repeat(250)}@b.co`), 'email-format', /Invalid email/],
@@ -77,6 +77,10 @@ test.describe('domain (unit)', () => {
     const build = () => paymentEventFrom({ ...notification, resourceId: '' }, new Date());
     expect(build).toThrow('Resource id is empty');
     expect(ruleOf(build)).toBe('resource-id');
+  });
+
+  test('an invalid email error never repeats the email (personal data)', () => {
+    expect(() => Email.parse('ada.lovelace@nowhere')).toThrow(/^Invalid email format$/);
   });
 
   test('a domain error is named DomainError (that is the label in logs and stack traces)', () => {

@@ -3,6 +3,7 @@ import { GetPayer } from '../application/use-cases/get-payer.js';
 import { ReceiveProviderNotification } from '../application/use-cases/receive-provider-notification.js';
 import type { Payer } from '../domain/payer/payer.js';
 import { InMemoryIdempotencyStore } from '../infrastructure/idempotency/in-memory-idempotency-store.js';
+import { MangopayClient } from '../infrastructure/mangopay/mangopay-client.js';
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
 import { InMemoryPayerRepository } from '../infrastructure/persistence/in-memory-payer-repository.js';
@@ -13,7 +14,7 @@ import type { AppConfig } from './config.js';
 export function buildContainer(cfg: AppConfig) {
   const payers = new InMemoryPayerRepository();
   const publisher = createEventPublisher(cfg.kafka);
-  const provider = new MangopayGateway(cfg.provider);
+  const provider = new MangopayGateway(new MangopayClient(cfg.provider, systemClock));
   return {
     payers,
     publisher,

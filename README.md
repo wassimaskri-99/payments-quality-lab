@@ -16,7 +16,7 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 ## Repository layout
 
 ```
-contracts/              OpenAPI (payments-api, Mangopay subset) + JSON Schema of Kafka events  <- single source of truth
+contracts/              OpenAPI (payments-api, Mangopay subset, ledger-view) + JSON Schema of Kafka events  <- single source of truth
 services/
   payments-api/         REST API (Clean Architecture: domain / application / infrastructure / interface / main)
   ledger-worker/        Kafka consumer -> ledger + DLQ (same layers)
@@ -49,6 +49,42 @@ Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architectur
 - **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI.
 - **Mutation** (`npm run test:mutation`): Stryker mutates `domain/` and `application/` of both services and runs the unit tests against each mutant (`tests/unit/playwright.config.ts`, no server). CI job `mutation` fails under **80 %**; HTML report in `reports/mutation/`.
 
+## Observability: correlation id, logs, health
+
+- Every response carries **`X-Request-Id`**: the client's value when it is a UUID, otherwise a new UUID. The same id is
+  in every JSON log line of the request (`requestId`), sent to Mangopay and in the `x-request-id` header of the Kafka
+  event ([ADR 0007](docs/adr/0007-correlation-id.md)). Emails are masked in logs (`w***@example.com`); request bodies
+  are never logged.
+- `GET /health` = liveness (process up). `GET /ready` = readiness: `503 NOT_READY` when Kafka is configured but does
+  not answer within `KAFKA_PUBLISH_TIMEOUT_MS`.
+- Metrics: only those of the [KPI catalogue](docs/quality/kpi-catalogue.md) (port `Metrics`; Prometheus in wave 2).
+- Quality rules for every PR: [definition of done](docs/quality/definition-of-done.md). Contracts gate:
+  `npm run lint:contracts`.
+
+## Configuration (environment variables)
+
+Read and validated once at start-up (`services/*/src/main/`); an invalid value stops the process with a clear message.
+Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) only in `.env` or GitHub Environments.
+
+| Variable | Service | Default | Meaning |
+| --- | --- | --- | --- |
+| `PORT` / `HOST` | payments-api | `3000` / `127.0.0.1` | HTTP listener (Playwright starts its own API on `3300`) |
+| `LOG` | payments-api | on | `off` disables the JSON logs |
+| `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch). Never in preprod/prod |
+| `PROVIDER_MODE` | payments-api | `mock` | `mock` (Prism) or `sandbox` (real Mangopay sandbox, needs the keys) |
+| `MANGOPAY_BASE_URL` | payments-api | mock: `http://127.0.0.1:4010` | Mangopay base URL |
+| `MANGOPAY_CLIENT_ID` / `MANGOPAY_API_KEY` | payments-api | mock values | **Secrets**, required in sandbox mode |
+| `PROVIDER_TIMEOUT_MS` | payments-api | `3000` (50–60000) | Timeout of one Mangopay call |
+| `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network) |
+| `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
+| `KAFKA_BROKERS` | both | API: none (in-memory bus) · worker: `localhost:9092` | Comma-separated brokers |
+| `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events |
+| `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
+| `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
+| `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
+| `API_KAFKA_BROKERS` | docker compose | none | Passed to the API container as `KAFKA_BROKERS` |
+| `MANGOPAY_PLATFORM_WALLET_ID` | payments-api | (wave 2) | Wallet credited by pay-ins ([ADR 0006](docs/adr/0006-card-web-payin.md)); read once pay-ins are wired |
+
 ## Two provider modes
 
 - **mock** (default, CI): a local Mangopay mock served by Prism from `contracts/mangopay-subset.yaml`. No keys needed.
@@ -68,14 +104,14 @@ Playwright uses its own port (3300) so it never reuses a docker compose API on 3
 
 ## Postman / Newman
 
-`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 12 requests, 19 assertions (status, JSON schema, idempotency replay, 4xx codes, webhook duplicate, response time).
+`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 13 requests, 23 assertions (status, JSON schema, idempotency replay, 4xx codes, webhook duplicate, readiness, X-Request-Id, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
 - **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). The CI runs it on every push.
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a small Maven project: `users.feature` (health, create + replay + 422 + read back, missing key, 4 invalid bodies, 404) and `webhook.feature` (published then duplicate, 3 invalid notifications). Same API, same rules as Postman, written in Gherkin like a banking QA team would.
+`tests/karate/` is a small Maven project: `users.feature` (health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 404) and `webhook.feature` (published then duplicate, 3 invalid notifications). Same API, same rules as Postman, written in Gherkin like a banking QA team would.
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000

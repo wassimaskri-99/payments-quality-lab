@@ -3,8 +3,14 @@ import { ProviderFailure } from '@payments-api/application/ports/payment-provide
 import { InMemoryIdempotencyStore } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-store';
 import { fromNaturalUserDto, toCreateNaturalUserDto } from '@payments-api/infrastructure/mangopay/mangopay.mapper';
 import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
+import {
+  KafkaTransport,
+  NoopTransport,
+  RecordingEventPublisher,
+} from '@payments-api/infrastructure/messaging/publishers';
 import { Email, PersonName } from '@payments-api/domain/payer/value-objects';
 import { paymentEventFrom } from '@payments-api/domain/payment-event/payment-event';
+import { context } from './fakes';
 
 test.describe('infrastructure mappers and stores (unit)', () => {
   test('payer identity maps to the Mangopay PascalCase DTO (PAYER, T&C accepted)', () => {
@@ -55,5 +61,35 @@ test.describe('infrastructure mappers and stores (unit)', () => {
     await expect(store.run('k2', 'f', () => Promise.reject(new Error('down')))).rejects.toThrow('down');
     expect((await store.run('k2', 'f', work)).kind).toBe('first');
     expect(runs).toBe(2);
+  });
+
+  test('a published record carries the content type and the request id as headers', async () => {
+    const publisher = new RecordingEventPublisher(new NoopTransport(), 'payments.events');
+    const event = paymentEventFrom(
+      { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 },
+      new Date('2026-01-01T00:00:00Z'),
+    );
+    await publisher.publish(event, context('5e8a1c2d-3b4f-4a6e-9d7c-0f1e2d3c4b5a'));
+    expect(publisher.published[0]?.headers).toEqual({
+      'content-type': 'application/json',
+      'x-request-id': '5e8a1c2d-3b4f-4a6e-9d7c-0f1e2d3c4b5a',
+    });
+  });
+
+  test('without a broker the event bus is always ready', async () => {
+    expect(await new RecordingEventPublisher(new NoopTransport(), 'payments.events').isReady()).toBe(true);
+  });
+
+  test('a publisher switched down by the test hook is not ready', async () => {
+    const publisher = new RecordingEventPublisher(new NoopTransport(), 'payments.events');
+    publisher.down = true;
+    expect(await publisher.isReady()).toBe(false);
+  });
+
+  test('a Kafka transport whose broker does not answer is not ready', async () => {
+    // port 1 on localhost: nothing listens, the connection is refused at once (no wait)
+    const transport = new KafkaTransport({ brokers: ['127.0.0.1:1'], topic: 'payments.events', publishTimeoutMs: 500 });
+    expect(await transport.isReady()).toBe(false);
+    await transport.close();
   });
 });

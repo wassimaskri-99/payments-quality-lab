@@ -8,6 +8,7 @@ const STATUS: Readonly<Record<ApplicationErrorCode, number>> = {
   IDEMPOTENCY_KEY_REQUIRED: 400,
   IDEMPOTENCY_KEY_REUSED: 422,
   NOT_FOUND: 404,
+  PAYER_NOT_FOUND: 422,
   PROVIDER_UNAVAILABLE: 502,
   PROVIDER_REJECTED: 502,
   PROVIDER_TIMEOUT: 504,
@@ -15,7 +16,7 @@ const STATUS: Readonly<Record<ApplicationErrorCode, number>> = {
 };
 
 export interface ErrorBody {
-  readonly code: ApplicationErrorCode | 'INTERNAL_ERROR';
+  readonly code: ApplicationErrorCode | 'NOT_READY' | 'INTERNAL_ERROR';
   readonly message: string;
 }
 

@@ -21,7 +21,7 @@
     "test:resilience": "playwright test tests/resilience",
     "test:unit": "playwright test --project=unit",
     "typecheck": "tsc -p .",
-    "verify": "npm run typecheck && npm run lint && npm run lint:arch && playwright test",
+    "verify": "npm run typecheck && npm run lint && npm run lint:arch && npm run lint:contracts && playwright test",
     "wiremock": "wiremock --root-dir mocks/wiremock --port 4020 --bind-address 127.0.0.1 --proxy-all http://127.0.0.1:4010 --disable-banner",
     "worker": "tsx services/ledger-worker/src/main/worker.ts"
   },
@@ -31,6 +31,7 @@
     "kafkajs": "^2.2.4"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "^12.1.0",
     "@eslint/js": "^9.39.5",
     "@pact-foundation/pact": "^17.1.4",
     "@playwright/test": "^1.49.0",
@@ -45,6 +46,7 @@
     "dependency-cruiser": "^18.9.1",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.2.0",
+    "globals": "^14.0.0",
     "newman": "^6.2.3",
     "prettier": "^3.10.3",
     "tsx": "^4.19.2",

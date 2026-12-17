@@ -1,21 +1,48 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.1.0
-  description: Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
+  version: 0.2.0
+  description: >
+    Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
+    Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
+    (missing, malformed) is replaced by a new UUID; the id is in every log line, sent to Mangopay and in the
+    x-request-id header of the Kafka messages (docs/adr/0007-correlation-id.md).
+    Operations marked `x-planned-in` are part of the contract but not served yet (contract first).
 servers:
   - url: http://localhost:3000
 paths:
   /health:
     get:
       operationId: health
+      summary: Liveness - the process is up
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Service is up
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+  /ready:
+    get:
+      operationId: ready
+      summary: Readiness - the service can do its job (event bus reachable when one is configured)
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Ready to take traffic
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+        '503':
+          $ref: '#/components/responses/NotReady'
   /hooks/mangopay:
     get:
       operationId: mangopayWebhook
@@ -24,29 +51,26 @@ paths:
         Mangopay calls this URL with GET and query parameters (RessourceId is Mangopay's spelling).
         It must answer 200 within 2 s, otherwise Mangopay retries, so duplicates are expected and ignored.
         The event published on Kafka follows contracts/events/payment-event.schema.json; its key is the RessourceId.
+        For PAYIN_NORMAL_SUCCEEDED and PAYIN_NORMAL_FAILED the pay-in is read again at Mangopay before its status
+        changes: the notification itself is never trusted (docs/adr/0006-card-web-payin.md).
       parameters:
         - { name: EventType, in: query, required: true, schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{2,63}$' } }
         - { name: RessourceId, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
         - { name: Date, in: query, required: true, schema: { type: string, pattern: '^[0-9]{9,11}$' } }
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Event published, or already published before (duplicate notification)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HookAck'
         '400':
-          description: Missing or invalid query parameter
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '503':
-          description: Event bus unavailable - nothing stored, Mangopay will retry
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/EventBusUnavailable'
   /users:
     post:
       operationId: createUser
@@ -55,12 +79,8 @@ paths:
         Idempotent. The same Idempotency-Key with the same body replays the first result
         (header Idempotent-Replayed: true) and Mangopay is called once. The same key with another body is refused (422).
       parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema:
-            type: string
-            pattern: '^[A-Za-z0-9_-]{16,64}$'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
       requestBody:
         required: true
         content:
@@ -71,38 +91,20 @@ paths:
         '201':
           description: User created (or replayed)
           headers:
-            Idempotent-Replayed:
-              schema:
-                type: string
-                enum: ['true', 'false']
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
         '400':
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '422':
-          description: Idempotency-Key already used with a different body
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IdempotencyKeyReused'
         '502':
-          description: Payment provider unavailable (after retries) or rejected the request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/ProviderFailed'
         '504':
-          description: Payment provider timed out (after retries)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/ProviderTimeout'
   /users/{id}:
     get:
       operationId: getUser
@@ -112,20 +114,178 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: User found
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
         '404':
-          description: Not found
+          $ref: '#/components/responses/NotFound'
+  /payins:
+    post:
+      operationId: createPayin
+      x-planned-in: PQL-07
+      summary: Start a card pay-in (Mangopay Card Web PayIn) for an existing payer
+      description: >
+        Idempotent like POST /users. No card data ever goes through this API: the payer is sent to
+        `redirectUrl` (Mangopay's secure page, simulated by the mock) and comes back to `returnUrl`.
+        The status then moves from CREATED to SUCCEEDED or FAILED when Mangopay notifies the webhook.
+        Amounts are integer cents. The platform wallet is credited (docs/adr/0006-card-web-payin.md).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePayinRequest'
+      responses:
+        '201':
+          description: Pay-in created at Mangopay (or replayed), status CREATED
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payin'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          description: >
+            IDEMPOTENCY_KEY_REUSED (same key, other body) or PAYER_NOT_FOUND (no payer with this payerId)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '502':
+          $ref: '#/components/responses/ProviderFailed'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
+  /payins/{id}:
+    get:
+      operationId: getPayin
+      x-planned-in: PQL-07
+      summary: Read a pay-in and its status (CREATED, SUCCEEDED or FAILED)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Pay-in found
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payin'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Correlation id. Reused when it is a UUID; otherwise the API generates one. Never rejected.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{16,64}$'
+  headers:
+    RequestId:
+      description: Correlation id of this request (the client's UUID, or a generated one)
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotentReplayed:
+      description: true when the response is the replay of a previous request with the same Idempotency-Key
+      schema:
+        type: string
+        enum: ['true', 'false']
+    ProviderAttempts:
+      description: Number of calls made to Mangopay before giving up
+      schema:
+        type: string
+        pattern: '^[1-9][0-9]?$'
+  responses:
+    BadRequest:
+      description: Invalid request (VALIDATION_ERROR or IDEMPOTENCY_KEY_REQUIRED)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Not found (NOT_FOUND)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IdempotencyKeyReused:
+      description: Idempotency-Key already used with a different body (IDEMPOTENCY_KEY_REUSED)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ProviderFailed:
+      description: Payment provider unavailable after retries (PROVIDER_UNAVAILABLE) or refusing the request (PROVIDER_REJECTED)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Provider-Attempts: { $ref: '#/components/headers/ProviderAttempts' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ProviderTimeout:
+      description: Payment provider timed out after retries (PROVIDER_TIMEOUT)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Provider-Attempts: { $ref: '#/components/headers/ProviderAttempts' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    EventBusUnavailable:
+      description: Event bus unavailable - nothing stored, Mangopay will retry (EVENT_BUS_UNAVAILABLE)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotReady:
+      description: A dependency the service needs is not reachable (NOT_READY)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   schemas:
     Health:
       type: object
@@ -141,6 +301,19 @@ components:
         eventBus:
           type: string
           enum: [kafka, memory]
+      example: { status: ok, providerMode: mock, eventBus: memory }
+    Ready:
+      type: object
+      additionalProperties: false
+      required: [status, eventBus]
+      properties:
+        status:
+          type: string
+          enum: [ready]
+        eventBus:
+          type: string
+          enum: [kafka, memory]
+      example: { status: ready, eventBus: kafka }
     HookAck:
       type: object
       additionalProperties: false
@@ -149,6 +322,7 @@ components:
         status:
           type: string
           enum: [published, duplicate]
+      example: { status: published }
     CreateUserRequest:
       type: object
       additionalProperties: false
@@ -165,6 +339,7 @@ components:
         email:
           type: string
           format: email
+      example: { firstName: Ada, lastName: Lovelace, email: ada@example.com }
     User:
       type: object
       additionalProperties: false
@@ -186,6 +361,92 @@ components:
         createdAt:
           type: string
           format: date-time
+      example:
+        id: usr_0123456789ab
+        firstName: Ada
+        lastName: Lovelace
+        email: ada@example.com
+        providerUserId: user_m_01JMOCK0000000000000000001
+        createdAt: '2026-12-17T15:00:00.000Z'
+    Money:
+      type: object
+      description: An amount in integer minor units (cents) - never a float. 1 to 1 000 000 cents (10 000.00).
+      additionalProperties: false
+      required: [value, currency]
+      properties:
+        value:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        currency:
+          type: string
+          enum: [EUR, USD, GBP]
+      example: { value: 2500, currency: EUR }
+    CreatePayinRequest:
+      type: object
+      additionalProperties: false
+      required: [payerId, amount, returnUrl]
+      properties:
+        payerId:
+          type: string
+          pattern: '^usr_[a-z0-9]{12}$'
+        amount:
+          $ref: '#/components/schemas/Money'
+        returnUrl:
+          type: string
+          format: uri
+          pattern: '^https?://'
+          maxLength: 2048
+      example:
+        payerId: usr_0123456789ab
+        amount: { value: 2500, currency: EUR }
+        returnUrl: http://localhost:5173/payins/return
+    Payin:
+      type: object
+      additionalProperties: false
+      required: [id, payerId, amount, status, redirectUrl, returnUrl, providerPayinId, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          pattern: '^pay_[a-z0-9]{12}$'
+        payerId:
+          type: string
+          pattern: '^usr_[a-z0-9]{12}$'
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum: [CREATED, SUCCEEDED, FAILED]
+        failureCode:
+          type: string
+          description: Mangopay ResultCode when the status is FAILED (e.g. 101001)
+          pattern: '^[0-9]{6}$'
+        redirectUrl:
+          type: string
+          format: uri
+          description: Mangopay secure page where the payer enters the card (simulated by the mock)
+        returnUrl:
+          type: string
+          format: uri
+        providerPayinId:
+          type: string
+          minLength: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      example:
+        id: pay_0123456789ab
+        payerId: usr_0123456789ab
+        amount: { value: 2500, currency: EUR }
+        status: CREATED
+        redirectUrl: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+        returnUrl: http://localhost:5173/payins/return
+        providerPayinId: payin_m_01JMOCK0000000000000000001
+        createdAt: '2026-12-17T15:00:00.000Z'
+        updatedAt: '2026-12-17T15:00:00.000Z'
     Error:
       type: object
       additionalProperties: false
@@ -198,10 +459,13 @@ components:
             - IDEMPOTENCY_KEY_REQUIRED
             - IDEMPOTENCY_KEY_REUSED
             - NOT_FOUND
+            - PAYER_NOT_FOUND
             - PROVIDER_UNAVAILABLE
             - PROVIDER_REJECTED
             - PROVIDER_TIMEOUT
             - EVENT_BUS_UNAVAILABLE
+            - NOT_READY
             - INTERNAL_ERROR
         message:
           type: string
+      example: { code: NOT_FOUND, message: User usr_000000000000 not found }

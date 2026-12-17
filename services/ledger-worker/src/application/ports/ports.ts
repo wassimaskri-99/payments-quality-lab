@@ -19,3 +19,30 @@ export interface EventValidator {
 export interface DeadLetterPublisher {
   send(message: IncomingMessage, reason: string): Promise<void>;
 }
+
+/**
+ * Port to the metrics backend (Prometheus in wave 2; a recording fake in unit tests).
+ * Only the metrics of docs/quality/kpi-catalogue.md exist; label values come from closed lists.
+ */
+export interface LedgerMetricLabels {
+  readonly ledger_entries_total: { readonly outcome: 'recorded' | 'duplicate' };
+  readonly dlq_messages_total: { readonly reason: 'invalid_json' | 'schema_violation' | 'key_mismatch' };
+}
+
+export type LedgerMetricName = keyof LedgerMetricLabels;
+
+export interface Metrics {
+  /** Adds 1 to a counter. */
+  increment<N extends LedgerMetricName>(name: N, labels: LedgerMetricLabels[N]): void;
+}
+
+/** Runtime copy of the catalogue, checked against docs/quality/kpi-catalogue.md by a unit test. */
+export const KPI_CATALOGUE: {
+  readonly [N in LedgerMetricName]: {
+    readonly type: 'counter';
+    readonly labels: readonly (keyof LedgerMetricLabels[N])[];
+  };
+} = {
+  ledger_entries_total: { type: 'counter', labels: ['outcome'] },
+  dlq_messages_total: { type: 'counter', labels: ['reason'] },
+};

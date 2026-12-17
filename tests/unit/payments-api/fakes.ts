@@ -1,4 +1,12 @@
+import type { RequestContext } from '@payments-api/application/dto/request-context';
 import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
+import type {
+  CounterName,
+  GaugeName,
+  HistogramName,
+  MetricLabels,
+  Metrics,
+} from '@payments-api/application/ports/metrics';
 import { type PaymentProvider, ProviderFailure } from '@payments-api/application/ports/payment-provider';
 import type { Clock, IdGenerator } from '@payments-api/application/ports/system';
 import type { PayerIdentity } from '@payments-api/domain/payer/payer';
@@ -13,13 +21,16 @@ export const sequentialIds = (): IdGenerator => {
   return { newPayerId: () => PayerId.parse(`usr_${String(++n).padStart(12, '0')}`) };
 };
 
+/** A request context with a fixed, recognisable id. */
+export const context = (requestId = '0b4e6b8e-3c1f-4d2a-9f7e-5a6b7c8d9e0f'): RequestContext => ({ requestId });
+
 export class FakeProvider implements PaymentProvider {
-  readonly calls: { identity: PayerIdentity; key: string }[] = [];
+  readonly calls: { identity: PayerIdentity; key: string; requestId: string }[] = [];
   failWith: ProviderFailure | undefined;
   delayMs = 0;
 
-  async createPayer(identity: PayerIdentity, key: string) {
-    this.calls.push({ identity, key });
+  async createPayer(identity: PayerIdentity, key: string, ctx: RequestContext) {
+    this.calls.push({ identity, key, requestId: ctx.requestId });
     if (this.delayMs) await new Promise(r => setTimeout(r, this.delayMs));
     if (this.failWith) throw this.failWith;
     return { providerUserId: `user_m_${this.calls.length}` };
@@ -31,14 +42,33 @@ export const failure = (kind: ProviderFailure['kind'], attempts = 3) =>
 
 export class FakePublisher implements PaymentEventPublisher {
   readonly sent: PaymentEvent[] = [];
+  readonly requestIds: string[] = [];
   failures = 0;
 
-  publish(event: PaymentEvent): Promise<void> {
+  publish(event: PaymentEvent, ctx: RequestContext): Promise<void> {
     if (this.failures > 0) {
       this.failures--;
       return Promise.reject(new Error('broker down'));
     }
     this.sent.push(event);
+    this.requestIds.push(ctx.requestId);
     return Promise.resolve();
+  }
+}
+
+/** Fake of the Metrics port: keeps every recorded value, in order. */
+export class RecordingMetrics implements Metrics {
+  readonly recorded: { name: string; value: number; labels: object }[] = [];
+
+  increment<N extends CounterName>(name: N, labels: MetricLabels[N]): void {
+    this.recorded.push({ name, value: 1, labels });
+  }
+
+  observe<N extends HistogramName>(name: N, value: number, labels: MetricLabels[N]): void {
+    this.recorded.push({ name, value, labels });
+  }
+
+  set<N extends GaugeName>(name: N, value: number, labels: MetricLabels[N]): void {
+    this.recorded.push({ name, value, labels });
   }
 }

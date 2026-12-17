@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ReceiveProviderNotification } from '../../../application/use-cases/receive-provider-notification.js';
+import { contextOf } from '../correlation.js';
 import { querySchema } from '../openapi-contract.js';
 
 /** Query string exactly as Mangopay sends it (RessourceId is their spelling, Date = unix seconds). */
@@ -15,11 +16,10 @@ export function webhookRoutes(app: FastifyInstance, useCases: { receive: Receive
     '/hooks/mangopay',
     { schema: { querystring: querySchema('/hooks/mangopay', 'get') } },
     async req => ({
-      status: await useCases.receive.execute({
-        eventType: req.query.EventType,
-        resourceId: req.query.RessourceId,
-        unixDate: Number(req.query.Date),
-      }),
+      status: await useCases.receive.execute(
+        { eventType: req.query.EventType, resourceId: req.query.RessourceId, unixDate: Number(req.query.Date) },
+        contextOf(req),
+      ),
     }),
   );
 }

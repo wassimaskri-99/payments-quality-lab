@@ -24,6 +24,16 @@ Feature: Payers - payments-api (create, idempotency, read, validation)
     And match response.status == 'ok'
     And match response.providerMode == '#? _ == "mock" || _ == "sandbox"'
     And assert responseTime < 500
+    And match karate.response.header('X-Request-Id') == '#uuid'
+
+  Scenario: readiness returns the X-Request-Id sent by the client
+    * def requestId = java.util.UUID.randomUUID() + ''
+    Given path 'ready'
+    And header X-Request-Id = requestId
+    When method get
+    Then status 200
+    And match response == { status: 'ready', eventBus: '#? _ == "kafka" || _ == "memory"' }
+    And match karate.response.header('X-Request-Id') == requestId
 
   Scenario: create a payer, replay the same call, refuse the key with another body, read it back
     * def key = newKey()

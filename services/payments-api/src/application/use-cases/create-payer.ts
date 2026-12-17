@@ -3,6 +3,7 @@ import { registerPayer, type Payer, type PayerIdentity } from '../../domain/paye
 import { Email, PersonName } from '../../domain/payer/value-objects.js';
 import { ApplicationError } from '../application-error.js';
 import type { CreatePayerCommand, CreatePayerResult } from '../dto/payer.dto.js';
+import type { RequestContext } from '../dto/request-context.js';
 import { toPayerView } from '../dto/payer.mapper.js';
 import type { IdempotencyStore } from '../ports/idempotency-store.js';
 import type { PayerRepository } from '../ports/payer-repository.js';
@@ -23,7 +24,7 @@ export interface CreatePayerDeps {
 export class CreatePayer {
   constructor(private readonly deps: CreatePayerDeps) {}
 
-  async execute(cmd: CreatePayerCommand): Promise<CreatePayerResult> {
+  async execute(cmd: CreatePayerCommand, ctx: RequestContext): Promise<CreatePayerResult> {
     const key = cmd.idempotencyKey;
     if (!key || !IDEMPOTENCY_KEY.test(key)) {
       throw new ApplicationError(
@@ -36,7 +37,9 @@ export class CreatePayer {
       lastName: PersonName.parse(cmd.lastName, 'lastName'),
       email: Email.parse(cmd.email),
     };
-    const outcome = await this.deps.idempotency.run(key, fingerprint(identity), () => this.register(identity, key));
+    const outcome = await this.deps.idempotency.run(key, fingerprint(identity), () =>
+      this.register(identity, key, ctx),
+    );
     if (outcome.kind === 'conflict') {
       throw new ApplicationError(
         'IDEMPOTENCY_KEY_REUSED',
@@ -46,16 +49,16 @@ export class CreatePayer {
     return { payer: toPayerView(outcome.value), replayed: outcome.kind === 'replay' };
   }
 
-  private async register(identity: PayerIdentity, key: string): Promise<Payer> {
-    const { providerUserId } = await this.callProvider(identity, key);
+  private async register(identity: PayerIdentity, key: string, ctx: RequestContext): Promise<Payer> {
+    const { providerUserId } = await this.callProvider(identity, key, ctx);
     const payer = registerPayer(identity, { id: this.deps.ids.newPayerId(), providerUserId }, this.deps.clock.now());
     await this.deps.payers.save(payer);
     return payer;
   }
 
-  private async callProvider(identity: PayerIdentity, key: string) {
+  private async callProvider(identity: PayerIdentity, key: string, ctx: RequestContext) {
     try {
-      return await this.deps.provider.createPayer(identity, key);
+      return await this.deps.provider.createPayer(identity, key, ctx);
     } catch (e) {
       if (!(e instanceof ProviderFailure)) throw e;
       const code =

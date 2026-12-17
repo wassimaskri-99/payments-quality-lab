@@ -30,7 +30,8 @@ export const PersonName = {
 
 export const Email = {
   parse(raw: string): Email {
-    if (raw.length > 254 || !EMAIL.test(raw)) throw new DomainError('email-format', `Invalid email: ${raw}`);
+    // the message never repeats the value: an email is personal data (logs, error bodies)
+    if (raw.length > 254 || !EMAIL.test(raw)) throw new DomainError('email-format', 'Invalid email format');
     return raw as Email;
   },
 };

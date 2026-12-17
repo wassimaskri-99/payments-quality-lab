@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "payment-event",
   "title": "Event published by payments-api on topic payments.events",
+  "description": "Kafka key = resourceId (order per resource). Kafka headers: content-type = application/json, x-request-id = correlation id of the resource (the X-Request-Id of the request that created it, or of the webhook call when the resource is unknown to payments-api). See docs/adr/0007-correlation-id.md.",
   "type": "object",
   "additionalProperties": false,
   "required": ["eventId", "type", "resourceId", "occurredAt", "receivedAt", "source"],
@@ -24,6 +25,25 @@
     },
     "occurredAt": { "type": "string", "format": "date-time" },
     "receivedAt": { "type": "string", "format": "date-time" },
-    "source": { "type": "string", "enum": ["mangopay-webhook"] }
+    "source": { "type": "string", "enum": ["mangopay-webhook"] },
+    "payin": {
+      "description": "Present on PAYIN_NORMAL_* events once payments-api knows the pay-in: read again at Mangopay, never taken from the notification.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payinId", "status", "amount"],
+      "properties": {
+        "payinId": { "type": "string", "pattern": "^pay_[a-z0-9]{12}$" },
+        "status": { "type": "string", "enum": ["CREATED", "SUCCEEDED", "FAILED"] },
+        "amount": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "currency"],
+          "properties": {
+            "value": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Integer cents" },
+            "currency": { "type": "string", "enum": ["EUR", "USD", "GBP"] }
+          }
+        }
+      }
+    }
   }
 }
