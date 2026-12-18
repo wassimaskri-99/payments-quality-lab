@@ -1,0 +1,177 @@
+import { randomBytes } from 'node:crypto';
+import { Kafka, logLevel } from 'kafkajs';
+import { adminSettings, appSettings, ledgerAppSettings, sql } from '@support/database';
+import { hookUrl, newResourceId } from '@support/events';
+import { expect, test } from '@support/persistence-test';
+import { LANE } from '@support/ports';
+import { ApiProcess, WorkerProcess } from '@support/service-process';
+import { TcpProxy } from '@support/tcp-proxy';
+
+// Kafka + PostgreSQL + real processes that are stopped, killed and cut from their dependencies.
+// The project exists only when both are configured (playwright.config.ts).
+const BROKER = process.env.KAFKA_BROKERS!.split(',')[0]!;
+const TYPE = 'PAYIN_NORMAL_SUCCEEDED';
+const DATE = 1765980000;
+
+/** A topic and a consumer group of their own: the worker of the other tests does not see these events. */
+const isolatedTopic = () => `outbox${randomBytes(4).toString('hex')}.`;
+const databaseEnv = (settings: ReturnType<typeof appSettings>, port = LANE.postgres) => ({
+  PERSISTENCE: 'postgres',
+  DB_PORT: String(port),
+  DB_NAME: settings.database,
+  DB_USER: settings.user,
+  DB_PASSWORD: settings.password,
+});
+
+test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
+  test.describe.configure({ timeout: 90_000 });
+  const processes: { stop(signal?: 'SIGKILL'): Promise<unknown> }[] = [];
+  const proxies: TcpProxy[] = [];
+  const started = async <T extends ApiProcess | WorkerProcess>(service: T): Promise<T> => {
+    processes.push(service);
+    await service.start();
+    return service;
+  };
+  const proxyTo = async (port: number) => {
+    const proxy = new TcpProxy(port);
+    proxies.push(proxy);
+    return { proxy, port: await proxy.start() };
+  };
+  test.afterEach(async () => {
+    await Promise.all(processes.splice(0).map(p => p.stop()));
+    await Promise.all(proxies.splice(0).map(p => p.stop()));
+  });
+  const processed = (database: string) =>
+    sql<{ event_id: string; resource_id: string; occurred_at: Date }>(
+      adminSettings(database),
+      'SELECT event_id, resource_id, occurred_at FROM app.processed_events ORDER BY processed_at',
+    );
+
+  test('Kafka down: the webhook answers 200 and the event waits; Kafka back: published and recorded once', async ({
+    freshDatabase,
+    freshLedger,
+  }) => {
+    const KAFKA_TOPIC_PREFIX = isolatedTopic();
+    await started(
+      new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), KAFKA_BROKERS: BROKER, KAFKA_TOPIC_PREFIX }),
+    );
+    const kafka = await proxyTo(Number(BROKER.split(':')[1]));
+    kafka.proxy.down();
+    const api = await started(
+      new ApiProcess({
+        ...databaseEnv(appSettings(freshDatabase)),
+        KAFKA_BROKERS: `127.0.0.1:${kafka.port}`,
+        KAFKA_TOPIC_PREFIX,
+      }),
+    );
+    const rid = newResourceId();
+    const hook = await fetch(api.url + hookUrl({ EventType: TYPE, RessourceId: rid, Date: DATE }));
+    expect([hook.status, await hook.json()]).toEqual([200, { status: 'published' }]);
+    const outbox = () =>
+      sql<{ published: boolean; attempts: number }>(
+        adminSettings(freshDatabase),
+        'SELECT published_at IS NOT NULL AS published, attempts FROM app.outbox',
+      );
+    await expect.poll(async () => (await outbox())[0]!.attempts, { timeout: 20_000 }).toBeGreaterThan(0);
+    expect(await outbox()).toEqual([{ published: false, attempts: expect.any(Number) }]);
+
+    kafka.proxy.mode = 'up';
+    await expect.poll(async () => (await outbox())[0]!.published, { timeout: 30_000 }).toBe(true);
+    await expect
+      .poll(async () => (await processed(freshLedger)).map(e => e.resource_id), { timeout: 20_000 })
+      .toEqual([rid]);
+  });
+
+  test('API killed in the middle of the relay: no event lost, none recorded twice, order kept', async ({
+    freshDatabase,
+    freshLedger,
+  }) => {
+    const KAFKA_TOPIC_PREFIX = isolatedTopic();
+    const kafka = { KAFKA_BROKERS: BROKER, KAFKA_TOPIC_PREFIX };
+    await started(new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), ...kafka }));
+    // 40 resources x 15 events, as the webhook would have stored them
+    await sql(
+      adminSettings(freshDatabase),
+      `INSERT INTO app.outbox (aggregate_id, event_type, payload, headers, created_at)
+       SELECT 'payin_m_' || r, $1,
+              jsonb_build_object('eventId', 'evt_' || left(md5(r || '-' || n), 24), 'type', $1::text,
+                'resourceId', 'payin_m_' || r, 'occurredAt', to_char(timestamp '2026-12-18' + n * interval '1 s', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                'receivedAt', '2026-12-18T10:00:00.000Z', 'source', 'mangopay-webhook'),
+              jsonb_build_object('content-type', 'application/json', 'x-request-id', gen_random_uuid()),
+              now() + n * interval '1 ms'
+       FROM generate_series(1, 40) AS r, generate_series(1, 15) AS n`,
+      [TYPE],
+    );
+    const api = new ApiProcess({ ...databaseEnv(appSettings(freshDatabase)), ...kafka });
+    await started(api);
+    await expect.poll(async () => (await processed(freshLedger)).length, { intervals: [10] }).toBeGreaterThan(0);
+    await api.stop('SIGKILL');
+    const pending = async () =>
+      (
+        await sql<{ n: number }>(
+          adminSettings(freshDatabase),
+          'SELECT count(*)::int AS n FROM app.outbox WHERE published_at IS NULL',
+        )
+      )[0]!.n;
+    expect(await pending()).toBeGreaterThan(0); // really interrupted
+
+    await api.start();
+    await expect.poll(pending, { timeout: 40_000 }).toBe(0);
+    await expect.poll(async () => (await processed(freshLedger)).length, { timeout: 20_000 }).toBe(600);
+    const lastSeen = new Map<string, number>();
+    for (const { resource_id, occurred_at } of await processed(freshLedger)) {
+      expect(occurred_at.getTime()).toBeGreaterThan(lastSeen.get(resource_id) ?? 0);
+      lastSeen.set(resource_id, occurred_at.getTime());
+    }
+  });
+
+  test('ledger database down: the event waits in Kafka, then is recorded once with its credit', async ({
+    freshLedger,
+  }) => {
+    const KAFKA_TOPIC_PREFIX = isolatedTopic();
+    const database = await proxyTo(LANE.postgres);
+    const worker = await started(
+      new WorkerProcess({
+        ...databaseEnv(ledgerAppSettings(freshLedger), database.port),
+        KAFKA_BROKERS: BROKER,
+        KAFKA_TOPIC_PREFIX,
+        DB_QUERY_TIMEOUT_MS: '300',
+      }),
+    );
+    database.proxy.down();
+    const rid = newResourceId();
+    const event = (id: string, changes: object = {}) => ({
+      eventId: `evt_${id.repeat(24)}`,
+      type: TYPE,
+      resourceId: rid,
+      occurredAt: '2026-12-18T10:00:00.000Z',
+      receivedAt: '2026-12-18T10:00:01.000Z',
+      source: 'mangopay-webhook',
+      payin: { payinId: 'pay_0123456789ab', status: 'SUCCEEDED', amount: { value: 2500, currency: 'EUR' } },
+      ...changes,
+    });
+    const impossible = 'nul\0'; // valid for the JSON Schema, refused by PostgreSQL
+    const producer = new Kafka({ brokers: [BROKER], logLevel: logLevel.NOTHING }).producer();
+    await producer.connect();
+    await producer.send({
+      topic: `${KAFKA_TOPIC_PREFIX}payments.events`,
+      messages: [
+        { partition: 0, key: impossible, value: JSON.stringify(event('a', { resourceId: impossible })) },
+        { partition: 0, key: rid, value: JSON.stringify(event('b')) },
+      ],
+    });
+    await producer.disconnect();
+    await expect.poll(async () => (await fetch(`${worker.url}/entries`)).status).toBe(503);
+    expect(await (await fetch(`${worker.url}/stats`)).json()).toEqual({ processed: 0, duplicates: 0, deadLettered: 0 });
+
+    database.proxy.mode = 'up';
+    // the impossible event goes to the DLQ instead of blocking the partition
+    await expect
+      .poll(async () => (await fetch(`${worker.url}/stats`)).json(), { timeout: 60_000 })
+      .toEqual({ processed: 1, duplicates: 0, deadLettered: 1 });
+    expect(
+      await sql(adminSettings(freshLedger), 'SELECT event_id, amount_cents, direction FROM app.ledger_entries'),
+    ).toEqual([{ event_id: `evt_${'b'.repeat(24)}`, amount_cents: '2500', direction: 'credit' }]);
+    expect(await worker.stop()).toBe(0);
+  });
+});
