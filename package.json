@@ -10,7 +10,7 @@
     "lint:arch": "depcruise services --config .dependency-cruiser.cjs",
     "lint:dup": "jscpd services --format typescript --min-tokens 50 --threshold 3 --reporters console --silent",
     "lint:contracts": "node scripts/check-contracts.mjs",
-    "mock": "prism mock contracts/mangopay-subset.yaml -p ${PRISM_PORT:-4010} -h 127.0.0.1",
+    "mock": "prism mock -d contracts/mangopay-subset.yaml -p ${PRISM_PORT:-4010} -h 127.0.0.1",
     "test": "playwright test",
     "test:contract": "playwright test --project=contract-provider",
     "test:coverage": "c8 playwright test",

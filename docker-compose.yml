@@ -2,7 +2,7 @@
 services:
   mangopay-mock:
     image: stoplight/prism:5.14.2 # same version as @stoplight/prism-cli, used by the tests
-    command: mock -h 0.0.0.0 -p 4010 /contracts/mangopay-subset.yaml
+    command: mock -d -h 0.0.0.0 -p 4010 /contracts/mangopay-subset.yaml
     volumes:
       - ./contracts:/contracts:ro
     ports:
