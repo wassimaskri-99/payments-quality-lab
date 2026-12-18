@@ -72,21 +72,27 @@ test.describe('Relay loop (unit)', () => {
   });
 
   test('a failure lengthens the pause, up to the maximum', async () => {
-    const callTimes: number[] = [];
-    const stop = startRelayLoop({
-      intervalMs: 20,
-      maxPauseMs: 60,
-      onFailure: () => undefined,
-      relay: () => {
-        callTimes.push(performance.now());
-        return Promise.resolve({ published: 0, failure: { reason: 'broker down' } });
-      },
-    });
-    await expect.poll(() => callTimes.length, { intervals: [10] }).toBeGreaterThanOrEqual(4);
-    await stop();
-    const pauses = callTimes.slice(1, 4).map((time, i) => time - callTimes[i]!);
-    // timers are never early (1 ms of rounding); they may be late on a busy machine
-    for (const [i, expected] of [40, 60, 60].entries()) expect(pauses[i]).toBeGreaterThanOrEqual(expected - 1);
+    // the pauses that were asked for, not the time they took: exact on any machine (7, 14 and 23 ms are only used here)
+    const realSetTimeout = globalThis.setTimeout;
+    const pauses: number[] = [];
+    globalThis.setTimeout = ((run: () => void, ms: number) => {
+      if ([7, 14, 23].includes(ms)) pauses.push(ms);
+      return realSetTimeout(run, ms);
+    }) as typeof setTimeout;
+    try {
+      let calls = 0;
+      const stop = startRelayLoop({
+        intervalMs: 7,
+        maxPauseMs: 23,
+        onFailure: () => undefined,
+        relay: () => Promise.resolve({ published: 0, failure: ++calls < 4 ? { reason: 'broker down' } : undefined }),
+      });
+      await expect.poll(() => pauses.length).toBeGreaterThanOrEqual(4);
+      await stop();
+      expect(pauses.slice(0, 4)).toEqual([14, 23, 23, 7]); // the 4th batch did not fail: back to the interval
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
   });
 
   test('a batch that publishes something and fails does not lengthen the pause', async () => {
