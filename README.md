@@ -8,7 +8,7 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
 | Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
 | Kafka / event-driven | `services/ledger-worker/`, `tests/events/` | ✅ v0.4 |
-| SQL: schema, constraints, migrations, backup/restore | `services/payments-api/migrations/`, `tests/persistence/`, `docs/data/` | ✅ W0d-1 |
+| SQL: schema, constraints, migrations, transactional outbox, backup/restore | `services/*/migrations/`, `tests/persistence/`, `docs/data/` | ✅ W0d |
 | Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
 | Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |
 | Performance (k6 + JMeter) | `perf/` | ⏳ week 10 |
@@ -28,6 +28,7 @@ tests/
   contract/             Pact consumer + provider verification
   persistence/          real PostgreSQL: constraints, roles, migrations, outages, restart (runs when PERSISTENCE=postgres)
   e2e/                  Kafka end to end (runs when KAFKA_BROKERS is set)
+  e2e-persistence/      Kafka + PostgreSQL: processes killed, dependencies cut (runs when both are set)
   smoke/                smoke suite run against every deployed environment (TARGET_URL)
   postman/              Postman collection + environment (Newman in CI)
   karate/               Karate (Gherkin) API tests, Maven project
@@ -90,17 +91,20 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
 | `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
 | `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
-| `PERSISTENCE` | payments-api | `memory` | `memory` (lost at each restart) or `postgres` |
-| `DB_HOST` / `DB_PORT` | payments-api | `127.0.0.1` / `5432` | PostgreSQL server |
-| `DB_NAME` / `DB_USER` | payments-api | `payments` / `payments_app` | Database and role (DML only) |
-| `DB_PASSWORD` | payments-api | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` |
+| `PERSISTENCE` | both | `memory` | `memory` (lost at each restart) or `postgres` |
+| `DB_HOST` / `DB_PORT` | both | `127.0.0.1` / `5432` | PostgreSQL server |
+| `DB_NAME` / `DB_USER` | both | API: `payments` / `payments_app` · worker: `ledger` / `ledger_app` | Database and role (DML only) |
+| `DB_PASSWORD` | both | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` and `LEDGER_APP_PASSWORD` |
 | `DB_POOL_MAX` | payments-api | `10` (1–100) | Connections per process |
 | `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
-| `DB_QUERY_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
+| `DB_QUERY_TIMEOUT_MS` | both | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
 | `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (23600) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
 | `IDEMPOTENCY_WAIT_MS` | payments-api | `10000` (0–60000) | Wait for a running request with the same key, then 409 |
 | `IDEMPOTENCY_TTL_HOURS` | payments-api | `24` (1–720) | How long a response can be replayed |
-| `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges of expired keys |
+| `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges (expired keys, old receipts and published events) |
+| `OUTBOX_POLL_INTERVAL_MS` | payments-api | `200` (10–60000) | Pause of the outbox relay when there is nothing to publish |
+| `OUTBOX_BATCH_SIZE` | payments-api | `20` (1–100) | Events published in one transaction |
+| `WEBHOOK_RETENTION_DAYS` | payments-api | `30` (4–365) | Life of webhook receipts and published events; longer than the retries of Mangopay (3 days) |
 | `POSTGRES_PASSWORD`, `PAYMENTS_*_PASSWORD`, `LEDGER_*_PASSWORD` | docker compose, db scripts | none | **Secrets** of the five database roles, in `.env` (names in `.env.example`) |
 | `POSTGRES_PORT` | docker compose, db scripts | `5432` | Port of PostgreSQL on this machine |
 | `BACKUP_DIR` / `BACKUP_UID` / `BACKUP_GID` | docker compose, db scripts | `./backups` / `1000` / `1000` | Where backups go, and their owner |
@@ -147,13 +151,13 @@ Two lanes must never use the same offset: `reuseExistingServer` would make the s
 
 Schema, constraints and their reasons: [`docs/data/schema.md`](docs/data/schema.md) (checked against the migrated
 database by a test). Decisions: [ADR 0009](docs/adr/0009-idempotency-lease.md),
-[ADR 0010](docs/adr/0010-postgresql-access.md). Personal data: [`docs/data/personal-data.md`](docs/data/personal-data.md).
+[ADR 0008](docs/adr/0008-webhook-outbox.md), [ADR 0010](docs/adr/0010-postgresql-access.md). Personal data: [`docs/data/personal-data.md`](docs/data/personal-data.md).
 
 ```bash
 # once: in .env, PERSISTENCE=postgres and the five passwords (names in .env.example), e.g. openssl rand -hex 24 for each
 docker compose --profile db up -d --build   # API + PostgreSQL + daily backup
-npm run db:migrate          # backup, then pending migrations; /ready is 503 until this is done
-npm run db:migrate:down     # rolls back the last migration
+npm run db:migrate          # both databases: backup, then pending migrations; /ready is 503 until this is done
+npm run db:migrate:down     # rolls back the last migration of payments (db:migrate:down:ledger for the ledger)
 npm run db:backup           # both databases, into ./backups
 npm run db:restore -- payments backups/payments-<date>.dump   # docs/data/backup.md
 npm run db:restore-drill    # proves that a backup can be restored (throw-away containers)
@@ -186,13 +190,15 @@ open tests/karate/target/karate-reports/karate-summary.html
 ## What v0.4 checks — events (Mangopay webhook -> Kafka -> ledger-worker)
 
 - `GET /hooks/mangopay?EventType=&RessourceId=&Date=` (Mangopay's real format; `RessourceId` is their spelling) publishes an event on `payments.events`, key = resource id, value = `contracts/events/payment-event.schema.json`.
-- Mangopay retries until it gets a 200 within 2 s, so duplicates are expected: the same notification (also 5 at once) publishes **one** event. Event bus down -> **503** so Mangopay retries, and the retry is not lost.
-- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. Events of one payment keep their order (same key, same partition).
+- Mangopay retries until it gets a 200 within 2 s, so duplicates are expected: the same notification (also 5 at once) publishes **one** event.
+- **Transactional outbox** ([ADR 0008](docs/adr/0008-webhook-outbox.md)): the notification and its event are stored in one transaction, then a relay publishes it. Kafka down -> still **200**, published when Kafka is back. Database down -> **503** so Mangopay retries, and the retry is not lost.
+- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. The ledger is append-only: PostgreSQL refuses `UPDATE` and `DELETE` to the worker. Events of one payment keep their order (same key, same partition).
 - Without a broker the webhook tests still run (in-memory bus). With `KAFKA_BROKERS` set, the end-to-end Kafka tests run too:
 
 ```bash
 docker compose --profile kafka up -d redpanda
 KAFKA_BROKERS=localhost:9092 npx playwright test
+KAFKA_BROKERS=localhost:9092 PERSISTENCE=postgres npx playwright test   # + outages: Kafka, PostgreSQL, killed API
 ```
 
 ## What v0.3 checks — contract testing (Pact)
