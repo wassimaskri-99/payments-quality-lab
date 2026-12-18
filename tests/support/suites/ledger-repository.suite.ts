@@ -1,0 +1,65 @@
+import { randomBytes } from 'node:crypto';
+import { expect, type test as baseTest } from '@playwright/test';
+import type { LedgerRepository, ProcessedEvent } from '@ledger-worker/application/ports/ledger-repository';
+import type { LedgerEntry } from '@ledger-worker/domain/ledger';
+import { newResourceId } from '../events';
+
+export const aProcessedEvent = (changes: Partial<ProcessedEvent> = {}): ProcessedEvent => ({
+  eventId: `evt_${randomBytes(12).toString('hex')}`,
+  type: 'PAYIN_NORMAL_SUCCEEDED',
+  resourceId: newResourceId(),
+  occurredAt: new Date('2026-12-18T10:00:00.000Z'),
+  partition: 2,
+  offset: '9007199254740993', // larger than a JavaScript integer: must stay a string
+  ...changes,
+});
+export const aCredit = (eventId: string): LedgerEntry => ({
+  eventId,
+  payinId: `pay_${randomBytes(6).toString('hex')}`,
+  amountCents: 2500,
+  currency: 'EUR',
+  direction: 'credit',
+});
+
+// One suite for the port LedgerRepository, against memory (unit) and PostgreSQL (persistence).
+export function ledgerRepositorySuite(
+  test: typeof baseTest,
+  adapter: string,
+  ledger: () => LedgerRepository,
+  entriesOf: (eventId: string) => Promise<LedgerEntry[]>,
+) {
+  test.describe(`LedgerRepository contract — ${adapter}`, () => {
+    test('an event without an amount is stored, without a ledger entry', async () => {
+      const event = aProcessedEvent();
+      expect(await ledger().record(event, undefined)).toBe('recorded');
+      expect(await ledger().list(event.resourceId)).toEqual([event]);
+      expect(await entriesOf(event.eventId)).toEqual([]);
+    });
+
+    test('an event with a credit is stored with its entry', async () => {
+      const event = aProcessedEvent();
+      const credit = aCredit(event.eventId);
+      expect(await ledger().record(event, credit)).toBe('recorded');
+      expect(await entriesOf(event.eventId)).toEqual([credit]);
+    });
+
+    test('the same event 10 times at once is stored once, with one credit', async () => {
+      const event = aProcessedEvent();
+      const credit = aCredit(event.eventId);
+      const outcomes = await Promise.all(Array.from({ length: 10 }, () => ledger().record(event, credit)));
+      expect(outcomes.filter(o => o === 'recorded')).toHaveLength(1);
+      expect(await ledger().list(event.resourceId)).toHaveLength(1);
+      expect(await entriesOf(event.eventId)).toHaveLength(1);
+    });
+
+    test('events are listed in the order they were stored, for one resource or for all', async () => {
+      const first = aProcessedEvent();
+      const second = aProcessedEvent({ resourceId: first.resourceId });
+      const other = aProcessedEvent();
+      for (const event of [first, other, second]) await ledger().record(event, undefined);
+      expect(await ledger().list(first.resourceId)).toEqual([first, second]);
+      expect((await ledger().list()).slice(-3)).toEqual([first, other, second]);
+      expect(await ledger().list('unknown')).toEqual([]);
+    });
+  });
+}

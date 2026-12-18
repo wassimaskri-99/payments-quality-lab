@@ -2,8 +2,10 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { DeadLetterPublisher, IncomingMessage } from '@ledger-worker/application/ports/ports';
 import { ProcessPaymentEvent } from '@ledger-worker/application/use-cases/process-payment-event';
-import { Ledger } from '@ledger-worker/domain/ledger';
+import { EventRefused } from '@ledger-worker/application/ports/ledger-repository';
+import { entryFor, type PaymentEventFact } from '@ledger-worker/domain/ledger';
 import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-validator';
+import { InMemoryLedgerRepository } from '@ledger-worker/infrastructure/persistence/in-memory-ledger-repository';
 
 const schema = JSON.parse(readFileSync('contracts/events/payment-event.schema.json', 'utf8')) as object;
 const event = {
@@ -30,7 +32,7 @@ class FakeDeadLetters implements DeadLetterPublisher {
 }
 
 function setup() {
-  const ledger = new Ledger();
+  const ledger = new InMemoryLedgerRepository();
   const dlq = new FakeDeadLetters();
   return { ledger, dlq, useCase: new ProcessPaymentEvent(ledger, new AjvEventValidator(schema), dlq) };
 }
@@ -39,12 +41,12 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
   test('records a valid event with its position', async () => {
     const { ledger, useCase } = setup();
     expect(await useCase.execute(message(event))).toEqual({ action: 'recorded' });
-    expect(ledger.list('payin_1')).toEqual([
+    expect(await ledger.list('payin_1')).toEqual([
       {
         eventId: event.eventId,
         type: event.type,
         resourceId: 'payin_1',
-        occurredAt: event.occurredAt,
+        occurredAt: new Date(event.occurredAt),
         partition: 0,
         offset: '0',
       },
@@ -52,10 +54,11 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
   });
 
   test('the same eventId twice is recorded once', async () => {
-    const { ledger, useCase } = setup();
+    const { useCase } = setup();
     await useCase.execute(message(event, 'payin_1', '0'));
     expect(await useCase.execute(message(event, 'payin_1', '1'))).toEqual({ action: 'duplicate' });
-    expect(ledger.stats).toEqual({ processed: 1, duplicates: 1, deadLettered: 0 });
+    await useCase.execute(message(event, 'payin_1', '2'));
+    expect(useCase.stats).toEqual({ processed: 1, duplicates: 2, deadLettered: 0 });
   });
 
   for (const [label, msg, reason] of [
@@ -63,6 +66,7 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
     ['missing field', message({ ...event, eventId: undefined }), /eventId/],
     ['unknown field', message({ ...event, amount: 10 }), /additional properties/],
     ['bad eventId format', message({ ...event, eventId: 'evt_X' }), /pattern/],
+    ['leap second, unknown to Date', message({ ...event, occurredAt: '2016-12-31T23:59:60Z' }), /not a usable date/],
     ['key different from resourceId', message(event, 'payin_2'), /key must equal resourceId/],
   ] as const) {
     test(`${label} goes to the DLQ with the reason, nothing recorded`, async () => {
@@ -71,8 +75,8 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
       expect(outcome.action).toBe('dead-lettered');
       expect(dlq.sent).toHaveLength(1);
       expect(dlq.sent[0]?.reason).toMatch(reason);
-      expect(ledger.list()).toHaveLength(0);
-      expect(ledger.stats.deadLettered).toBe(1);
+      expect(await ledger.list()).toHaveLength(0);
+      expect(useCase.stats.deadLettered).toBe(1);
     });
   }
 
@@ -81,7 +85,7 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
     const tombstone: IncomingMessage = { key: 'payin_1', value: undefined, partition: 0, offset: '0' };
     expect(await useCase.execute(tombstone)).toEqual({ action: 'dead-lettered', reason: 'invalid JSON' });
     expect(dlq.sent).toEqual([{ message: tombstone, reason: 'invalid JSON' }]);
-    expect(ledger.list()).toHaveLength(0);
+    expect(await ledger.list()).toHaveLength(0);
   });
 
   test('the ledger lists the entries of one resource, or all of them', async () => {
@@ -89,8 +93,67 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
     const other = { ...event, eventId: 'evt_fedcba9876543210fedcba98', resourceId: 'payin_2' };
     await useCase.execute(message(event, 'payin_1', '0'));
     await useCase.execute(message(other, 'payin_2', '1'));
-    expect(ledger.list('payin_2').map(e => e.eventId)).toEqual([other.eventId]);
-    expect(ledger.list('payin_unknown')).toEqual([]);
-    expect(ledger.list().map(e => e.resourceId)).toEqual(['payin_1', 'payin_2']);
+    expect((await ledger.list('payin_2')).map(e => e.eventId)).toEqual([other.eventId]);
+    expect(await ledger.list('payin_unknown')).toEqual([]);
+    expect((await ledger.list()).map(e => e.resourceId)).toEqual(['payin_1', 'payin_2']);
   });
+
+  const payin = { payinId: 'pay_0123456789ab', status: 'SUCCEEDED', amount: { value: 2500, currency: 'EUR' } };
+
+  test('a succeeded pay-in is recorded with its credit', async () => {
+    const { ledger, useCase } = setup();
+    expect(await useCase.execute(message({ ...event, payin }))).toEqual({ action: 'recorded' });
+    expect(ledger.entries).toEqual([
+      { eventId: event.eventId, payinId: payin.payinId, amountCents: 2500, currency: 'EUR', direction: 'credit' },
+    ]);
+  });
+
+  test('an event the storage refuses for good goes to the DLQ: the partition is not blocked', async () => {
+    const { ledger, dlq, useCase } = setup();
+    ledger.record = () => Promise.reject(new EventRefused('SQLSTATE 22021'));
+    const reason = 'refused by the ledger storage (SQLSTATE 22021)';
+    expect(new EventRefused('x').name).toBe('EventRefused'); // what a log shows
+    expect(await useCase.execute(message(event))).toEqual({ action: 'dead-lettered', reason });
+    expect(dlq.sent.map(d => d.reason)).toEqual([reason]);
+    expect(useCase.stats).toEqual({ processed: 0, duplicates: 0, deadLettered: 1 });
+  });
+
+  test('storage down: the error goes up so that Kafka gives the message again, nothing in the DLQ', async () => {
+    const { ledger, dlq, useCase } = setup();
+    ledger.record = () => Promise.reject(new Error('storage down'));
+    await expect(useCase.execute(message(event))).rejects.toThrow('storage down');
+    expect(dlq.sent).toEqual([]);
+    expect(useCase.stats).toEqual({ processed: 0, duplicates: 0, deadLettered: 0 });
+  });
+});
+
+test.describe('entryFor (unit): which events move money', () => {
+  const fact = (type: string, status?: 'CREATED' | 'SUCCEEDED' | 'FAILED'): PaymentEventFact => ({
+    eventId: event.eventId,
+    type,
+    resourceId: 'payin_1',
+    occurredAt: new Date(event.occurredAt),
+    ...(status ? { payin: { payinId: 'pay_0123456789ab', status, amount: { value: 1, currency: 'GBP' } } } : {}),
+  });
+
+  test('a succeeded pay-in: credit of its amount', () => {
+    expect(entryFor(fact('PAYIN_NORMAL_SUCCEEDED', 'SUCCEEDED'))).toEqual({
+      eventId: event.eventId,
+      payinId: 'pay_0123456789ab',
+      amountCents: 1,
+      currency: 'GBP',
+      direction: 'credit',
+    });
+  });
+
+  for (const [what, type, status] of [
+    ['no pay-in known', 'PAYIN_NORMAL_SUCCEEDED', undefined],
+    ['a pay-in not confirmed', 'PAYIN_NORMAL_SUCCEEDED', 'CREATED'],
+    ['a failed pay-in', 'PAYIN_NORMAL_FAILED', 'FAILED'],
+    ['another event on a succeeded pay-in', 'PAYIN_REFUND_SUCCEEDED', 'SUCCEEDED'],
+  ] as const) {
+    test(`${what}: no entry`, () => {
+      expect(entryFor(fact(type, status))).toBeUndefined();
+    });
+  }
 });
