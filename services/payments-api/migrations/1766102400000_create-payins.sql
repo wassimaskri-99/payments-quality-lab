@@ -47,8 +47,8 @@ CREATE TABLE app.payin_status_history (
     (from_status IS NULL AND to_status = 'CREATED')
     OR (from_status IS NOT NULL AND from_status = 'CREATED' AND to_status IN ('SUCCEEDED', 'FAILED'))
   ),
-  -- a status is reached once
-  CONSTRAINT uq_payin_status_history_payin_id_to_status UNIQUE (payin_id, to_status)
+  -- one creation and one final status: a pay-in can never be both SUCCEEDED and FAILED
+  CONSTRAINT uq_payin_status_history_payin_id_from_status UNIQUE NULLS NOT DISTINCT (payin_id, from_status)
 );
 COMMENT ON TABLE app.payin_status_history IS 'Every status change of a pay-in. Append-only: the app role can neither update nor delete.';
 COMMENT ON COLUMN app.payin_status_history.from_status IS 'NULL for the creation.';

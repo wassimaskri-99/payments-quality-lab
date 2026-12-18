@@ -6,10 +6,17 @@ export interface Outbox {
   add(event: PaymentEvent, ctx: RequestContext): Promise<void>;
 }
 
+/** Why a batch stopped before its end, and on which event. */
+export interface RelayFailure {
+  readonly reason: string;
+  readonly eventId?: string;
+  readonly requestId?: string;
+}
+
 export interface RelayedBatch {
   readonly published: number;
-  /** Why the batch stopped before its end; undefined = every event of the batch was published. */
-  readonly failure?: string;
+  /** undefined = every event of the batch was published. */
+  readonly failure?: RelayFailure;
 }
 
 export interface OutboxBacklog {

@@ -1,7 +1,10 @@
 import type { RequestContext } from '../../../application/dto/request-context.js';
 import type { Outbox, OutboxBacklog, PendingEvents, RelayedBatch } from '../../../application/ports/outbox.js';
+import type { Clock } from '../../../application/ports/system.js';
 import type { WebhookDedupStore } from '../../../application/ports/webhook-dedup-store.js';
 import type { PaymentEvent } from '../../../domain/payment-event/payment-event.js';
+import { failureReason } from '../../messaging/failure-reason.js';
+import { systemClock } from '../../system/system.js';
 import type { Journal } from './journal.js';
 
 interface PendingEvent {
@@ -16,6 +19,8 @@ export class InMemoryEvents implements PendingEvents {
   private readonly receipts = new Map<string, Date>();
   private pending: PendingEvent[] = [];
   private readonly beingPublished = new Set<PendingEvent>();
+
+  constructor(private readonly clock: Clock = systemClock) {}
 
   receiptsIn(journal: Journal): WebhookDedupStore {
     return {
@@ -32,7 +37,7 @@ export class InMemoryEvents implements PendingEvents {
     return {
       add: (event, ctx) => {
         // visible to the relay only once the unit of work is committed
-        journal.onCommit(() => this.pending.push({ event, ctx, addedAt: Date.now(), attempts: 0 }));
+        journal.onCommit(() => this.pending.push({ event, ctx, addedAt: this.clock.now().getTime(), attempts: 0 }));
         return Promise.resolve();
       },
     };
@@ -51,7 +56,10 @@ export class InMemoryEvents implements PendingEvents {
           await publish(item.event, item.ctx);
         } catch (error) {
           item.attempts++;
-          return { published, failure: error instanceof Error ? error.message : 'unknown error' };
+          return {
+            published,
+            failure: { reason: failureReason(error), eventId: item.event.eventId, requestId: item.ctx.requestId },
+          };
         }
         this.pending = this.pending.filter(other => other !== item);
         published++;
@@ -64,7 +72,7 @@ export class InMemoryEvents implements PendingEvents {
 
   backlog(): Promise<OutboxBacklog> {
     const oldest = this.pending[0];
-    const oldestAgeSeconds = oldest ? (Date.now() - oldest.addedAt) / 1000 : 0;
+    const oldestAgeSeconds = oldest ? (this.clock.now().getTime() - oldest.addedAt) / 1000 : 0;
     return Promise.resolve({ pending: this.pending.length, oldestAgeSeconds });
   }
 

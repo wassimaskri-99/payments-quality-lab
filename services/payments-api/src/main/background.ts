@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { startRelayLoop } from '../infrastructure/messaging/relay-loop.js';
 import { startPurge } from '../infrastructure/purge-schedule.js';
+import { systemClock } from '../infrastructure/system/system.js';
 import type { AppConfig } from './config.js';
 import type { Container } from './container.js';
 
@@ -19,14 +20,14 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
   const stopPurges = [
     purge('idempotency keys', () => c.idempotency.purgeExpired()),
     purge('webhook receipts and published events', () =>
-      c.storage.purgeEvents(new Date(Date.now() - cfg.outbox.retentionDays * DAY_MS)),
+      c.storage.purgeEvents(new Date(systemClock.now().getTime() - cfg.outbox.retentionDays * DAY_MS)),
     ),
   ];
   const stopRelay = startRelayLoop({
     relay: () => c.relayOutbox.execute(),
     intervalMs: cfg.outbox.pollIntervalMs,
     maxPauseMs: MAX_RELAY_PAUSE_MS,
-    onFailure: reason => log.warn({ reason }, 'outbox not published, next try soon'),
+    onFailure: failure => log.warn(failure, 'outbox not published, next try soon'),
   });
   return () => {
     for (const stop of stopPurges) stop();

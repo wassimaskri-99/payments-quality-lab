@@ -44,5 +44,6 @@ export function settlePayin(payin: Payin, outcome: PayinOutcome, at: Date): Payi
   if (outcome.status === 'FAILED' && outcome.failureCode !== undefined && !FAILURE_CODE.test(outcome.failureCode)) {
     throw new DomainError('payin-failure-code', 'A failure code has 6 digits');
   }
+  if (at < payin.createdAt) throw new DomainError('payin-date', 'A pay-in cannot end before it starts');
   return { ...payin, ...outcome, updatedAt: at };
 }

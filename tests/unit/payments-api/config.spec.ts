@@ -69,7 +69,7 @@ test.describe('main/config (unit)', () => {
       ['PERSISTENCE', 'mysql'],
       ['DB_PASSWORD', ''],
       ['DB_PORT', '0'],
-      ['DB_POOL_MAX', '0'],
+      ['DB_POOL_MAX', '1'],
       ['DB_QUERY_TIMEOUT_MS', '1'],
       ['IDEMPOTENCY_TTL_HOURS', '0'],
       ['IDEMPOTENCY_WAIT_MS', '-1'],

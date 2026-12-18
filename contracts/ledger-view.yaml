@@ -51,6 +51,12 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Entry'
+        '400':
+          description: resourceId cannot be a resource id (VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
           description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
           content:
@@ -64,7 +70,7 @@ components:
       additionalProperties: false
       required: [code, message]
       properties:
-        code: { type: string, enum: [STORAGE_UNAVAILABLE] }
+        code: { type: string, enum: [VALIDATION_ERROR, STORAGE_UNAVAILABLE] }
         message: { type: string }
       example: { code: STORAGE_UNAVAILABLE, message: 'Storage unavailable, retry later' }
     Stats:

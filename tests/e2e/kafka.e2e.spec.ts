@@ -108,9 +108,13 @@ test.describe('Kafka end to end (Redpanda)', () => {
 
   test('a poison message goes to the DLQ with the reason, and the worker keeps processing', async ({ request }) => {
     const poisonKey = newResourceId('poison_');
+    const requestId = randomUUID();
     const producer = kafka().producer();
     await producer.connect();
-    await producer.send({ topic: TOPIC, messages: [{ key: poisonKey, value: '{"not": "an event"' }] });
+    await producer.send({
+      topic: TOPIC,
+      messages: [{ key: poisonKey, value: '{"not": "an event"', headers: { 'x-request-id': requestId } }],
+    });
     await producer.disconnect();
 
     const dead = await readTopic(DLQ, k => k === poisonKey, 1);
@@ -118,6 +122,7 @@ test.describe('Kafka end to end (Redpanda)', () => {
     const [deadLetter] = dead;
     expect(deadLetter!.headers['error']).toContain('invalid JSON');
     expect(deadLetter!.headers['original-topic']).toBe(TOPIC);
+    expect(deadLetter!.headers['x-request-id']).toBe(requestId);
 
     // the worker is not stuck behind the poison message
     const rid = newResourceId();

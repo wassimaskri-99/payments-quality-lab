@@ -109,13 +109,15 @@ export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage:
     test('a refused event stays pending, holds back its resource only, and lets the others go first', async () => {
       const bad = newResourceId('bad_');
       const [refused, next, other] = [anEvent(bad, 0), anEvent(bad, 1), anEvent()];
-      for (const event of [refused, next, other]) await accept(event);
+      const ctx = aContext();
+      for (const event of [refused, next, other]) await accept(event, ctx);
       const refuseBad = (e: PaymentEvent) =>
         e.eventId === refused.eventId ? Promise.reject(new Error('message too large')) : Promise.resolve();
 
+      const failure = { reason: 'message too large', eventId: refused.eventId, requestId: ctx.requestId };
       const { pendingEvents } = storage();
-      expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 0, failure: 'message too large' });
-      expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 1, failure: 'message too large' });
+      expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 0, failure });
+      expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 1, failure });
       expect((await pendingEvents.backlog()).pending).toBe(2);
       expect(await relay()).toEqual([refused]);
       expect(await relay()).toEqual([next]);

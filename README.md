@@ -95,7 +95,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `DB_HOST` / `DB_PORT` | both | `127.0.0.1` / `5432` | PostgreSQL server |
 | `DB_NAME` / `DB_USER` | both | API: `payments` / `payments_app` · worker: `ledger` / `ledger_app` | Database and role (DML only) |
 | `DB_PASSWORD` | both | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` and `LEDGER_APP_PASSWORD` |
-| `DB_POOL_MAX` | payments-api | `10` (1–100) | Connections per process |
+| `DB_POOL_MAX` | payments-api | `10` (2–100) | Connections per process; the outbox relay uses one while it publishes |
 | `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
 | `DB_QUERY_TIMEOUT_MS` | both | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
 | `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (23600) | How long a running request keeps its key; cannot be shorter than the slowest provider call |

@@ -1,10 +1,13 @@
+import type { RelayedBatch, RelayFailure } from '../../application/ports/outbox.js';
+import { failureReason } from './failure-reason.js';
+
 export interface RelayLoop {
   /** Publishes one batch. */
-  readonly relay: () => Promise<{ readonly published: number; readonly failure?: string }>;
-  /** Pause when there is nothing to publish; doubled after each failure in a row, up to maxPauseMs. */
+  readonly relay: () => Promise<RelayedBatch>;
+  /** Pause when there is nothing to publish; doubled after each batch in a row that publishes nothing and fails, up to maxPauseMs. */
   readonly intervalMs: number;
   readonly maxPauseMs: number;
-  readonly onFailure: (reason: string) => void;
+  readonly onFailure: (failure: RelayFailure) => void;
 }
 
 /**
@@ -28,7 +31,8 @@ export function startRelayLoop(loop: RelayLoop): () => Promise<void> {
   const runOnce = async (): Promise<number> => {
     const { published, failure } = await loop
       .relay()
-      .catch((error: unknown) => ({ published: 0, failure: error instanceof Error ? error.message : 'unknown error' }));
+      .catch((error: unknown): RelayedBatch => ({ published: 0, failure: { reason: failureReason(error) } }));
+    if (published > 0) failuresInARow = 0; // one refused event must not slow the others down
     if (failure !== undefined) {
       loop.onFailure(failure);
       return Math.min(loop.intervalMs * 2 ** ++failuresInARow, loop.maxPauseMs);

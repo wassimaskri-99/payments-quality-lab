@@ -41,7 +41,8 @@ services:
       postgres:
         condition: service_healthy
         required: false # only with the profile db
-    stop_grace_period: 15s
+    # the relay finishes its batch: 20 events x 1.5 s at worst (OUTBOX_BATCH_SIZE x KAFKA_PUBLISH_TIMEOUT_MS)
+    stop_grace_period: 45s
 
   ledger-worker:
     build:

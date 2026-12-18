@@ -31,6 +31,7 @@ export class KafkaRuntime {
           value: message.value?.toString(),
           partition,
           offset: message.offset,
+          requestId: message.headers?.['x-request-id']?.toString(),
         });
       },
     });

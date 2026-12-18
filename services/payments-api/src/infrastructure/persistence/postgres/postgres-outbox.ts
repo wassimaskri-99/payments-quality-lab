@@ -1,11 +1,21 @@
 import type { RequestContext } from '../../../application/dto/request-context.js';
-import type { Outbox, OutboxBacklog, PendingEvents, RelayedBatch } from '../../../application/ports/outbox.js';
+import type {
+  Outbox,
+  OutboxBacklog,
+  PendingEvents,
+  RelayedBatch,
+  RelayFailure,
+} from '../../../application/ports/outbox.js';
 import type { PaymentEvent } from '../../../domain/payment-event/payment-event.js';
+import { failureReason } from '../../messaging/failure-reason.js';
 import { type OutboxRow, toOutboxValues, toPendingEvent } from './outbox.row.js';
 import type { PostgresDatabase } from './postgres-database.js';
 import { purgeByBatches } from './purge.js';
 import type { SqlSession } from './sql-session.js';
 
+// One writer at a time per resource, until its commit: otherwise a newer event could be committed, and published,
+// before an older one. The second argument separates these locks from any other use of advisory locks.
+const LOCK_RESOURCE = 'SELECT pg_advisory_xact_lock(hashtextextended($1, 8))'; // ADR 0008
 const ADD = 'INSERT INTO app.outbox (aggregate_id, event_type, payload, headers) VALUES ($1, $2, $3, $4)';
 
 // Only the oldest pending event of each resource: with SKIP LOCKED alone, a second relay could take (and
@@ -37,6 +47,7 @@ export class PostgresOutbox implements Outbox {
   constructor(private readonly tx: SqlSession) {}
 
   async add(event: PaymentEvent, ctx: RequestContext): Promise<void> {
+    await this.tx.execute(LOCK_RESOURCE, [event.resourceId]);
     await this.tx.execute(ADD, toOutboxValues(event, ctx));
   }
 }
@@ -55,14 +66,15 @@ export class PostgresPendingEvents implements PendingEvents {
     return this.db.transaction(async tx => {
       const rows = await tx.query<OutboxRow>(NEXT_BATCH, [limit]);
       const published: string[] = [];
-      let failure: string | undefined;
+      let failure: RelayFailure | undefined;
       for (const row of rows) {
         try {
           const { event, ctx } = toPendingEvent(row);
           await publish(event, ctx);
           published.push(row.id);
         } catch (error) {
-          failure = error instanceof Error ? error.message : 'unknown error';
+          const { payload, headers } = row;
+          failure = { reason: failureReason(error), eventId: payload.eventId, requestId: headers['x-request-id'] };
           await tx.execute(COUNT_FAILURE, [row.id]);
           break;
         }

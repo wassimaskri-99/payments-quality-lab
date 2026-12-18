@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { IncomingMessage } from '../application/ports/ports.js';
 import { ProcessPaymentEvent } from '../application/use-cases/process-payment-event.js';
 import { AjvEventValidator } from '../infrastructure/ajv-event-validator.js';
 import { KafkaDeadLetterPublisher } from '../infrastructure/kafka/kafka-dead-letter-publisher.js';
@@ -31,8 +32,18 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => void stop().then(() => process.exit(0)));
 }
 
+/** One JSON line for each dead letter: position and request id, never the content of the message. */
+async function handle(message: IncomingMessage): Promise<void> {
+  const outcome = await processEvent.execute(message);
+  if (outcome.action !== 'dead-lettered') return;
+  const { partition, offset, requestId } = message;
+  console.error(
+    JSON.stringify({ level: 'warn', msg: 'dead letter', reason: outcome.reason, partition, offset, requestId }),
+  );
+}
+
 runtime
-  .start(message => processEvent.execute(message))
+  .start(handle)
   .then(() => {
     startLedgerView({ ledger, stats: () => processEvent.stats }, port, host);
     const storage = postgres ? 'postgres' : 'memory';

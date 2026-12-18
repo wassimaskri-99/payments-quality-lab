@@ -203,7 +203,7 @@ erDiagram
 | `payin_status_history` | `chk_payin_status_history_transition` | `CHECK ((((from_status IS NULL) AND (to_status = 'CREATED'::text)) OR ((from_status IS NOT NULL) AND (from_status = 'CREATED'::text) AND (to_status = ANY (ARRAY['SUCCEEDED'::text, 'FAILED'::text])))))` | Les transitions du domaine : création, puis un seul statut final |
 | `payin_status_history` | `fk_payin_status_history_payin_id` | `FOREIGN KEY (payin_id) REFERENCES app.payins(id) ON DELETE RESTRICT` | Pas d'historique sans pay-in, pas de pay-in supprimé avec son historique |
 | `payin_status_history` | `pk_payin_status_history` | `PRIMARY KEY (id)` | Ordre d'écriture |
-| `payin_status_history` | `uq_payin_status_history_payin_id_to_status` | `UNIQUE (payin_id, to_status)` | Un statut est atteint une seule fois |
+| `payin_status_history` | `uq_payin_status_history_payin_id_from_status` | `UNIQUE NULLS NOT DISTINCT (payin_id, from_status)` | Une création et un seul statut final : jamais `SUCCEEDED` puis `FAILED` |
 | `payins` | `chk_payins_amount_cents` | `CHECK (((amount_cents >= 1) AND (amount_cents <= 1000000)))` | 1 centime à 10 000,00 (décision vague 0) |
 | `payins` | `chk_payins_currency` | `CHECK ((currency = ANY (ARRAY['EUR'::bpchar, 'USD'::bpchar, 'GBP'::bpchar])))` | Devises du contrat |
 | `payins` | `chk_payins_failure_code` | `CHECK (((failure_code IS NULL) OR ((status = 'FAILED'::text) AND (failure_code ~ '^[0-9]{6}$'::text))))` | Un code d'échec seulement si `FAILED`, au format Mangopay (6 chiffres) |
@@ -231,7 +231,7 @@ erDiagram
 
 Les clés primaires et les contraintes UNIQUE ont déjà leur index. Pas d'index sur `payins.payer_id` ni sur les dates
 de purge de `webhook_receipts` et `outbox` : aucune requête de l'API ne filtre sur `payer_id`, et la purge (une fois
-par heure) peut lire la table.
+par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 
 | Table | Nom | Définition | Requête servie |
 |---|---|---|---|

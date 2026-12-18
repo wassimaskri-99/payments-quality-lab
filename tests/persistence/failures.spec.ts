@@ -79,12 +79,19 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
     const db = new PostgresDatabase(poolSettings(freshDatabase), () => undefined);
     try {
       await admin.query('BEGIN');
+      // the first session whose timer ends is the victim: never this one
+      await admin.query("SET LOCAL deadlock_timeout = '1 min'");
       await admin.query('SELECT pg_advisory_xact_lock(2)');
-      const victim = db.query('SELECT pg_advisory_xact_lock(1), pg_advisory_xact_lock(2)').catch((e: unknown) => e);
-      const waiting = "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted";
-      await expect.poll(async () => (await sql(adminSettings(freshDatabase), waiting))[0]).toEqual({ n: 1 });
-      await admin.query('SELECT pg_advisory_xact_lock(1)'); // closes the cycle; the first to wait is the victim
-      expect(await victim).toMatchObject({ code: 'STORAGE_UNAVAILABLE', details: { reason: '40P01' } });
+      let adminLock: Promise<unknown> | undefined;
+      const victim = db.transaction(async tx => {
+        await tx.query('SELECT pg_advisory_xact_lock(1)');
+        adminLock = admin.query('SELECT pg_advisory_xact_lock(1)');
+        const waiting = "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted";
+        await expect.poll(async () => (await sql(adminSettings(freshDatabase), waiting))[0]).toEqual({ n: 1 });
+        await tx.query('SELECT pg_advisory_xact_lock(2)'); // closes the cycle
+      });
+      await expect(victim).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE', details: { reason: '40P01' } });
+      await adminLock; // the victim has let go of its lock
     } finally {
       await admin.query('ROLLBACK');
       await db.close();

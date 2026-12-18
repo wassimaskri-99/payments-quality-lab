@@ -96,6 +96,35 @@ test.describe('Relay on PostgreSQL (persistence)', () => {
     await frozen.close();
   });
 
+  test('an event waits for the older one of its resource to be committed: published in that order', async () => {
+    const older = anEvent();
+    const next = anEvent(older.resourceId, 1);
+    const unitOfWork = new PostgresUnitOfWork(db);
+    let commitOlder!: () => void;
+    const inserted = new Promise<void>(resolve => {
+      void unitOfWork.run(async ({ outbox }) => {
+        await outbox.add(older, aContext());
+        resolve();
+        await new Promise<void>(commit => (commitOlder = commit));
+      });
+    });
+    await inserted;
+    let nextStored = false;
+    const storing = store([next]).then(() => (nextStored = true));
+    const other = anEvent();
+    await store([other]); // another resource does not wait
+    const pending = new PostgresPendingEvents(db);
+    const published: PaymentEvent[] = [];
+    const relay = () => pending.publishBatch(10, async event => void published.push(event));
+    await relay();
+    expect(nextStored).toBe(false);
+    commitOlder();
+    await storing;
+    await relay();
+    await relay();
+    expect(published).toEqual([other, older, next]);
+  });
+
   test('published events are purged after the retention, pending ones never', async ({ freshDatabase }) => {
     const admin = adminSettings(freshDatabase);
     await store([anEvent()]);

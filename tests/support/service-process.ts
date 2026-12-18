@@ -5,6 +5,8 @@ import { LANE } from './ports';
 /** A service of its own, in its own process: can be stopped, killed and started again by a test. */
 class ServiceProcess {
   readonly url: string;
+  /** Everything the process has printed. */
+  output = '';
   private child: ChildProcess | undefined;
 
   constructor(
@@ -18,8 +20,17 @@ class ServiceProcess {
   async start(): Promise<void> {
     const child = spawn(process.execPath, ['--import', 'tsx', this.entryPoint], {
       env: { ...process.env, ...this.env },
-      stdio: 'inherit',
+      stdio: ['inherit', 'pipe', 'pipe'],
     });
+    for (const [from, to] of [
+      [child.stdout, process.stdout],
+      [child.stderr, process.stderr],
+    ] as const) {
+      from.on('data', (chunk: Buffer) => {
+        this.output += chunk.toString();
+        to.write(chunk);
+      });
+    }
     this.child = child;
     while (!(await this.answers())) {
       if (child.exitCode !== null) throw new Error(`${this.entryPoint} stopped at start-up (exit ${child.exitCode})`);

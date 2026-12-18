@@ -60,7 +60,8 @@ export function databaseConfig(env: Env, longestBatchMs: number): DatabaseConfig
     database: env['DB_NAME'] ?? 'payments',
     user: env['DB_USER'] ?? 'payments_app',
     password,
-    poolMax: int(env, 'DB_POOL_MAX', 10, 1, 100),
+    // the relay keeps one connection while it publishes: the requests need another one
+    poolMax: int(env, 'DB_POOL_MAX', 10, 2, 100),
     connectTimeoutMs: int(env, 'DB_CONNECT_TIMEOUT_MS', 2000, 50, 30_000),
     queryTimeoutMs: int(env, 'DB_QUERY_TIMEOUT_MS', 2000, 50, 30_000),
     idleTransactionTimeoutMs: longestBatchMs + IDLE_MARGIN_MS,

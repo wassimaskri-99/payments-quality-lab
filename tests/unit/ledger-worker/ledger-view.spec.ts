@@ -19,6 +19,12 @@ test.describe('ledger-worker HTTP view (unit)', () => {
     expect(await get('/health')).toEqual([200, { status: 'ok' }]);
     expect(await get('/stats')).toEqual([200, stats]);
     expect(await get('/other')).toEqual([404, { code: 'NOT_FOUND', message: 'unknown route' }]);
+    expect(await get('/entries?resourceId=%00')).toEqual([
+      400,
+      { code: 'VALIDATION_ERROR', message: 'resourceId has a character that is not allowed' },
+    ]);
+    expect(await get('//')).toEqual([400, { code: 'VALIDATION_ERROR', message: 'unreadable URL' }]);
+    expect(await get('/health')).toEqual([200, { status: 'ok' }]); // still alive
     server.close();
   });
 });

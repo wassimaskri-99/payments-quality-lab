@@ -34,42 +34,65 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
-/** Kafka transport: idempotent producer, acks=all, key = resourceId (order per payment). */
+/**
+ * Kafka transport: acks=all, key = resourceId (order per payment). One `send` = one request at most: the outbox is
+ * the retry, a second one inside kafkajs could send an event again after a newer one.
+ */
 export class KafkaTransport implements Transport {
   readonly kind = 'kafka' as const;
   private readonly kafka: Kafka;
   private producer: { readonly client: Producer; readonly connected: Promise<void> } | undefined;
   private readonly admin: Admin;
   private adminConnected: Promise<void> | undefined;
+  /** Producers given up after a failure, until they are closed. */
+  private readonly closing = new Set<Promise<void>>();
 
   constructor(private readonly settings: KafkaSettings) {
-    this.kafka = new Kafka({ clientId: 'payments-api', brokers: [...settings.brokers], logLevel: logLevel.WARN });
-    // readiness asks once and answers fast: no retry loop behind a probe
-    this.admin = this.kafka.admin({ retry: { retries: 0 } });
+    this.kafka = new Kafka({
+      clientId: 'payments-api',
+      brokers: [...settings.brokers],
+      logLevel: logLevel.WARN,
+      connectionTimeout: settings.publishTimeoutMs,
+      requestTimeout: settings.publishTimeoutMs,
+      retry: { retries: 0 }, // the relay and the readiness probe ask again themselves
+    });
+    this.admin = this.kafka.admin();
   }
 
   async send(record: PublishedRecord): Promise<void> {
     const { client, connected } = (this.producer ??= this.connectProducer());
-    const sent = connected.then(() =>
-      client.send({
+    let givenUp = false;
+    const sent = connected.then(() => {
+      if (givenUp) throw new Error('connected too late');
+      return client.send({
         topic: record.topic,
         acks: -1,
         timeout: this.settings.publishTimeoutMs,
         messages: [{ key: record.key, value: JSON.stringify(record.value), headers: { ...record.headers } }],
-      }),
-    );
+      });
+    });
     try {
       await withDeadline(sent, this.settings.publishTimeoutMs);
     } catch (error) {
-      // the state of this producer is unknown: the next message gets a new one
-      this.producer = undefined;
-      void client.disconnect().catch(() => undefined);
+      givenUp = true;
+      this.giveUp(client, sent);
       throw error;
     }
   }
 
+  /** The state of this producer is unknown: the next message gets a new one, this one is closed once it is quiet. */
+  private giveUp(client: Producer, sent: Promise<unknown>): void {
+    this.producer = undefined;
+    const closed: Promise<void> = sent
+      .catch(() => undefined)
+      .then(() => client.disconnect())
+      .catch(() => undefined) // already closed
+      .finally(() => this.closing.delete(closed));
+    this.closing.add(closed);
+  }
+
   private connectProducer() {
-    const client = this.kafka.producer({ idempotent: true, maxInFlightRequests: 1 });
+    const client = this.kafka.producer({ maxInFlightRequests: 1 });
     return { client, connected: client.connect() };
   }
 
@@ -90,6 +113,7 @@ export class KafkaTransport implements Transport {
   }
 
   async close(): Promise<void> {
+    await Promise.all(this.closing);
     if (this.producer) await this.producer.client.disconnect();
     if (this.adminConnected) await this.admin.disconnect();
   }

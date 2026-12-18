@@ -196,16 +196,24 @@ test.describe('Constraints of the payment tables (persistence)', () => {
     });
   });
 
-  test('a pay-in reaches each status once', async ({ database, ledgerDatabase }) => {
+  test('a pay-in is created once and gets one final status: never FAILED then SUCCEEDED', async ({
+    database,
+    ledgerDatabase,
+  }) => {
     const id = `pay_${hex(6)}`;
     const { statement, values } = insert('payins', payin({ id }));
     await sql(appSettings(database), statement, values);
-    const failed = { payin_id: id, to_status: 'FAILED' };
-    expect(await refusalOf('payin_status_history', failed, { database, ledgerDatabase })).toBeUndefined();
-    expect(await refusalOf('payin_status_history', failed, { database, ledgerDatabase })).toEqual({
-      code: UNIQUE,
-      constraint: 'uq_payin_status_history_payin_id_to_status',
-    });
+    const created = { payin_id: id, from_status: null, to_status: 'CREATED' };
+    const twice = { code: UNIQUE, constraint: 'uq_payin_status_history_payin_id_from_status' };
+    for (const [changes, answer] of [
+      [created, undefined],
+      [created, twice],
+      [{ payin_id: id, to_status: 'FAILED' }, undefined],
+      [{ payin_id: id, to_status: 'FAILED' }, twice],
+      [{ payin_id: id, to_status: 'SUCCEEDED' }, twice],
+    ] as const) {
+      expect(await refusalOf('payin_status_history', changes, { database, ledgerDatabase })).toEqual(answer);
+    }
   });
 
   for (const [table, changes, constraint] of [

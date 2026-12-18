@@ -50,6 +50,16 @@ test.describe('Pay-in (unit)', () => {
     });
   }
 
+  test('a pay-in can end at the moment it starts, never before', () => {
+    const payin = aPayin(aPayer().id);
+    expect(settlePayin(payin, succeeded, payin.createdAt).status).toBe('SUCCEEDED');
+    const before = new Date(payin.createdAt.getTime() - 1);
+    expect(refusal(() => settlePayin(payin, succeeded, before))).toEqual([
+      'payin-date',
+      'A pay-in cannot end before it starts',
+    ]);
+  });
+
   for (const failureCode of ['', '10100', '1010011', 'x101001', '101001x', 'ABCDEF']) {
     test(`failure code "${failureCode}" is refused`, () => {
       const payin = aPayin(aPayer().id);

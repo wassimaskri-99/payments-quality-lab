@@ -1,7 +1,6 @@
-import { randomBytes } from 'node:crypto';
-import { Kafka, logLevel } from 'kafkajs';
 import { adminSettings, appSettings, ledgerAppSettings, sql } from '@support/database';
 import { hookUrl, newResourceId } from '@support/events';
+import { isolatedPrefix, kafkaClient, messagesOn } from '@support/kafka';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
 import { ApiProcess, WorkerProcess } from '@support/service-process';
@@ -13,8 +12,6 @@ const BROKER = process.env.KAFKA_BROKERS!.split(',')[0]!;
 const TYPE = 'PAYIN_NORMAL_SUCCEEDED';
 const DATE = 1765980000;
 
-/** A topic and a consumer group of their own: the worker of the other tests does not see these events. */
-const isolatedTopic = () => `outbox${randomBytes(4).toString('hex')}.`;
 const databaseEnv = (settings: ReturnType<typeof appSettings>, port = LANE.postgres) => ({
   PERSISTENCE: 'postgres',
   DB_PORT: String(port),
@@ -51,7 +48,7 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
     freshDatabase,
     freshLedger,
   }) => {
-    const KAFKA_TOPIC_PREFIX = isolatedTopic();
+    const KAFKA_TOPIC_PREFIX = isolatedPrefix();
     await started(
       new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), KAFKA_BROKERS: BROKER, KAFKA_TOPIC_PREFIX }),
     );
@@ -80,15 +77,18 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
     await expect
       .poll(async () => (await processed(freshLedger)).map(e => e.resource_id), { timeout: 20_000 })
       .toEqual([rid]);
+    // the ledger would hide a second message: count them on the topic, once the API has nothing left to send
+    expect(await api.stop()).toBe(0);
+    expect(await messagesOn(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`)).toBe(1);
   });
 
-  test('API killed in the middle of the relay: no event lost, none recorded twice, order kept', async ({
+  test('API killed in the middle of the relay: no event lost, duplicates absorbed by the ledger, order kept', async ({
     freshDatabase,
     freshLedger,
   }) => {
-    const KAFKA_TOPIC_PREFIX = isolatedTopic();
+    const KAFKA_TOPIC_PREFIX = isolatedPrefix();
     const kafka = { KAFKA_BROKERS: BROKER, KAFKA_TOPIC_PREFIX };
-    await started(new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), ...kafka }));
+    const worker = await started(new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), ...kafka }));
     // 40 resources x 15 events, as the webhook would have stored them
     await sql(
       adminSettings(freshDatabase),
@@ -118,6 +118,10 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
     await api.start();
     await expect.poll(pending, { timeout: 40_000 }).toBe(0);
     await expect.poll(async () => (await processed(freshLedger)).length, { timeout: 20_000 }).toBe(600);
+    // what the killed relay had sent without marking it was sent again, and ignored
+    const onKafka = await messagesOn(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`);
+    const stats = async () => (await (await fetch(`${worker.url}/stats`)).json()) as Record<string, number>;
+    await expect.poll(stats).toEqual({ processed: 600, duplicates: onKafka - 600, deadLettered: 0 });
     const lastSeen = new Map<string, number>();
     for (const { resource_id, occurred_at } of await processed(freshLedger)) {
       expect(occurred_at.getTime()).toBeGreaterThan(lastSeen.get(resource_id) ?? 0);
@@ -128,7 +132,7 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
   test('ledger database down: the event waits in Kafka, then is recorded once with its credit', async ({
     freshLedger,
   }) => {
-    const KAFKA_TOPIC_PREFIX = isolatedTopic();
+    const KAFKA_TOPIC_PREFIX = isolatedPrefix();
     const database = await proxyTo(LANE.postgres);
     const worker = await started(
       new WorkerProcess({
@@ -151,12 +155,17 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
       ...changes,
     });
     const impossible = 'nul\0'; // valid for the JSON Schema, refused by PostgreSQL
-    const producer = new Kafka({ brokers: [BROKER], logLevel: logLevel.NOTHING }).producer();
+    const producer = kafkaClient(BROKER).producer();
     await producer.connect();
     await producer.send({
       topic: `${KAFKA_TOPIC_PREFIX}payments.events`,
       messages: [
-        { partition: 0, key: impossible, value: JSON.stringify(event('a', { resourceId: impossible })) },
+        {
+          partition: 0,
+          key: impossible,
+          value: JSON.stringify(event('a', { resourceId: impossible })),
+          headers: { 'x-request-id': '7d9f1e2a-4b6c-4d8e-a0f1-b2c3d4e5f6a7' },
+        },
         { partition: 0, key: rid, value: JSON.stringify(event('b')) },
       ],
     });
@@ -173,5 +182,12 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
       await sql(adminSettings(freshLedger), 'SELECT event_id, amount_cents, direction FROM app.ledger_entries'),
     ).toEqual([{ event_id: `evt_${'b'.repeat(24)}`, amount_cents: '2500', direction: 'credit' }]);
     expect(await worker.stop()).toBe(0);
+    const line = worker.output.split('\n').find(l => l.includes('dead letter'));
+    expect(JSON.parse(line ?? '{}')).toMatchObject({
+      reason: expect.stringMatching(/SQLSTATE 22/),
+      partition: 0,
+      offset: '0',
+      requestId: '7d9f1e2a-4b6c-4d8e-a0f1-b2c3d4e5f6a7',
+    });
   });
 });

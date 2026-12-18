@@ -26,7 +26,9 @@ test.describe('Ledger storage failures (persistence)', () => {
   test('a refused entry leaves no event: both are written or none, and no retry is asked', async () => {
     const event = aProcessedEvent();
     const impossible = { ...aCredit(event.eventId), amountCents: 0 };
-    await expect(ledger.record(event, impossible)).rejects.toThrow(EventRefused);
+    await expect(ledger.record(event, impossible)).rejects.toThrow(
+      new EventRefused('SQLSTATE 23514, chk_ledger_entries_amount_cents'),
+    );
     expect(await ledger.list(event.resourceId)).toEqual([]);
   });
 

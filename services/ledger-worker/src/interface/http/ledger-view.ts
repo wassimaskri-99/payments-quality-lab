@@ -12,14 +12,23 @@ interface Answer {
   readonly body: unknown;
 }
 
-async function answer(url: URL, { ledger, stats }: LedgerViewDeps): Promise<Answer> {
+const BASE = 'http://localhost';
+
+const badRequest = (message: string): Answer => ({ status: 400, body: { code: 'VALIDATION_ERROR', message } });
+
+async function answer(target: string, { ledger, stats }: LedgerViewDeps): Promise<Answer> {
+  if (!URL.canParse(target, BASE)) return badRequest('unreadable URL');
+  const url = new URL(target, BASE);
+  const resourceId = url.searchParams.get('resourceId') ?? undefined;
   switch (url.pathname) {
     case '/health':
       return { status: 200, body: { status: 'ok' } };
     case '/stats':
       return { status: 200, body: stats() };
     case '/entries':
-      return { status: 200, body: await ledger.list(url.searchParams.get('resourceId') ?? undefined) };
+      // PostgreSQL cannot store U+0000, so no entry can have it
+      if (resourceId?.includes('\0')) return badRequest('resourceId has a character that is not allowed');
+      return { status: 200, body: await ledger.list(resourceId) };
     default:
       return { status: 404, body: { code: 'NOT_FOUND', message: 'unknown route' } };
   }
@@ -33,7 +42,7 @@ const UNAVAILABLE: Answer = {
 /** Read-only HTTP view for tests and humans: GET /health, /stats, /entries?resourceId=... */
 export function startLedgerView(deps: LedgerViewDeps, port: number, host: string): Server {
   return createServer((req, res) => {
-    void answer(new URL(req.url ?? '/', 'http://localhost'), deps)
+    void answer(req.url ?? '/', deps)
       .catch((error: unknown) => {
         console.error('ledger view:', error instanceof Error ? error.message : 'unknown error');
         return UNAVAILABLE;

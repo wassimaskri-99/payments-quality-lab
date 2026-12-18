@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { ApplicationError } from '@payments-api/application/application-error';
 import { RelayOutbox } from '@payments-api/application/use-cases/relay-outbox';
 import { startRelayLoop } from '@payments-api/infrastructure/messaging/relay-loop';
 import { InMemoryEvents } from '@payments-api/infrastructure/persistence/in-memory/in-memory-events';
@@ -32,7 +33,10 @@ test.describe('RelayOutbox use case (unit)', () => {
   test('a refused event is not counted as published and stays in the backlog', async () => {
     const { publisher, metrics, relay } = await setup(1);
     publisher.failures = 1;
-    expect(await relay.execute()).toEqual({ published: 0, failure: 'broker down' });
+    expect(await relay.execute()).toEqual({
+      published: 0,
+      failure: { reason: 'broker down', eventId: expect.any(String), requestId: context().requestId },
+    });
     expect(valuesOf(metrics, 'outbox_published_total')).toEqual([]);
     expect(valuesOf(metrics, 'outbox_pending')).toEqual([1]);
     expect(await relay.execute()).toEqual({ published: 1 });
@@ -46,18 +50,18 @@ test.describe('Relay loop (unit)', () => {
     const reasons: string[] = [];
     let calls = 0;
     const answers = [
-      () => Promise.reject(new Error('database down')),
+      () => Promise.reject(new ApplicationError('STORAGE_UNAVAILABLE', 'retry later', { reason: '57P01' })),
       () => Promise.reject('not an Error'),
-      () => Promise.resolve({ published: 1, failure: 'broker down' }),
+      () => Promise.resolve({ published: 1, failure: { reason: 'broker down' } }),
     ];
     const stop = startRelayLoop({
       ...settings,
       relay: () => answers[calls++]?.() ?? Promise.resolve({ published: 0 }),
-      onFailure: reason => reasons.push(reason),
+      onFailure: ({ reason }) => reasons.push(reason),
     });
     await expect.poll(() => calls).toBeGreaterThan(5);
     await stop();
-    expect(reasons).toEqual(['database down', 'unknown error', 'broker down']);
+    expect(reasons).toEqual(['STORAGE_UNAVAILABLE (57P01)', 'unknown error', 'broker down']);
   });
 
   test('does not pause while there is something to publish, then waits for the interval', async () => {
@@ -80,7 +84,7 @@ test.describe('Relay loop (unit)', () => {
       onFailure: () => undefined,
       relay: () => {
         callTimes.push(performance.now());
-        return Promise.resolve({ published: 0, failure: 'broker down' });
+        return Promise.resolve({ published: 0, failure: { reason: 'broker down' } });
       },
     });
     await expect.poll(() => callTimes.length, { intervals: [10] }).toBeGreaterThanOrEqual(4);
@@ -88,6 +92,20 @@ test.describe('Relay loop (unit)', () => {
     const pauses = callTimes.slice(1, 4).map((time, i) => time - callTimes[i]!);
     // timers are never early (1 ms of rounding); they may be late on a busy machine
     for (const [i, expected] of [40, 60, 60].entries()) expect(pauses[i]).toBeGreaterThanOrEqual(expected - 1);
+  });
+
+  test('a batch that publishes something and fails does not lengthen the pause', async () => {
+    let calls = 0;
+    const started = performance.now();
+    const stop = startRelayLoop({
+      intervalMs: 1,
+      maxPauseMs: 3_600_000, // 2^24 ms would be reached: the test would time out
+      onFailure: () => undefined,
+      relay: () => Promise.resolve({ published: ++calls, failure: { reason: 'message refused' } }),
+    });
+    await expect.poll(() => calls, { intervals: [5] }).toBeGreaterThan(24);
+    await stop();
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   test('stop waits for the running batch, and no other one starts', async () => {

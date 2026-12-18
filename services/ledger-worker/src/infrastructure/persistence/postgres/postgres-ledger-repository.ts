@@ -41,11 +41,17 @@ const LIST = `
 // SQLSTATE classes that no retry can fix: 22 data exception, 23 constraint violation
 const PERMANENT = /^(22|23)/;
 
+/** Name of the violated constraint: never the refused values. */
+const constraintOf = (error: unknown): string =>
+  error instanceof Error && 'constraint' in error && typeof error.constraint === 'string'
+    ? `, ${error.constraint}`
+    : '';
+
 /** The original error is dropped: its detail can contain the values of the row. */
 function ledgerError(error: unknown): Error {
   const code = error instanceof Error && 'code' in error ? String(error.code) : 'no code';
   return PERMANENT.test(code)
-    ? new EventRefused(`SQLSTATE ${code}`)
+    ? new EventRefused(`SQLSTATE ${code}${constraintOf(error)}`)
     : new Error(`ledger storage unavailable (${code})`);
 }
 
