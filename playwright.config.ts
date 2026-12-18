@@ -12,6 +12,8 @@ const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 // TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
 const target = process.env.TARGET_URL;
+// Pact sends usage statistics to its authors unless told otherwise: the tests talk to nobody outside
+process.env.PACT_DO_NOT_TRACK ??= 'true';
 // SIGTERM instead of the default SIGKILL: our servers exit cleanly, so c8 can collect their coverage.
 // Servers run as one node process each: an npm/tsx wrapper would relay a second SIGTERM and kill the
 // server while it is still closing, before it writes its coverage.

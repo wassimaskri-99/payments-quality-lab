@@ -19,7 +19,7 @@
     "mock": "prism mock -d contracts/mangopay-subset.yaml -p ${PRISM_PORT:-4010} -h 127.0.0.1",
     "test": "playwright test",
     "test:contract": "playwright test --project=contract-provider",
-    "test:coverage": "c8 playwright test",
+    "test:coverage": "c8 --check-coverage=false --reporter=none playwright test && node scripts/coverage-report.mjs",
     "test:events": "playwright test --project=events --project=e2e",
     "test:integration": "playwright test --project=api --project=resilience --project=events",
     "test:karate": "mvn -B -f tests/karate/pom.xml test",
