@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
@@ -99,10 +99,14 @@ paths:
                 $ref: '#/components/schemas/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/IdempotencyRequestInProgress'
         '422':
           $ref: '#/components/responses/IdempotencyKeyReused'
         '502':
           $ref: '#/components/responses/ProviderFailed'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
         '504':
           $ref: '#/components/responses/ProviderTimeout'
   /users/{id}:
@@ -126,6 +130,8 @@ paths:
                 $ref: '#/components/schemas/User'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
   /payins:
     post:
       operationId: createPayin
@@ -157,6 +163,8 @@ paths:
                 $ref: '#/components/schemas/Payin'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/IdempotencyRequestInProgress'
         '422':
           description: >
             IDEMPOTENCY_KEY_REUSED (same key, other body) or PAYER_NOT_FOUND (no payer with this payerId)
@@ -168,6 +176,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '502':
           $ref: '#/components/responses/ProviderFailed'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
         '504':
           $ref: '#/components/responses/ProviderTimeout'
   /payins/{id}:
@@ -193,6 +203,8 @@ paths:
                 $ref: '#/components/schemas/Payin'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
 components:
   parameters:
     RequestId:
@@ -222,6 +234,11 @@ components:
       schema:
         type: string
         enum: ['true', 'false']
+    RetryAfter:
+      description: Seconds to wait before sending the same request again
+      schema:
+        type: string
+        pattern: '^[1-9][0-9]*$'
     ProviderAttempts:
       description: Number of calls made to Mangopay before giving up
       schema:
@@ -246,6 +263,25 @@ components:
             $ref: '#/components/schemas/Error'
     IdempotencyKeyReused:
       description: Idempotency-Key already used with a different body (IDEMPOTENCY_KEY_REUSED)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IdempotencyRequestInProgress:
+      description: >
+        The first request with this Idempotency-Key is still running (IDEMPOTENCY_REQUEST_IN_PROGRESS).
+        Send the same request again after Retry-After seconds
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    StorageUnavailable:
+      description: The database is down or too slow (STORAGE_UNAVAILABLE). Safe to retry with the same Idempotency-Key
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
       content:
@@ -458,12 +494,14 @@ components:
             - VALIDATION_ERROR
             - IDEMPOTENCY_KEY_REQUIRED
             - IDEMPOTENCY_KEY_REUSED
+            - IDEMPOTENCY_REQUEST_IN_PROGRESS
             - NOT_FOUND
             - PAYER_NOT_FOUND
             - PROVIDER_UNAVAILABLE
             - PROVIDER_REJECTED
             - PROVIDER_TIMEOUT
             - EVENT_BUS_UNAVAILABLE
+            - STORAGE_UNAVAILABLE
             - NOT_READY
             - INTERNAL_ERROR
         message:
