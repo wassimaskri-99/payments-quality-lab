@@ -6,15 +6,18 @@ export interface HealthInfo {
   readonly eventBus: () => 'kafka' | 'memory';
   /** true when the event bus would take a message now (always true without a broker). */
   readonly eventBusReady: () => Promise<boolean>;
+  /** true when the storage answers (always true in memory). */
+  readonly storageReady: () => Promise<boolean>;
 }
 
-/** /health = the process is up (liveness). /ready = it can do its job (readiness: event bus reachable). */
+/** /health = the process is up (liveness). /ready = it can do its job (readiness: event bus and storage reachable). */
 export function healthRoutes(app: FastifyInstance, info: HealthInfo): void {
   app.get('/health', async () => ({ status: 'ok', providerMode: info.providerMode, eventBus: info.eventBus() }));
 
   app.get('/ready', async (_req, reply) => {
-    if (await info.eventBusReady()) return { status: 'ready', eventBus: info.eventBus() };
-    const body: ErrorBody = { code: 'NOT_READY', message: 'Event bus unreachable' };
+    const [eventBus, storage] = await Promise.all([info.eventBusReady(), info.storageReady()]);
+    if (eventBus && storage) return { status: 'ready', eventBus: info.eventBus() };
+    const body: ErrorBody = { code: 'NOT_READY', message: `${eventBus ? 'Storage' : 'Event bus'} unreachable` };
     return reply.code(503).send(body);
   });
 }

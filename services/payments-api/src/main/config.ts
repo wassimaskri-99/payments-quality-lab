@@ -1,4 +1,12 @@
 // main/: the only place that reads process.env. Everything is validated once, at start-up.
+import { type Env, int, url } from './env.js';
+import {
+  type DatabaseConfig,
+  databaseConfig,
+  type IdempotencyConfig,
+  idempotencyConfig,
+} from './persistence-config.js';
+
 export type ProviderMode = 'mock' | 'sandbox';
 
 export interface AppConfig {
@@ -8,6 +16,9 @@ export interface AppConfig {
   readonly testHooks: boolean;
   readonly provider: ProviderConfig;
   readonly kafka: KafkaConfig | undefined;
+  /** undefined = PERSISTENCE=memory */
+  readonly database: DatabaseConfig | undefined;
+  readonly idempotency: IdempotencyConfig;
 }
 
 export interface ProviderConfig {
@@ -24,27 +35,6 @@ export interface KafkaConfig {
   readonly brokers: readonly string[];
   readonly topic: string;
   readonly publishTimeoutMs: number;
-}
-
-type Env = Readonly<Record<string, string | undefined>>;
-
-function int(env: Env, name: string, fallback: number, min: number, max: number): number {
-  const raw = env[name];
-  if (raw === undefined || raw === '') return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name} must be an integer between ${min} and ${max}, got "${raw}"`);
-  }
-  return value;
-}
-
-function url(env: Env, name: string, fallback: string): string {
-  const value = env[name] ?? fallback;
-  try {
-    return new URL(value).toString().replace(/\/$/, '');
-  } catch {
-    throw new Error(`${name} must be a URL, got "${value}"`);
-  }
 }
 
 function providerConfig(env: Env): ProviderConfig {
@@ -93,12 +83,15 @@ function kafkaConfig(env: Env): KafkaConfig | undefined {
 }
 
 export function loadConfig(env: Env = process.env): AppConfig {
+  const provider = providerConfig(env);
   return {
     port: int(env, 'PORT', 3000, 1, 65_535),
     host: env['HOST'] ?? '127.0.0.1',
     logging: env['LOG'] !== 'off',
     testHooks: env['TEST_HOOKS'] === '1',
-    provider: providerConfig(env),
+    provider,
     kafka: kafkaConfig(env),
+    database: databaseConfig(env),
+    idempotency: idempotencyConfig(env, provider),
   };
 }

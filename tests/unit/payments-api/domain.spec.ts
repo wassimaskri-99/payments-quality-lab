@@ -38,6 +38,14 @@ test.describe('domain (unit)', () => {
     ['email with two @', () => Email.parse('a@b@c.co'), 'email-format', /Invalid email/],
     ['email with text after the tld', () => Email.parse('a@b.co@'), 'email-format', /Invalid email/],
     ['email over 254 chars', () => Email.parse(`${'a'.repeat(250)}@b.co`), 'email-format', /Invalid email/],
+    ['email with U+0000', () => Email.parse('a\0@b.co'), 'email-format', /Invalid email/],
+    [
+      'name with U+0000',
+      () => PersonName.parse('A\0', 'firstName'),
+      'person-name',
+      'firstName contains a character that is not allowed',
+    ],
+    ['name with a lone surrogate', () => PersonName.parse('A\ud83d', 'firstName'), 'person-name', /not allowed/],
     ['blank name', () => PersonName.parse('   ', 'firstName'), 'person-name', 'firstName must be 1 to 100 characters'],
     ['name over 100 chars', () => PersonName.parse('x'.repeat(101), 'lastName'), 'person-name', /^lastName must/],
   ] as const) {

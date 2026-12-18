@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
 import { LANE } from './tests/support/ports';
 
@@ -16,10 +17,20 @@ const target = process.env.TARGET_URL;
 // server while it is still closing, before it writes its coverage.
 const gracefulShutdown = { signal: 'SIGTERM' as const, timeout: 15_000 }; // worker: ~4 s to leave Kafka
 
+// PERSISTENCE=postgres -> a real PostgreSQL in a container (needs Docker) + the project `persistence`
+const postgres = process.env.PERSISTENCE === 'postgres' && !target;
+if (postgres) {
+  // random passwords for this run, inherited by the servers and the test workers
+  for (const name of ['POSTGRES', 'PAYMENTS_MIGRATOR', 'PAYMENTS_APP', 'LEDGER_MIGRATOR', 'LEDGER_APP']) {
+    process.env[`${name}_PASSWORD`] ??= randomBytes(24).toString('hex');
+  }
+}
+
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020+offset) -> Prism (Mangopay mock, :4010+offset)
 export default defineConfig({
   testDir: 'tests',
   globalSetup: './tests/support/global-setup.ts',
+  globalTeardown: './tests/support/global-teardown.ts',
   workers: 1, // tests share the WireMock instance (stubs + request journal)
   reporter: [['list'], ['html', { open: 'never' }]],
   use: { baseURL: target ?? `http://127.0.0.1:${API_PORT}` },
@@ -29,6 +40,7 @@ export default defineConfig({
     { name: 'api', testDir: 'tests/integration/api' },
     { name: 'resilience', testDir: 'tests/integration/resilience' },
     { name: 'events', testDir: 'tests/integration/events' },
+    ...(postgres ? [{ name: 'persistence', testDir: 'tests/persistence' }] : []),
     { name: 'e2e', testDir: 'tests/e2e' },
     { name: 'contract-consumer', testDir: 'tests/contract/consumer' },
     // the provider verifies the contract the consumer tests just wrote
@@ -61,6 +73,17 @@ export default defineConfig({
               },
             ]
           : []),
+        ...(postgres
+          ? [
+              {
+                command: 'node --import tsx tests/support/postgres-server.ts',
+                url: `http://127.0.0.1:${LANE.postgresControl}`,
+                reuseExistingServer: false, // its passwords are those of another run
+                timeout: 120_000,
+                gracefulShutdown,
+              },
+            ]
+          : []),
         {
           command: 'node --import tsx services/payments-api/src/main/server.ts',
           url: `http://127.0.0.1:${API_PORT}/health`,
@@ -76,6 +99,10 @@ export default defineConfig({
             PROVIDER_MAX_ATTEMPTS: '3',
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
+            PERSISTENCE: postgres ? 'postgres' : 'memory',
+            ...(postgres
+              ? { DB_PORT: String(LANE.postgres), DB_PASSWORD: process.env.PAYMENTS_APP_PASSWORD ?? '' }
+              : {}),
             ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames } : {}),
           },
         },

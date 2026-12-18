@@ -7,10 +7,13 @@ test.describe('lane ports (unit)', () => {
     expect(laneFrom({})).toEqual({
       offset: 0,
       api: 3300,
+      apiExtra: 3310,
       worker: 3400,
       prism: 4010,
       wiremock: 4020,
       front: 5173,
+      postgres: 5440,
+      postgresControl: 5441,
       topicPrefix: '',
     });
   });
@@ -19,10 +22,13 @@ test.describe('lane ports (unit)', () => {
     expect(laneFrom({ PQL_PORT_OFFSET: '1000' })).toEqual({
       offset: 1000,
       api: 4300,
+      apiExtra: 4310,
       worker: 4400,
       prism: 5010,
       wiremock: 5020,
       front: 6173,
+      postgres: 6440,
+      postgresControl: 6441,
       topicPrefix: 'lane1.',
     });
   });
@@ -34,13 +40,16 @@ test.describe('lane ports (unit)', () => {
   test('lanes 0 to 10 never share a port', () => {
     const ports = Array.from({ length: 11 }, (_, n) => laneFrom({ PQL_PORT_OFFSET: String(n * 1000) })).flatMap(l => [
       l.api,
+      l.apiExtra,
       l.worker,
       l.prism,
       l.wiremock,
       l.front,
+      l.postgres,
+      l.postgresControl,
     ]);
     expect(new Set(ports).size).toBe(ports.length);
-    expect(Math.max(...ports)).toBe(15173);
+    expect(Math.max(...ports)).toBe(15441);
   });
 
   for (const offset of ['500', '-1000', '11000', 'abc', '1000.5']) {

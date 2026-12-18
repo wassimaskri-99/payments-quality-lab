@@ -12,7 +12,7 @@ app
   .listen({ port: cfg.port, host: cfg.host })
   .then(() =>
     app.log.info(
-      `payments-api on :${cfg.port} (provider: ${cfg.provider.mode}, events: ${cfg.kafka ? 'kafka' : 'memory'})`,
+      `payments-api on :${cfg.port} (provider: ${cfg.provider.mode}, events: ${cfg.kafka ? 'kafka' : 'memory'}, storage: ${cfg.database ? 'postgres' : 'memory'})`,
     ),
   )
   .catch(err => {
