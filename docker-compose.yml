@@ -49,6 +49,10 @@ services:
       dockerfile: services/ledger-worker/Dockerfile
     environment:
       KAFKA_BROKERS: redpanda:29092
+      # like payments-api: memory (default) or postgres
+      PERSISTENCE: ${PERSISTENCE:-memory}
+      DB_HOST: postgres
+      DB_PASSWORD: ${LEDGER_APP_PASSWORD:-}
     ports:
       - "3100:3100"
     restart: on-failure
@@ -57,6 +61,9 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false # only with the profile db
     profiles: ["kafka"]
 
   redpanda:

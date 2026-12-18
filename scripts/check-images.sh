@@ -26,7 +26,7 @@ mkdir "$work/backups"
 for name in POSTGRES PAYMENTS_MIGRATOR PAYMENTS_APP LEDGER_MIGRATOR LEDGER_APP; do
   echo "${name}_PASSWORD=$(openssl rand -hex 24)"
 done >"$work/env"
-export PERSISTENCE=postgres POSTGRES_PORT=${POSTGRES_PORT:-55432}
+export PERSISTENCE=postgres API_KAFKA_BROKERS=redpanda:29092 POSTGRES_PORT=${POSTGRES_PORT:-55432}
 export BACKUP_DIR=$work/backups BACKUP_UID=$(id -u) BACKUP_GID=$(id -g)
 dc() { docker compose -p "$project" --env-file "$work/env" "${files[@]}" --profile kafka --profile db "$@"; }
 services=(payments-api ledger-worker db-backup)
@@ -74,6 +74,21 @@ for _ in $(seq 1 60); do curl -fsS "$api_url/ready" >/dev/null 2>&1 && break; sl
 id=$(sed 's/.*"id":"\([^"]*\)".*/\1/' <<<"$payer")
 [ "$(curl -fsS "$api_url/users/$id")" = "$payer" ] || { echo "FAIL payer $id lost by the restart"; exit 1; }
 echo "ok   payer $id still there after a restart"
+
+# webhook -> outbox -> Kafka -> ledger, and the ledger survives the restart of the worker
+resource=payin_images_$(openssl rand -hex 8)
+entries() { curl -fsS "$worker_url/entries?resourceId=$resource" 2>/dev/null || true; }
+wait_for_entry() {
+  for _ in $(seq 1 60); do grep -q "$resource" <<<"$(entries)" && return; sleep 1; done
+  echo "FAIL $1"; dc logs --tail 50 payments-api ledger-worker; exit 1
+}
+curl -fsS "$api_url/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=$resource&Date=1765980000" >/dev/null
+wait_for_entry "the event of $resource did not reach the ledger"
+recorded=$(entries)
+dc restart ledger-worker
+wait_for_entry "the ledger lost $resource in the restart"
+[ "$(entries)" = "$recorded" ] || { echo "FAIL the ledger changed in the restart"; exit 1; }
+echo "ok   webhook recorded in the ledger, still there after a restart"
 
 dc stop "${services[@]}"
 for svc in "${services[@]}"; do
