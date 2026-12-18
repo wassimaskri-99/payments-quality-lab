@@ -150,8 +150,8 @@ database by a test). Decisions: [ADR 0009](docs/adr/0009-idempotency-lease.md),
 [ADR 0010](docs/adr/0010-postgresql-access.md). Personal data: [`docs/data/personal-data.md`](docs/data/personal-data.md).
 
 ```bash
-# once: choose the five passwords in .env (names in .env.example), e.g. openssl rand -hex 24 for each
-PERSISTENCE=postgres docker compose --profile db up -d --build   # API + PostgreSQL + daily backup
+# once: in .env, PERSISTENCE=postgres and the five passwords (names in .env.example), e.g. openssl rand -hex 24 for each
+docker compose --profile db up -d --build   # API + PostgreSQL + daily backup
 npm run db:migrate          # backup, then pending migrations; /ready is 503 until this is done
 npm run db:migrate:down     # rolls back the last migration
 npm run db:backup           # both databases, into ./backups

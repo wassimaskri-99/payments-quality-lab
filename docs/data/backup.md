@@ -12,6 +12,7 @@ Pour la production, la cible est différente (PITR, chiffrement) : [ADR 0011](..
 - Un fichier par base : `backups/<base>-<date UTC>.dump` (`pg_dump -Fc`, schéma `app`) et son `.sha256`.
 - Rétention : 7 quotidiennes, 4 hebdomadaires, et les 5 dernières `-premigrate` (faites avant chaque migration).
 - **Non sauvegardés** : les rôles et leurs mots de passe. Ils sont recréés par `infra/postgres/init/` à partir de `.env`.
+- `db-backup` n'est « healthy » que si **chaque** base a une sauvegarde de moins de 25 h.
 - Les fichiers contiennent des **emails** : lisibles par leur propriétaire seulement, ignorés par git, jamais envoyés
   hors de la machine ([données personnelles](personal-data.md)).
 
@@ -29,12 +30,15 @@ et crée le dossier `backups/` avant.
 
 1. Arrêter l'API, pour que rien ne soit écrit pendant la restauration : `docker compose stop payments-api`.
 2. Choisir le fichier : `ls -t backups/payments-*.dump | head`.
-3. Base perdue : repartir d'un volume vide avec `docker compose --profile db up -d postgres` (les rôles sont recréés).
+3. Base perdue ou volume abîmé : supprimer le volume (`docker compose --profile db down -v`, **efface la base locale**,
+   pas `backups/`), puis `docker compose --profile db up -d postgres` (les rôles sont recréés).
 4. Restaurer : `npm run db:restore -- payments backups/payments-<date>.dump`.
    - SHA-256 absent ou faux : refus.
    - Base qui contient déjà des tables : refus. `--force` **remplace** son contenu ; faire une sauvegarde avant.
    - Une seule transaction : en cas d'échec, la base reste comme avant.
-5. Redémarrer et vérifier : `docker compose --profile db up -d`, puis `curl -f http://127.0.0.1:3000/ready`.
+5. Redémarrer et vérifier : `docker compose --profile db up -d`, puis `curl -f http://127.0.0.1:3000/ready`,
+   **et lire un payeur connu** : `curl -f http://127.0.0.1:3000/users/<id>`. `/ready` seul ne suffit pas : il est vert
+   aussi en mémoire, si `PERSISTENCE=postgres` manque dans `.env`.
 
 Les écritures faites après la sauvegarde sont perdues. Un payeur créé entre-temps existe encore chez Mangopay ;
 l'API ne le connaît plus.

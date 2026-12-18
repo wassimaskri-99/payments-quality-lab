@@ -1,8 +1,9 @@
 # Schéma des bases de données
 
 Deux bases PostgreSQL 18, une par service, chacune avec un schéma `app`. Aucun service ne lit la base de l'autre.
-Ce document est **vérifié** : `tests/persistence/schema-drift.spec.ts` compare les tableaux et le diagramme
-ci-dessous au catalogue de la base migrée, et échoue au moindre écart.
+Ce document est **vérifié** : `tests/persistence/schema-drift.spec.ts` compare au catalogue de la base migrée
+les colonnes, les contraintes, les index, les droits et les colonnes du diagramme. Les types et les marques PK/UK du
+diagramme, ainsi que les colonnes « Pourquoi », ne sont pas comparés.
 
 | Base | Service | Rôle DDL (migrations, sauvegardes) | Rôle d'exécution (DML) | Tables |
 |---|---|---|---|---|
