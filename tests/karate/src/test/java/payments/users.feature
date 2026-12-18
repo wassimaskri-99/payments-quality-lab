@@ -94,6 +94,21 @@ Feature: Payers - payments-api (create, idempotency, read, validation)
       | missing email   | { firstName: 'W', lastName: 'A' }                                 |
       | unknown field   | { firstName: 'W', lastName: 'A', email: 'a@b.co', iban: 'FR76' }  |
 
+  Scenario Outline: unreadable body is refused with 400, never 500 - <case>
+    Given path 'users'
+    And header Idempotency-Key = newKey()
+    And header Content-Type = '<contentType>'
+    And request '<body>'
+    When method post
+    Then status 400
+    And match response == { code: 'VALIDATION_ERROR', message: '#string' }
+
+    Examples:
+      | case                     | contentType                       | body               |
+      | malformed JSON           | application/json                  | {"firstName": "W", |
+      | empty JSON body          | application/json                  |                    |
+      | unsupported Content-Type | application/x-www-form-urlencoded | firstName=W        |
+
   Scenario: unknown payer gives 404
     Given path 'users', 'usr_000000000000'
     When method get

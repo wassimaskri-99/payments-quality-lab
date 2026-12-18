@@ -42,7 +42,9 @@ docs/                   architecture.md · git-workflow.md · adr/ · prompts/
 ## Architecture & quality gates
 
 Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
-`npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + all tests. CI runs the same gates.
+`npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + contracts
+(`lint:contracts`) + duplication under 3 % (`lint:dup`, jscpd) + all tests. CI runs the same gates, plus
+`scripts/check-images.sh` (images build, start healthy as a non-root user, pass the smoke tests, stop cleanly).
 
 ## Coverage and mutation testing
 
@@ -68,7 +70,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 
 | Variable | Service | Default | Meaning |
 | --- | --- | --- | --- |
-| `PORT` / `HOST` | payments-api | `3000` / `127.0.0.1` | HTTP listener (Playwright starts its own API on `3300`) |
+| `PORT` / `HOST` | payments-api | `3000` / `127.0.0.1` | HTTP listener (Playwright starts its own API on `3300` + offset) |
 | `LOG` | payments-api | on | `off` disables the JSON logs |
 | `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch). Never in preprod/prod |
 | `PROVIDER_MODE` | payments-api | `mock` | `mock` (Prism) or `sandbox` (real Mangopay sandbox, needs the keys) |
@@ -78,11 +80,13 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network) |
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
 | `KAFKA_BROKERS` | both | API: none (in-memory bus) · worker: `localhost:9092` | Comma-separated brokers |
-| `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events |
+| `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
+| `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
 | `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
 | `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
 | `API_KAFKA_BROKERS` | docker compose | none | Passed to the API container as `KAFKA_BROKERS` |
+| `PQL_PORT_OFFSET` | tests | `0` | Lane of a parallel run, multiple of 1000 up to 10000: moves every test port (see below) |
 | `MANGOPAY_PLATFORM_WALLET_ID` | payments-api | (wave 2) | Wallet credited by pay-ins ([ADR 0006](docs/adr/0006-card-web-payin.md)); read once pay-ins are wired |
 
 ## Two provider modes
@@ -94,24 +98,42 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 
 ```bash
 npm install
-npx playwright test            # starts the mock + its own API on :3300 (PORT to change it), runs the tests
+npx playwright test            # starts the mock + its own API on :3300, runs the tests
 # or with Docker
 docker compose up --build      # mock + API on http://localhost:3000
 docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
 ```
 
-Playwright uses its own port (3300) so it never reuses a docker compose API on 3000 by mistake: that one runs without test hooks and without WireMock. Postman and Karate keep targeting :3000 (`npm run api` or docker compose).
+Playwright uses its own ports so it never reuses a docker compose API (3000) or worker (3100) by mistake: those run
+without test hooks and without WireMock. Postman and Karate keep targeting :3000 (`npm run api` or docker compose).
+
+### Several runs at once (parallel lanes)
+
+Each worktree runs its own copy of the stack. `PQL_PORT_OFFSET` moves every port; all lanes share one Kafka broker,
+so lane *n* also gets the topic prefix `laneN.` (topic `laneN.payments.events`, group `laneN.ledger-worker`).
+
+| Lane | `PQL_PORT_OFFSET` | API | worker | Prism | WireMock | front |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | `0` (default) | 3300 | 3400 | 4010 | 4020 | 5173 |
+| 1 | `1000` | 4300 | 4400 | 5010 | 5020 | 6173 |
+| *n* | `n × 1000` (n ≤ 10) | 3300 + offset | 3400 + offset | 4010 + offset | 4020 + offset | 5173 + offset |
+
+```bash
+PQL_PORT_OFFSET=1000 KAFKA_BROKERS=localhost:9092 npx playwright test   # lane 1, next to lane 0
+```
+
+Two lanes must never use the same offset: `reuseExistingServer` would make the second one test the first one's servers.
 
 ## Postman / Newman
 
-`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 13 requests, 23 assertions (status, JSON schema, idempotency replay, 4xx codes, webhook duplicate, readiness, X-Request-Id, response time).
+`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
 - **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). The CI runs it on every push.
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a small Maven project: `users.feature` (health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 404) and `webhook.feature` (published then duplicate, 3 invalid notifications). Same API, same rules as Postman, written in Gherkin like a banking QA team would.
+`tests/karate/` is a small Maven project: 16 scenarios: `users.feature` (12: health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 3 unreadable bodies, 404) and `webhook.feature` (4: published then duplicate, 3 invalid notifications). Karate prints one `scenarios:` line per feature, then the total. Same API, same rules as Postman, written in Gherkin like a banking QA team would.
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000

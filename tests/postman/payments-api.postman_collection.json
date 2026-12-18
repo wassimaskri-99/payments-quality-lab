@@ -411,6 +411,144 @@
           }
         },
         {
+          "name": "07b Malformed JSON = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('unreadable body: 400 VALIDATION_ERROR, never 500', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"firstName\": \"W\","
+            }
+          }
+        },
+        {
+          "name": "07c Empty JSON body = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('unreadable body: 400 VALIDATION_ERROR, never 500', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": ""
+            }
+          }
+        },
+        {
+          "name": "07d Unsupported Content-Type = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('unreadable body: 400 VALIDATION_ERROR, never 500', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "firstName=W"
+            }
+          }
+        },
+        {
           "name": "08 Get payer",
           "event": [
             {
