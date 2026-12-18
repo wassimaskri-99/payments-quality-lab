@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { ProviderFailure } from '@payments-api/application/ports/payment-provider';
-import { InMemoryIdempotencyStore } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-store';
+import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
+import { LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
+import { sleep, systemClock } from '@payments-api/infrastructure/system/system';
 import { fromNaturalUserDto, toCreateNaturalUserDto } from '@payments-api/infrastructure/mangopay/mangopay.mapper';
 import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import {
@@ -52,7 +54,13 @@ test.describe('infrastructure mappers and stores (unit)', () => {
   });
 
   test('idempotency store: replay, conflict, concurrency, failure forgotten', async () => {
-    const store = new InMemoryIdempotencyStore<number>();
+    const store = new LeasedIdempotencyStore<number>({
+      records: new InMemoryIdempotencyRecords(),
+      codec: { encode: n => n, decode: Number },
+      clock: systemClock,
+      sleep,
+      policy: { leaseMs: 30_000, ttlMs: 60_000, waitMs: 5_000 },
+    });
     let runs = 0;
     const work = () => new Promise<number>(r => setTimeout(() => r(++runs), 10));
     const kinds = (await Promise.all([1, 2].map(() => store.run('k', 'f', work)))).map(o => o.kind).sort();

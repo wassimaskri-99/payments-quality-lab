@@ -7,12 +7,14 @@ const STATUS: Readonly<Record<ApplicationErrorCode, number>> = {
   VALIDATION_ERROR: 400,
   IDEMPOTENCY_KEY_REQUIRED: 400,
   IDEMPOTENCY_KEY_REUSED: 422,
+  IDEMPOTENCY_REQUEST_IN_PROGRESS: 409,
   NOT_FOUND: 404,
   PAYER_NOT_FOUND: 422,
   PROVIDER_UNAVAILABLE: 502,
   PROVIDER_REJECTED: 502,
   PROVIDER_TIMEOUT: 504,
   EVENT_BUS_UNAVAILABLE: 503,
+  STORAGE_UNAVAILABLE: 503,
 };
 
 export interface ErrorBody {
@@ -24,7 +26,11 @@ export interface ErrorBody {
 export function registerErrorPresenter(app: FastifyInstance): void {
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof ApplicationError) {
-      if (err.details['attempts'] !== undefined) reply.header('Provider-Attempts', String(err.details['attempts']));
+      const { attempts, retryAfterSeconds } = err.details;
+      if (attempts !== undefined) reply.header('Provider-Attempts', String(attempts));
+      if (retryAfterSeconds !== undefined) reply.header('Retry-After', String(retryAfterSeconds));
+      // a dependency failed: the cause (SQLSTATE, attempts) goes to the log, never to the client
+      if (STATUS[err.code] >= 500) req.log.warn({ code: err.code, details: err.details }, 'request failed');
       return reply.code(STATUS[err.code]).send({ code: err.code, message: err.message } satisfies ErrorBody);
     }
     if (err instanceof DomainError || isValidationError(err) || isUnreadableBody(err)) {

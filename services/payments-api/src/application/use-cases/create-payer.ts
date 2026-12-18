@@ -46,14 +46,20 @@ export class CreatePayer {
         'This Idempotency-Key was already used with a different body',
       );
     }
+    if (outcome.kind === 'in_progress') {
+      throw new ApplicationError(
+        'IDEMPOTENCY_REQUEST_IN_PROGRESS',
+        'The first request with this Idempotency-Key is still running, retry later',
+        { retryAfterSeconds: Math.max(1, Math.ceil(outcome.retryAfterMs / 1000)) },
+      );
+    }
     return { payer: toPayerView(outcome.value), replayed: outcome.kind === 'replay' };
   }
 
   private async register(identity: PayerIdentity, key: string, ctx: RequestContext): Promise<Payer> {
     const { providerUserId } = await this.callProvider(identity, key, ctx);
     const payer = registerPayer(identity, { id: this.deps.ids.newPayerId(), providerUserId }, this.deps.clock.now());
-    await this.deps.payers.save(payer);
-    return payer;
+    return this.deps.payers.save(payer);
   }
 
   private async callProvider(identity: PayerIdentity, key: string, ctx: RequestContext) {

@@ -1,3 +1,4 @@
+import { sleep } from '../system/system.js';
 import { ProviderFailure, type ProviderFailureKind } from '../../application/ports/payment-provider.js';
 
 // HTTP calls to the provider with timeout + retry + exponential backoff.
@@ -10,7 +11,6 @@ export interface RetryPolicy {
 
 type Attempt = { ok: true; body: unknown } | { ok: false; failure: ProviderFailure };
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const isRetryable = (status: number) => status === 429 || status >= 500;
 
 export async function callWithRetry(url: string, init: RequestInit, policy: RetryPolicy): Promise<unknown> {

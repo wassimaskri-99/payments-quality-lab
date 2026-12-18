@@ -2,6 +2,11 @@ import type { Payer } from '../../domain/payer/payer.js';
 import type { PayerId } from '../../domain/payer/value-objects.js';
 
 export interface PayerRepository {
-  save(payer: Payer): Promise<void>;
+  /**
+   * Stores a payer once per provider user and returns the stored payer. When the provider user is already
+   * stored for the same person (a retry after a crash between "saved" and "answered"), the existing payer is
+   * returned: nobody gets two ids. Rejects when that provider user belongs to someone else.
+   */
+  save(payer: Payer): Promise<Payer>;
   findById(id: PayerId): Promise<Payer | undefined>;
 }

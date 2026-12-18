@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { startPurge } from '../infrastructure/idempotency/purge-schedule.js';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
@@ -25,7 +26,13 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     // `example` is an OpenAPI keyword of the contract, not a validation rule: declared so ajv strict mode accepts it
     ajv: { customOptions: { removeAdditional: false, keywords: ['example'] } },
   });
-  const c = buildContainer(cfg);
+  const c = buildContainer(cfg, reason => app.log.warn({ reason }, 'idle database connection lost'));
+  const stopPurge = startPurge({
+    purge: () => c.idempotency.purgeExpired(),
+    intervalMs: cfg.idempotency.purgeIntervalMs,
+    onPurged: deleted => app.log.info({ deleted }, 'expired idempotency keys purged'),
+    onError: err => app.log.warn({ err }, 'purge of idempotency keys failed, next try at the next interval'),
+  });
 
   registerCorrelation(app);
   registerErrorPresenter(app);
@@ -33,11 +40,15 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     providerMode: cfg.provider.mode,
     eventBus: () => c.publisher.kind,
     eventBusReady: () => c.publisher.isReady(),
+    storageReady: () => c.storage.isReady(),
   });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
   webhookRoutes(app, { receive: c.receiveNotification });
   if (cfg.testHooks) testHookRoutes(app, { payers: c.payers, publisher: c.publisher });
 
-  app.addHook('onClose', async () => c.publisher.close());
+  app.addHook('onClose', async () => {
+    stopPurge();
+    await Promise.all([c.publisher.close(), c.storage.close()]);
+  });
   return app;
 }

@@ -43,4 +43,57 @@ test.describe('main/config (unit)', () => {
   test('KAFKA_BROKERS is trimmed and enables Kafka', () => {
     expect(loadConfig({ KAFKA_BROKERS: ' a:9092 , b:9092 ,' }).kafka?.brokers).toEqual(['a:9092', 'b:9092']);
   });
+
+  test.describe('persistence', () => {
+    const postgres = { PERSISTENCE: 'postgres', DB_PASSWORD: 'p' };
+
+    test('memory by default: no database', () => {
+      expect(loadConfig({}).database).toBeUndefined();
+    });
+
+    test('postgres: role app on the local payments database, bounded pool and timeouts', () => {
+      expect(loadConfig(postgres).database).toEqual({
+        host: '127.0.0.1',
+        port: 5432,
+        database: 'payments',
+        user: 'payments_app',
+        password: 'p',
+        poolMax: 10,
+        connectTimeoutMs: 2000,
+        queryTimeoutMs: 2000,
+      });
+    });
+
+    for (const [name, value] of [
+      ['PERSISTENCE', 'mysql'],
+      ['DB_PASSWORD', ''],
+      ['DB_PORT', '0'],
+      ['DB_POOL_MAX', '0'],
+      ['DB_QUERY_TIMEOUT_MS', '1'],
+      ['IDEMPOTENCY_TTL_HOURS', '0'],
+      ['IDEMPOTENCY_WAIT_MS', '-1'],
+    ] as const) {
+      test(`refuses ${name}="${value}" at start-up`, () => {
+        expect(() => loadConfig({ ...postgres, [name]: value })).toThrow(new RegExp(name));
+      });
+    }
+
+    test('an invalid setting never prints the password', () => {
+      expect(() => loadConfig({ ...postgres, DB_PASSWORD: 'top-secret', DB_PORT: 'x' })).toThrow(/^(?!.*top-secret)/);
+    });
+
+    test('the lease outlives the slowest provider call: 2 calls x (3 x 3000 ms + 300 ms of backoff) + 5 s', () => {
+      expect(loadConfig({}).idempotency).toEqual({
+        leaseMs: 23_600,
+        ttlMs: 86_400_000,
+        waitMs: 10_000,
+        purgeIntervalMs: 3_600_000,
+      });
+    });
+
+    test('a lease shorter than the slowest provider call is refused (two calls could run for one key)', () => {
+      expect(loadConfig({ IDEMPOTENCY_LEASE_MS: '18600' }).idempotency.leaseMs).toBe(18_600);
+      expect(() => loadConfig({ IDEMPOTENCY_LEASE_MS: '18599' })).toThrow(/IDEMPOTENCY_LEASE_MS/);
+    });
+  });
 });

@@ -1,23 +1,23 @@
 import { test, expect } from '@playwright/test';
 import { ApplicationError } from '@payments-api/application/application-error';
+import type { IdempotencyStore } from '@payments-api/application/ports/idempotency-store';
 import { CreatePayer } from '@payments-api/application/use-cases/create-payer';
 import { GetPayer } from '@payments-api/application/use-cases/get-payer';
 import type { Payer } from '@payments-api/domain/payer/payer';
 import { DomainError } from '@payments-api/domain/shared/domain-error';
-import { InMemoryIdempotencyStore } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-store';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
-import { FakeProvider, context, failure, fixedClock, sequentialIds } from './fakes';
+import { FakeProvider, context, failure, fixedClock, inMemoryIdempotency, sequentialIds } from './fakes';
 
 const KEY = '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e';
 const input = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
 
-function setup() {
+function setup(idempotency: IdempotencyStore<Payer> = inMemoryIdempotency()) {
   const provider = new FakeProvider();
   const payers = new InMemoryPayerRepository();
   const createPayer = new CreatePayer({
     provider,
     payers,
-    idempotency: new InMemoryIdempotencyStore<Payer>(),
+    idempotency,
     clock: fixedClock(),
     ids: sequentialIds(),
   });
@@ -128,6 +128,29 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
     await errorOf(createPayer.execute({ ...input, idempotencyKey: KEY }, context()));
     provider.failWith = undefined;
     expect((await createPayer.execute({ ...input, idempotencyKey: KEY }, context())).replayed).toBe(false);
+  });
+
+  for (const [retryAfterMs, retryAfterSeconds] of [
+    [30_000, 30],
+    [1_001, 2], // rounded up: never invites the client back too early
+    [0, 1], // at least one second
+  ] as const) {
+    test(`a key still running after the wait: retry after ${retryAfterSeconds} s (${retryAfterMs} ms left)`, async () => {
+      const { createPayer } = setup({ run: () => Promise.resolve({ kind: 'in_progress', retryAfterMs }) });
+      const err = await errorOf(createPayer.execute({ ...input, idempotencyKey: KEY }, context()));
+      expect(err.code).toBe('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+      expect(err.message).toBe('The first request with this Idempotency-Key is still running, retry later');
+      expect(err.details).toEqual({ retryAfterSeconds });
+    });
+  }
+
+  test('a payer already stored for this provider user is returned (retry after a crash)', async () => {
+    const { provider, payers, createPayer } = setup();
+    const crashed = await createPayer.execute({ ...input, idempotencyKey: KEY }, context());
+    provider.calls.length = 0; // Mangopay is idempotent too: the same key gives the same user again
+    const retried = await createPayer.execute({ ...input, idempotencyKey: `${KEY}-retry` }, context());
+    expect(retried.payer).toEqual(crashed.payer);
+    expect(await payers.findById('usr_000000000002' as never)).toBeUndefined();
   });
 
   test('GetPayer: unknown or malformed id is NOT_FOUND', async () => {

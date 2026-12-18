@@ -4,6 +4,8 @@ import { PayerId } from '../../domain/payer/value-objects.js';
 
 export const systemClock: Clock = { now: () => new Date() };
 
+export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
 export const randomIds: IdGenerator = {
   newPayerId: () => PayerId.parse(`usr_${randomBytes(6).toString('hex')}`),
 };
