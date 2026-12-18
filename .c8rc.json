@@ -10,7 +10,8 @@
     "services/payments-api/src/application/dto/*.dto.ts",
     "services/payments-api/src/infrastructure/mangopay/mangopay.dto.ts",
     "services/ledger-worker/src/application/ports/ports.ts",
-    "services/payments-api/src/application/dto/request-context.ts"
+    "services/payments-api/src/application/dto/request-context.ts",
+    "services/payments-api/src/infrastructure/idempotency/idempotency-records.ts"
   ],
   "exclude-after-remap": true,
   "reporter": ["html", "text-summary", "lcov"],

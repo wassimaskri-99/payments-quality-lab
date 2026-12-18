@@ -1,4 +1,7 @@
 import type { RequestContext } from '@payments-api/application/dto/request-context';
+import { LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
+import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
+import { payerResponseCodec } from '@payments-api/infrastructure/idempotency/payer-response.codec';
 import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
 import type {
   CounterName,
@@ -15,6 +18,16 @@ import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-ev
 
 // Hand-written test doubles for the ports: use cases are tested without HTTP, Mangopay or Kafka.
 export const fixedClock = (iso = '2026-12-17T15:00:00.000Z'): Clock => ({ now: () => new Date(iso) });
+
+/** The real idempotency algorithm on in-memory records; waiting only yields to the other promises. */
+export const inMemoryIdempotency = () =>
+  new LeasedIdempotencyStore({
+    records: new InMemoryIdempotencyRecords(),
+    codec: payerResponseCodec,
+    clock: fixedClock(),
+    sleep: () => new Promise(resolve => setImmediate(resolve)),
+    policy: { leaseMs: 30_000, ttlMs: 86_400_000, waitMs: 5_000 },
+  });
 
 export const sequentialIds = (): IdGenerator => {
   let n = 0;

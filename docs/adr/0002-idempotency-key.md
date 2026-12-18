@@ -6,4 +6,4 @@ Status: accepted (2026-12-17)
 
 **Decision.** `POST /users` requires `Idempotency-Key` (16–64 chars). Same key + same body replays the first result (`Idempotent-Replayed: true`); same key + other body = 422. The key is forwarded to Mangopay, identical on every retry. A failed call is not cached.
 
-**Consequences.** Safe retries end to end. The in-memory store has no TTL yet (a real service would use Redis with a TTL); tracked as an improvement.
+**Consequences.** Safe retries end to end. Storage, lease and TTL: [ADR 0009](0009-idempotency-lease.md).

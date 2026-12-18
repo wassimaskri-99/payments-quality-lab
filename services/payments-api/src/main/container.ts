@@ -1,27 +1,38 @@
 import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { GetPayer } from '../application/use-cases/get-payer.js';
 import { ReceiveProviderNotification } from '../application/use-cases/receive-provider-notification.js';
-import type { Payer } from '../domain/payer/payer.js';
-import { InMemoryIdempotencyStore } from '../infrastructure/idempotency/in-memory-idempotency-store.js';
+import { LeasedIdempotencyStore } from '../infrastructure/idempotency/leased-idempotency-store.js';
+import { payerResponseCodec } from '../infrastructure/idempotency/payer-response.codec.js';
 import { MangopayClient } from '../infrastructure/mangopay/mangopay-client.js';
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
-import { InMemoryPayerRepository } from '../infrastructure/persistence/in-memory-payer-repository.js';
-import { randomIds, systemClock } from '../infrastructure/system/system.js';
+import type { OnStorageProblem } from '../infrastructure/persistence/postgres/postgres-database.js';
+import { randomIds, sleep, systemClock } from '../infrastructure/system/system.js';
 import type { AppConfig } from './config.js';
+import { createStorage } from './storage.js';
 
 /** Composition root: picks the adapters for each port and builds the use cases. */
-export function buildContainer(cfg: AppConfig) {
-  const payers = new InMemoryPayerRepository();
+export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProblem) {
+  const storage = createStorage(cfg.database, onStorageProblem);
+  const { payers } = storage;
+  const idempotency = new LeasedIdempotencyStore({
+    records: storage.idempotencyRecords,
+    codec: payerResponseCodec,
+    clock: systemClock,
+    sleep,
+    policy: cfg.idempotency,
+  });
   const publisher = createEventPublisher(cfg.kafka);
   const provider = new MangopayGateway(new MangopayClient(cfg.provider, systemClock));
   return {
     payers,
+    storage,
+    idempotency,
     publisher,
     createPayer: new CreatePayer({
       provider,
       payers,
-      idempotency: new InMemoryIdempotencyStore<Payer>(),
+      idempotency,
       clock: systemClock,
       ids: randomIds,
     }),

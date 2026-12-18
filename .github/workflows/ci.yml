@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - uses: actions/setup-java@v4  # WireMock (fault injection) runs on Java
         with:
@@ -38,13 +38,19 @@ jobs:
         run: npm run lint:contracts
       - name: Duplication (jscpd, < 3 % of TypeScript)
         run: npm run lint:dup
-      - name: Full suite with coverage (c8, threshold in .c8rc.json)
+      - name: Full suite on PostgreSQL with coverage (c8, threshold in .c8rc.json)
         run: npm run test:coverage
         env:
+          PERSISTENCE: postgres # a container started by the tests (Testcontainers)
           PROVIDER_MODE: mock
           PACT_DO_NOT_TRACK: 'true'
           KAFKA_BROKERS: localhost:9092
           KAFKAJS_NO_PARTITIONER_WARNING: '1'
+      - name: API, resilience and contract tests with the in-memory storage
+        run: npx playwright test --project=api --project=resilience --project=events --project=contract-provider
+        env:
+          PERSISTENCE: memory
+          PACT_DO_NOT_TRACK: 'true'
       - name: API tests against the running API (Postman/Newman + Karate)
         run: |
           npm run mock > /tmp/mock.log 2>&1 &
@@ -87,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - name: Stryker (fails under 80 %, see stryker.config.mjs)
@@ -106,8 +112,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
+      - uses: actions/setup-java@v4  # Karate
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
       - run: npm ci
       - name: Build, start, check and stop the compose stack (scripts/check-images.sh)
         run: scripts/check-images.sh
+
+  # A backup is only worth its restore: data -> backup -> new container -> same rows and constraints -> smoke.
+  restore-drill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Restore drill (scripts/db/restore-drill.sh)
+        run: scripts/db/restore-drill.sh

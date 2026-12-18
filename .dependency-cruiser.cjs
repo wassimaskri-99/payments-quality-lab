@@ -59,6 +59,13 @@ module.exports = {
       to: { path: 'node_modules/kafkajs' },
     },
     {
+      name: 'pg-only-in-the-postgres-adapter',
+      comment: 'SQL and pg types stay in infrastructure/persistence/postgres',
+      severity: 'error',
+      from: { path: SVC, pathNot: '/infrastructure/persistence/postgres/' },
+      to: { path: 'node_modules/(@types/)?pg/' },
+    },
+    {
       name: 'services-are-independent',
       comment: 'services talk over HTTP/Kafka, never by import',
       severity: 'error',

@@ -39,8 +39,8 @@ paths:
                 required: [access_token, token_type, expires_in]
                 properties:
                   access_token: { type: string }
-                  token_type: { type: string }
-                  expires_in: { type: integer }
+                  token_type: { type: string, enum: [Bearer] }
+                  expires_in: { type: integer, minimum: 600, maximum: 3600 }
               example:
                 access_token: mock-token
                 token_type: Bearer
@@ -256,7 +256,8 @@ components:
       type: object
       required: [Id, FirstName, LastName, Email, PersonType, UserCategory, CreationDate]
       properties:
-        Id: { type: string }
+        # random in the mock (prism -d): two payers never share a Mangopay user
+        Id: { type: string, pattern: '^user_m_[0-9A-Z]{26}$' }
         FirstName: { type: string }
         LastName: { type: string }
         Email: { type: string }

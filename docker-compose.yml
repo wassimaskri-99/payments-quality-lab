@@ -2,7 +2,7 @@
 services:
   mangopay-mock:
     image: stoplight/prism:5.14.2 # same version as @stoplight/prism-cli, used by the tests
-    command: mock -h 0.0.0.0 -p 4010 /contracts/mangopay-subset.yaml
+    command: mock -d -h 0.0.0.0 -p 4010 /contracts/mangopay-subset.yaml
     volumes:
       - ./contracts:/contracts:ro
     ports:
@@ -29,11 +29,18 @@ services:
       PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-3000}
       PROVIDER_MAX_ATTEMPTS: ${PROVIDER_MAX_ATTEMPTS:-3}
       KAFKA_BROKERS: ${API_KAFKA_BROKERS:-}
+      # memory (default) or postgres: then start with --profile db and run `npm run db:migrate` once
+      PERSISTENCE: ${PERSISTENCE:-memory}
+      DB_HOST: postgres
+      DB_PASSWORD: ${PAYMENTS_APP_PASSWORD:-}
     ports:
       - "3000:3000"
     depends_on:
       mangopay-mock:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false # only with the profile db
     stop_grace_period: 15s
 
   ledger-worker:
@@ -70,11 +77,62 @@ services:
       retries: 30
     profiles: ["kafka"]
 
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      PAYMENTS_MIGRATOR_PASSWORD: ${PAYMENTS_MIGRATOR_PASSWORD:-}
+      PAYMENTS_APP_PASSWORD: ${PAYMENTS_APP_PASSWORD:-}
+      LEDGER_MIGRATOR_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD:-}
+      LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      # TCP, not the socket: during the first start the image runs a socket-only server for the init scripts.
+      # The ledger schema is the last thing they create: a half-initialised volume is never healthy
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "ledger", "-c", "SELECT 'app'::regnamespace"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 30s
+    profiles: ["db"]
+
+  # one backup of both databases at start, then one a day, in ./backups (docs/data/backup.md)
+  db-backup:
+    image: postgres:18.7-alpine
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}" # owner of the files in ./backups
+    entrypoint: ["/scripts/backup-loop.sh"]
+    environment:
+      ENV_FILE: /dev/null
+      PGHOST: postgres
+      BACKUP_DIR: /backups
+      PAYMENTS_MIGRATOR_PASSWORD: ${PAYMENTS_MIGRATOR_PASSWORD:-}
+      LEDGER_MIGRATOR_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD:-}
+    volumes:
+      - ./scripts/db:/scripts:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    healthcheck:
+      # a recent daily backup of each database (25 h), "premigrate" files do not count
+      test: ["CMD", "/scripts/backups-are-recent.sh", "/backups"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["db"]
+
   pact-broker:
-    image: pactfoundation/pact-broker:latest
+    image: pactfoundation/pact-broker:3.2.0-pactbroker2.124.0
     environment:
       PACT_BROKER_DATABASE_ADAPTER: sqlite
       PACT_BROKER_DATABASE_NAME: /tmp/pact_broker.sqlite
     ports:
       - "9292:9292"
     profiles: ["pact"]
+
+volumes:
+  postgres-data:

@@ -8,6 +8,7 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
 | Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
 | Kafka / event-driven | `services/ledger-worker/`, `tests/events/` | ✅ v0.4 |
+| SQL: schema, constraints, migrations, backup/restore | `services/payments-api/migrations/`, `tests/persistence/`, `docs/data/` | ✅ W0d-1 |
 | Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
 | Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |
 | Performance (k6 + JMeter) | `perf/` | ⏳ week 10 |
@@ -25,14 +26,16 @@ tests/
   unit/                 domain, use cases with fake ports, mappers, config (no server)
   integration/          api/ · resilience/ (WireMock faults) · events/ (webhook -> bus)
   contract/             Pact consumer + provider verification
+  persistence/          real PostgreSQL: constraints, roles, migrations, outages, restart (runs when PERSISTENCE=postgres)
   e2e/                  Kafka end to end (runs when KAFKA_BROKERS is set)
   smoke/                smoke suite run against every deployed environment (TARGET_URL)
   postman/              Postman collection + environment (Newman in CI)
   karate/               Karate (Gherkin) API tests, Maven project
   support/              shared helpers (contract validation, WireMock admin, event helpers)
+infra/postgres/         init script: databases and roles
 config/env/             test.env · preprod.env · prod.env (non-secret settings per environment)
-scripts/                setup-github.sh (branches, environments, protections)
-docs/                   architecture.md · git-workflow.md · adr/ · prompts/
+scripts/                setup-github.sh (branches, environments, protections) · db/ (migrate, backup, restore, restore drill)
+docs/                   architecture.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · prompts/
 ```
 
 ## Environments: test, preprod, prod
@@ -44,11 +47,12 @@ docs/                   architecture.md · git-workflow.md · adr/ · prompts/
 Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
 `npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + contracts
 (`lint:contracts`) + duplication under 3 % (`lint:dup`, jscpd) + all tests. CI runs the same gates, plus
-`scripts/check-images.sh` (images build, start healthy as a non-root user, pass the smoke tests, stop cleanly).
+`scripts/check-images.sh` (images build, start healthy as a non-root user, pass the smoke, Postman and Karate tests on
+PostgreSQL, keep their data across a restart, stop cleanly) and `npm run db:restore-drill`.
 
 ## Coverage and mutation testing
 
-- **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI.
+- **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI; the same goes for the PostgreSQL code without `PERSISTENCE=postgres`.
 - **Mutation** (`npm run test:mutation`): Stryker mutates `domain/` and `application/` of both services and runs the unit tests against each mutant (`tests/unit/playwright.config.ts`, no server). CI job `mutation` fails under **80 %**; HTML report in `reports/mutation/`.
 
 ## Observability: correlation id, logs, health
@@ -58,7 +62,8 @@ Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architectur
   event ([ADR 0007](docs/adr/0007-correlation-id.md)). Emails are masked in logs (`w***@example.com`); request bodies
   are never logged.
 - `GET /health` = liveness (process up). `GET /ready` = readiness: `503 NOT_READY` when Kafka is configured but does
-  not answer within `KAFKA_PUBLISH_TIMEOUT_MS`.
+  not answer within `KAFKA_PUBLISH_TIMEOUT_MS`, or when the database does not answer or is not migrated.
+- A storage failure is logged with its SQLSTATE or network code (`details.reason`), never with the values of the row.
 - Metrics: only those of the [KPI catalogue](docs/quality/kpi-catalogue.md) (port `Metrics`; Prometheus in wave 2).
 - Quality rules for every PR: [definition of done](docs/quality/definition-of-done.md). Contracts gate:
   `npm run lint:contracts`.
@@ -85,6 +90,20 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
 | `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
 | `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
+| `PERSISTENCE` | payments-api | `memory` | `memory` (lost at each restart) or `postgres` |
+| `DB_HOST` / `DB_PORT` | payments-api | `127.0.0.1` / `5432` | PostgreSQL server |
+| `DB_NAME` / `DB_USER` | payments-api | `payments` / `payments_app` | Database and role (DML only) |
+| `DB_PASSWORD` | payments-api | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` |
+| `DB_POOL_MAX` | payments-api | `10` (1–100) | Connections per process |
+| `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
+| `DB_QUERY_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
+| `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (23600) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
+| `IDEMPOTENCY_WAIT_MS` | payments-api | `10000` (0–60000) | Wait for a running request with the same key, then 409 |
+| `IDEMPOTENCY_TTL_HOURS` | payments-api | `24` (1–720) | How long a response can be replayed |
+| `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges of expired keys |
+| `POSTGRES_PASSWORD`, `PAYMENTS_*_PASSWORD`, `LEDGER_*_PASSWORD` | docker compose, db scripts | none | **Secrets** of the five database roles, in `.env` (names in `.env.example`) |
+| `POSTGRES_PORT` | docker compose, db scripts | `5432` | Port of PostgreSQL on this machine |
+| `BACKUP_DIR` / `BACKUP_UID` / `BACKUP_GID` | docker compose, db scripts | `./backups` / `1000` / `1000` | Where backups go, and their owner |
 | `API_KAFKA_BROKERS` | docker compose | none | Passed to the API container as `KAFKA_BROKERS` |
 | `PQL_PORT_OFFSET` | tests | `0` | Lane of a parallel run, multiple of 1000 up to 10000: moves every test port (see below) |
 | `MANGOPAY_PLATFORM_WALLET_ID` | payments-api | (wave 2) | Wallet credited by pay-ins ([ADR 0006](docs/adr/0006-card-web-payin.md)); read once pay-ins are wired |
@@ -124,6 +143,29 @@ PQL_PORT_OFFSET=1000 KAFKA_BROKERS=localhost:9092 npx playwright test   # lane 1
 
 Two lanes must never use the same offset: `reuseExistingServer` would make the second one test the first one's servers.
 
+## Database (PostgreSQL)
+
+Schema, constraints and their reasons: [`docs/data/schema.md`](docs/data/schema.md) (checked against the migrated
+database by a test). Decisions: [ADR 0009](docs/adr/0009-idempotency-lease.md),
+[ADR 0010](docs/adr/0010-postgresql-access.md). Personal data: [`docs/data/personal-data.md`](docs/data/personal-data.md).
+
+```bash
+# once: in .env, PERSISTENCE=postgres and the five passwords (names in .env.example), e.g. openssl rand -hex 24 for each
+docker compose --profile db up -d --build   # API + PostgreSQL + daily backup
+npm run db:migrate          # backup, then pending migrations; /ready is 503 until this is done
+npm run db:migrate:down     # rolls back the last migration
+npm run db:backup           # both databases, into ./backups
+npm run db:restore -- payments backups/payments-<date>.dump   # docs/data/backup.md
+npm run db:restore-drill    # proves that a backup can be restored (throw-away containers)
+
+PERSISTENCE=postgres npx playwright test   # every test on PostgreSQL + tests/persistence (Docker needed)
+```
+
+Start again from nothing (**deletes the local data**): `docker compose --profile db down -v`, then the first two commands.
+
+The tests start their own PostgreSQL (Testcontainers, port 5440 + lane offset, random passwords): they never use the
+database of docker compose. Each test worker gets its own database.
+
 ## Postman / Newman
 
 `tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
@@ -162,7 +204,7 @@ KAFKA_BROKERS=localhost:9092 npx playwright test
 
 ## What v0.2 checks
 
-- **Idempotency**: `POST /users` needs an `Idempotency-Key`; same key + same body = replay (Mangopay called once, even for 5 concurrent calls); same key + other body = 422.
+- **Idempotency**: `POST /users` needs an `Idempotency-Key`; same key + same body = replay (Mangopay called once, even for 20 concurrent calls); same key + other body = 422; first request still running after `IDEMPOTENCY_WAIT_MS` = 409 + `Retry-After`.
 - **Provider faults** injected with **WireMock** in front of the Prism mock: 503 then recovery, always 503, 400 (no retry), 429, slow answers (timeout), connection reset.
 - Retries reuse the same Idempotency-Key, so Mangopay can deduplicate too.
 
