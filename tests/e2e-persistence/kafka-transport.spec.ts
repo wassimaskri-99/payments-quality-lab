@@ -26,7 +26,7 @@ test('a publication given up before it was sent (connection too slow) is never s
   await proxy.stop();
 });
 
-test('several publications at once: all sent once; when Kafka hangs all are given up in time, and none is sent later', async () => {
+test('several publications at once: all sent once; when Kafka hangs during the connection all are given up in time, and none is sent later', async () => {
   const topic = `${isolatedPrefix()}payments.events`;
   await createTopic(BROKER, topic);
   const transport = new KafkaTransport({ brokers: [BROKER], topic, publishTimeoutMs: 5000 });

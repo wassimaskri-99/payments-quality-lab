@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
 import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
+import { Journal } from '@payments-api/infrastructure/persistence/in-memory/journal';
+import { KeyedLocks } from '@payments-api/infrastructure/persistence/in-memory/keyed-locks';
 import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
 import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
@@ -68,4 +70,16 @@ test.describe('In-memory unit of work while Kafka is slow (unit)', () => {
     await nextAdded;
     expect(publisher.sent).toEqual([other, first, next]);
   });
+});
+
+test('in-memory locks: the same key asked twice at once by one unit does not block it, and is freed at its end', async () => {
+  const locks = new KeyedLocks();
+  const first = new Journal(locks);
+  await Promise.all([first.lock('a'), first.lock('a')]);
+  const second = new Journal(locks);
+  const waiting = second.lock('a');
+  first.releaseLocks();
+  await waiting;
+  second.releaseLocks();
+  await new Journal(locks).lock('a');
 });

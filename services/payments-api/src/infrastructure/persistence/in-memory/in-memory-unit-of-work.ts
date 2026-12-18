@@ -13,7 +13,10 @@ export interface InMemoryStores {
   readonly payers: Pick<PayerRepository, 'findById'>;
 }
 
-/** Undone step by step when it fails. Two units wait for each other only on the same event, resource or pay-in. */
+/**
+ * Undone step by step when it fails. Two units wait for each other only on the same event, resource or pay-in.
+ * Not isolated like PostgreSQL: another unit can read a change that is undone later.
+ */
 export class InMemoryUnitOfWork implements UnitOfWork {
   private readonly locks = new KeyedLocks();
 

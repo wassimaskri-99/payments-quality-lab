@@ -25,8 +25,11 @@ interface Transport {
   close(): Promise<void>;
 }
 
+/** The part of a kafkajs producer used here. */
+export type ProducerClient = Pick<Producer, 'connect' | 'send' | 'disconnect'>;
+
 interface ProducerConnection {
-  readonly client: Producer;
+  readonly client: ProducerClient;
   readonly connected: Promise<void>;
   /** Ends with the last send asked so far; never rejects. One send at a time, so one given up can still be withdrawn. */
   lastSend: Promise<void>;
@@ -55,7 +58,10 @@ export class KafkaTransport implements Transport {
   /** Producers given up after a failure, until they are closed. */
   private readonly closing = new Set<Promise<void>>();
 
-  constructor(private readonly settings: KafkaSettings) {
+  constructor(
+    private readonly settings: KafkaSettings,
+    private readonly newProducer: () => ProducerClient = () => this.kafka.producer({ maxInFlightRequests: 1 }),
+  ) {
     this.kafka = new Kafka({
       clientId: 'payments-api',
       brokers: [...settings.brokers],
@@ -110,7 +116,7 @@ export class KafkaTransport implements Transport {
   }
 
   private connectProducer(): ProducerConnection {
-    const client = this.kafka.producer({ maxInFlightRequests: 1 });
+    const client = this.newProducer();
     return { client, connected: client.connect(), lastSend: Promise.resolve() };
   }
 
@@ -137,7 +143,7 @@ export class KafkaTransport implements Transport {
   }
 }
 
-/** No broker: nothing leaves the process (the recording publisher keeps a copy for tests). */
+/** No broker: nothing leaves the process, events are dropped. For development and tests only (warning at start-up). */
 export class NoopTransport implements Transport {
   readonly kind = 'memory' as const;
   send(): Promise<void> {
