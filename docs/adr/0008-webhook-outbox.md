@@ -15,6 +15,7 @@ it twice, and the memory of one process knew the duplicates.
 | Kafka down: webhook | `200`, published when Kafka is back | `503 EVENT_BUS_UNAVAILABLE`, nothing kept: Mangopay retries |
 | Kafka down: `GET /ready` | `200`: the outbox absorbs the outage | `503 NOT_READY` |
 | Database down | `503 STORAGE_UNAVAILABLE` (webhook), `503` (`/ready`) | no database |
+| No `KAFKA_BROKERS` (development only) | `200`, marked published, the event goes nowhere | the same; the API logs a warning at start-up |
 | API restarted | nothing lost, duplicates still known | nothing accepted is lost; duplicates forgotten, absorbed by `eventId` in the consumers |
 
 **Decision with PostgreSQL.** The webhook only writes to PostgreSQL. In **one transaction** (port `UnitOfWork`): the receipt
@@ -43,6 +44,8 @@ published). `EVENT_BUS_UNAVAILABLE` is sent with `memory` only.
 at once. If Kafka does not acknowledge within `KAFKA_PUBLISH_TIMEOUT_MS`, the receipt is undone and the answer is `503`.
 Notifications on the same resource go one after the other, the others do not wait for them. An outbox in the memory of
 the process was tried and rejected: an event accepted during an outage was lost by a restart, after its `200`.
+Limits: sends go one at a time and the deadline includes the wait, so a large burst can get some `503` from a healthy
+Kafka; a notification that waits for an identical one can be answered after the 2 s of Mangopay. Both end in a retry.
 
 **One credit per pay-in.** The ledger has its own guard: the unique index `uq_ledger_entries_payin_credit`. When two
 different events say that the same pay-in succeeded, both are stored in `processed_events`, only the first one creates a
@@ -64,7 +67,8 @@ publish the same row.
 - Receipts and published events are purged after `WEBHOOK_RETENTION_DAYS` (30, never less than 4: longer than the
   retries of Mangopay). `processed_events` is never purged, so a replayed topic stays a duplicate.
 - With PostgreSQL `GET /ready` no longer sees Kafka: a long outage shows in `outbox_pending` and
-  `outbox_oldest_age_seconds`, which must be alerted on.
+  `outbox_oldest_age_seconds`, which must be alerted on. Until the metrics are exported (wave 2), the signal is the log line
+  `outbox not published, next try soon`.
 - Metrics: `outbox_pending`, `outbox_oldest_age_seconds`, `outbox_published_total`
   ([KPI catalogue](../quality/kpi-catalogue.md)).
 

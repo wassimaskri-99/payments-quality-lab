@@ -27,7 +27,7 @@ export interface DeadLetterPublisher {
  * Only the metrics of docs/quality/kpi-catalogue.md exist; label values come from closed lists.
  */
 export interface LedgerMetricLabels {
-  readonly ledger_entries_total: { readonly outcome: 'recorded' | 'already_credited' | 'duplicate' };
+  readonly ledger_entries_total: { readonly outcome: 'recorded' | 'no_entry' | 'already_credited' | 'duplicate' };
   readonly dlq_messages_total: {
     readonly reason: 'invalid_json' | 'schema_violation' | 'key_mismatch' | 'storage_refused';
   };

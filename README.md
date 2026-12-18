@@ -63,7 +63,7 @@ PostgreSQL, keep their data across a restart, stop cleanly) and `npm run db:rest
   event ([ADR 0007](docs/adr/0007-correlation-id.md)). Emails are masked in logs (`w***@example.com`); request bodies
   are never logged.
 - `GET /health` = liveness (process up). `GET /ready` = readiness: `503 NOT_READY` when the database does not answer
-  or is not migrated. Kafka down: still `200` with `PERSISTENCE=postgres` (the outbox absorbs it, watch `outbox_pending`),
+  or is not migrated. Kafka down: still `200` with `PERSISTENCE=postgres` (the outbox absorbs it; the log says `outbox not published`),
   `503` with `memory`.
 - A storage failure is logged with its SQLSTATE or network code (`details.reason`), never with the values of the row.
 - Metrics: only those of the [KPI catalogue](docs/quality/kpi-catalogue.md) (port `Metrics`; Prometheus in wave 2).
@@ -86,7 +86,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PROVIDER_TIMEOUT_MS` | payments-api | `3000` (50–60000) | Timeout of one Mangopay call |
 | `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network) |
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
-| `KAFKA_BROKERS` | both | API: none (in-memory bus) · worker: `localhost:9092` | Comma-separated brokers |
+| `KAFKA_BROKERS` | both | API: none (events go nowhere, development only) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
 | `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |

@@ -362,7 +362,8 @@ components:
       type: object
       description: >
         "published" = accepted for publication. With PERSISTENCE=postgres the event is stored with the notification and
-        published on Kafka just after, or when Kafka is back; with PERSISTENCE=memory it is already on Kafka.
+        published on Kafka just after, or when Kafka is back; with PERSISTENCE=memory it is already on Kafka
+        (without KAFKA_BROKERS, development only, it goes nowhere).
         "duplicate" = this notification was already accepted, nothing new is published.
       additionalProperties: false
       required: [status]
