@@ -4,7 +4,7 @@ import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempot
 import { LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
 import { sleep, systemClock } from '@payments-api/infrastructure/system/system';
 import { fromNaturalUserDto, toCreateNaturalUserDto } from '@payments-api/infrastructure/mangopay/mangopay.mapper';
-import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
+import { fromMessage, headersOf, toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import {
   KafkaTransport,
   NoopTransport,
@@ -12,6 +12,7 @@ import {
 } from '@payments-api/infrastructure/messaging/publishers';
 import { Email, PersonName } from '@payments-api/domain/payer/value-objects';
 import { paymentEventFrom } from '@payments-api/domain/payment-event/payment-event';
+import { anEvent } from '@support/payment-events';
 import { context } from './fakes';
 
 test.describe('infrastructure mappers and stores (unit)', () => {
@@ -51,6 +52,7 @@ test.describe('infrastructure mappers and stores (unit)', () => {
       receivedAt: '2026-01-01T00:00:00.000Z',
       source: 'mangopay-webhook',
     });
+    expect(fromMessage(toMessage(event))).toEqual(event);
   });
 
   test('idempotency store: replay, conflict, concurrency, failure forgotten', async () => {
@@ -84,6 +86,13 @@ test.describe('infrastructure mappers and stores (unit)', () => {
     });
   });
 
+  test('only the last 1000 published records are kept in memory', async () => {
+    const publisher = new RecordingEventPublisher(new NoopTransport(), 'payments.events');
+    const events = Array.from({ length: 1001 }, () => anEvent());
+    for (const event of events) await publisher.publish(event, context());
+    expect(publisher.published.map(r => r.key)).toEqual(events.slice(1).map(e => e.resourceId));
+  });
+
   test('without a broker the event bus is always ready', async () => {
     expect(await new RecordingEventPublisher(new NoopTransport(), 'payments.events').isReady()).toBe(true);
   });
@@ -98,6 +107,9 @@ test.describe('infrastructure mappers and stores (unit)', () => {
     // port 1 on localhost: nothing listens, the connection is refused at once (no wait)
     const transport = new KafkaTransport({ brokers: ['127.0.0.1:1'], topic: 'payments.events', publishTimeoutMs: 500 });
     expect(await transport.isReady()).toBe(false);
+    const record = { topic: 't', key: 'k', value: toMessage(anEvent()), headers: headersOf(context()) };
+    await expect(transport.send(record)).rejects.toThrow();
+    await expect(transport.send(record)).rejects.toThrow(); // with a new producer
     await transport.close();
   });
 });

@@ -55,13 +55,22 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
       )
     ).rows[0].n as number;
 
+  const readsOfPayers = async () =>
+    (
+      await admin.query(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+         WHERE datname = current_database() AND application_name = 'payments-api' AND state = 'active'
+           AND query LIKE '%FROM app.payers%'`,
+      )
+    ).rows[0].n as number;
+
   test('a statement blocked by a lock: 503, stopped by the server itself (57014), nothing left running', async () => {
     await admin.query('BEGIN');
     await admin.query('LOCK TABLE app.payers IN ACCESS EXCLUSIVE MODE');
     const res = await app.inject('/users/usr_0123456789ab');
     expect([res.statusCode, res.json().code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
     expect(logged('request failed').details.reason).toBe('57014');
-    expect(await connectionsOf('active')).toBe(0);
+    expect(await readsOfPayers()).toBe(0);
     await admin.query('ROLLBACK');
     expect((await app.inject('/users/usr_0123456789ab')).statusCode).toBe(404);
   });
@@ -100,7 +109,7 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
   });
 
   test('database not migrated: 503 on the API and on /ready, with the cause in the log', async () => {
-    await admin.query('DROP TABLE app.payers');
+    await admin.query('DROP TABLE app.payers CASCADE');
     expect((await app.inject('/users/usr_0123456789ab')).statusCode).toBe(503);
     expect((await app.inject('/ready')).statusCode).toBe(503);
     expect(logged('storage not ready')).toMatchObject({ reason: '42P01' });

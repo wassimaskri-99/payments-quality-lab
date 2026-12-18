@@ -61,6 +61,7 @@ test.describe('main/config (unit)', () => {
         poolMax: 10,
         connectTimeoutMs: 2000,
         queryTimeoutMs: 2000,
+        idleTransactionTimeoutMs: 10_000,
       });
     });
 
@@ -72,11 +73,20 @@ test.describe('main/config (unit)', () => {
       ['DB_QUERY_TIMEOUT_MS', '1'],
       ['IDEMPOTENCY_TTL_HOURS', '0'],
       ['IDEMPOTENCY_WAIT_MS', '-1'],
+      ['OUTBOX_POLL_INTERVAL_MS', '9'],
+      ['OUTBOX_BATCH_SIZE', '0'],
+      ['WEBHOOK_RETENTION_DAYS', '3'],
     ] as const) {
       test(`refuses ${name}="${value}" at start-up`, () => {
         expect(() => loadConfig({ ...postgres, [name]: value })).toThrow(new RegExp(name));
       });
     }
+
+    test('a relay transaction may last a whole batch of slow publications: 20 x 1500 ms + 10 s', () => {
+      const cfg = loadConfig({ ...postgres, KAFKA_BROKERS: 'a:9092' });
+      expect(cfg.outbox).toEqual({ pollIntervalMs: 200, batchSize: 20, retentionDays: 30 });
+      expect(cfg.database?.idleTransactionTimeoutMs).toBe(40_000);
+    });
 
     test('an invalid setting never prints the password', () => {
       expect(() => loadConfig({ ...postgres, DB_PASSWORD: 'top-secret', DB_PORT: 'x' })).toThrow(/^(?!.*top-secret)/);

@@ -40,7 +40,7 @@ export async function catalogueOf(database: string) {
   const rights = await sql<{ table: string; rights: string }>(
     db,
     `SELECT table_name AS table, string_agg(privilege_type::text, ', ' ORDER BY privilege_type::text) AS rights
-     FROM information_schema.role_table_grants WHERE table_schema = 'app' AND grantee = 'payments_app'
+     FROM information_schema.role_table_grants WHERE table_schema = 'app' AND grantee IN ('payments_app', 'ledger_app')
      GROUP BY table_name ORDER BY table_name`,
   );
   const uncommented = await sql<{ name: string }>(

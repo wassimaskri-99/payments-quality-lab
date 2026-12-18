@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.3.0
+  version: 0.4.0
   description: >
     Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
@@ -60,7 +60,9 @@ paths:
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
-          description: Event published, or already published before (duplicate notification)
+          description: >
+            Notification accepted: "published" = stored, its event is (or will be) published on Kafka, also when
+            Kafka is down at this moment; "duplicate" = already accepted before, nothing new
           headers:
             X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
@@ -70,7 +72,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '503':
-          $ref: '#/components/responses/EventBusUnavailable'
+          $ref: '#/components/responses/NotificationNotStored'
   /users:
     post:
       operationId: createUser
@@ -306,8 +308,10 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    EventBusUnavailable:
-      description: Event bus unavailable - nothing stored, Mangopay will retry (EVENT_BUS_UNAVAILABLE)
+    NotificationNotStored:
+      description: >
+        The notification could not be stored (STORAGE_UNAVAILABLE): Mangopay will retry.
+        EVENT_BUS_UNAVAILABLE stays in the list of codes for compatibility; the webhook no longer sends it since W0d-2
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
       content:

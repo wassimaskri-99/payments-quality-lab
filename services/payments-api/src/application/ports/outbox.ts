@@ -1,0 +1,33 @@
+import type { PaymentEvent } from '../../domain/payment-event/payment-event.js';
+import type { RequestContext } from '../dto/request-context.js';
+
+/** Where a use case leaves an event to publish, in the same unit of work as the change it describes. */
+export interface Outbox {
+  add(event: PaymentEvent, ctx: RequestContext): Promise<void>;
+}
+
+export interface RelayedBatch {
+  readonly published: number;
+  /** Why the batch stopped before its end; undefined = every event of the batch was published. */
+  readonly failure?: string;
+}
+
+export interface OutboxBacklog {
+  readonly pending: number;
+  /** 0 when nothing is pending. */
+  readonly oldestAgeSeconds: number;
+}
+
+/** The other side of the outbox, for the relay. */
+export interface PendingEvents {
+  /**
+   * Passes pending events to `publish`, at most `limit` and one per resource (the oldest), then marks them
+   * published. Stops at the first failure: that event stays pending. Several callers never get the same event
+   * at the same time. At least once: after a crash, events already published can be passed again.
+   */
+  publishBatch(
+    limit: number,
+    publish: (event: PaymentEvent, ctx: RequestContext) => Promise<void>,
+  ): Promise<RelayedBatch>;
+  backlog(): Promise<OutboxBacklog>;
+}

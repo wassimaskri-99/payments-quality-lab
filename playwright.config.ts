@@ -26,6 +26,11 @@ if (postgres) {
   }
 }
 
+const storageEnv = (passwordVariable: string): Record<string, string> =>
+  postgres
+    ? { PERSISTENCE: 'postgres', DB_PORT: String(LANE.postgres), DB_PASSWORD: process.env[passwordVariable] ?? '' }
+    : { PERSISTENCE: 'memory' };
+
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020+offset) -> Prism (Mangopay mock, :4010+offset)
 export default defineConfig({
   testDir: 'tests',
@@ -42,6 +47,7 @@ export default defineConfig({
     { name: 'events', testDir: 'tests/integration/events' },
     ...(postgres ? [{ name: 'persistence', testDir: 'tests/persistence' }] : []),
     { name: 'e2e', testDir: 'tests/e2e' },
+    ...(postgres && kafka ? [{ name: 'e2e-persistence', testDir: 'tests/e2e-persistence' }] : []),
     { name: 'contract-consumer', testDir: 'tests/contract/consumer' },
     // the provider verifies the contract the consumer tests just wrote
     { name: 'contract-provider', testDir: 'tests/contract/provider', dependencies: ['contract-consumer'] },
@@ -61,18 +67,6 @@ export default defineConfig({
               },
             ]
           : []),
-        ...(kafka
-          ? [
-              {
-                command: 'node --import tsx services/ledger-worker/src/main/worker.ts',
-                url: `http://127.0.0.1:${LANE.worker}/health`,
-                reuseExistingServer: true,
-                timeout: 90_000,
-                gracefulShutdown,
-                env: { KAFKA_BROKERS: kafka, WORKER_PORT: String(LANE.worker), ...kafkaNames },
-              },
-            ]
-          : []),
         ...(postgres
           ? [
               {
@@ -81,6 +75,23 @@ export default defineConfig({
                 reuseExistingServer: false, // its passwords are those of another run
                 timeout: 120_000,
                 gracefulShutdown,
+              },
+            ]
+          : []),
+        ...(kafka
+          ? [
+              {
+                command: 'node --import tsx services/ledger-worker/src/main/worker.ts',
+                url: `http://127.0.0.1:${LANE.worker}/health`,
+                reuseExistingServer: true,
+                timeout: 90_000,
+                gracefulShutdown,
+                env: {
+                  KAFKA_BROKERS: kafka,
+                  WORKER_PORT: String(LANE.worker),
+                  ...kafkaNames,
+                  ...storageEnv('LEDGER_APP_PASSWORD'),
+                },
               },
             ]
           : []),
@@ -99,10 +110,7 @@ export default defineConfig({
             PROVIDER_MAX_ATTEMPTS: '3',
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
-            PERSISTENCE: postgres ? 'postgres' : 'memory',
-            ...(postgres
-              ? { DB_PORT: String(LANE.postgres), DB_PASSWORD: process.env.PAYMENTS_APP_PASSWORD ?? '' }
-              : {}),
+            ...storageEnv('PAYMENTS_APP_PASSWORD'),
             ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames } : {}),
           },
         },

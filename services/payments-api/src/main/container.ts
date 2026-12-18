@@ -1,11 +1,13 @@
 import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { GetPayer } from '../application/use-cases/get-payer.js';
 import { ReceiveProviderNotification } from '../application/use-cases/receive-provider-notification.js';
+import { RelayOutbox } from '../application/use-cases/relay-outbox.js';
 import { LeasedIdempotencyStore } from '../infrastructure/idempotency/leased-idempotency-store.js';
 import { payerResponseCodec } from '../infrastructure/idempotency/payer-response.codec.js';
 import { MangopayClient } from '../infrastructure/mangopay/mangopay-client.js';
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
+import { noopMetrics } from '../infrastructure/metrics/noop-metrics.js';
 import type { OnStorageProblem } from '../infrastructure/persistence/postgres/postgres-database.js';
 import { randomIds, sleep, systemClock } from '../infrastructure/system/system.js';
 import type { AppConfig } from './config.js';
@@ -37,7 +39,13 @@ export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProble
       ids: randomIds,
     }),
     getPayer: new GetPayer(payers),
-    receiveNotification: new ReceiveProviderNotification(publisher, systemClock),
+    receiveNotification: new ReceiveProviderNotification(storage.unitOfWork, systemClock),
+    relayOutbox: new RelayOutbox({
+      pendingEvents: storage.pendingEvents,
+      publisher,
+      metrics: noopMetrics,
+      batchSize: cfg.outbox.batchSize,
+    }),
   };
 }
 

@@ -24,4 +24,7 @@ et `services/ledger-worker/src/application/ports/ports.ts`) n'accepte que ces no
 | `webhooks_deduplicated_total` | counter | `event_type` ∈ PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED, OTHER | notifications ignorées | Suivi ; alerte si > 50 % des notifications sur 15 min (Mangopay ne reçoit plus nos 200) | payments-api |
 | `ledger_entries_total` | counter | `outcome` ∈ recorded, duplicate | écritures | `recorded` sur 1 h = `payins_total{status="SUCCEEDED"}` sur 1 h (voir `reconciliation_gap`) | ledger-worker |
 | `dlq_messages_total` | counter | `reason` ∈ invalid_json, schema_violation, key_mismatch | messages | 0 en régime normal ; alerte dès 1 | ledger-worker |
+| `outbox_pending` | gauge | aucun | événements en attente | ≈ 0 ; alerte si > 100 pendant plus de 5 min (Kafka indisponible ou relais arrêté) | payments-api |
+| `outbox_oldest_age_seconds` | gauge | aucun | secondes | < 5 s ; alerte au-delà de 60 s | payments-api |
+| `outbox_published_total` | counter | aucun | événements publiés | Suivi ; alerte si 0 sur 5 min alors que `outbox_pending` > 0. Compte aussi les rares doubles envois après un crash | payments-api |
 | `reconciliation_gap` | gauge | `currency` ∈ EUR, USD, GBP | centimes | = 0 (somme des pay-ins SUCCEEDED côté API − somme des écritures du ledger) ; alerte si ≠ 0 pendant plus de 5 min | payments-api (rapprochement, vague 2) |

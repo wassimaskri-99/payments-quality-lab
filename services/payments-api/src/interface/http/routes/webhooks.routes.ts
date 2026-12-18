@@ -10,7 +10,7 @@ interface MangopayHookQuery {
   readonly Date: string;
 }
 
-/** 200 = accepted (published, or already published); 503 = not stored, Mangopay must retry. */
+/** 200 = stored (its event is published by the relay), or already stored; 503 = not stored, Mangopay must retry. */
 export function webhookRoutes(app: FastifyInstance, useCases: { receive: ReceiveProviderNotification }): void {
   app.get<{ Querystring: MangopayHookQuery }>(
     '/hooks/mangopay',

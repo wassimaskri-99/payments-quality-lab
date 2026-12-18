@@ -9,6 +9,14 @@ export interface DatabaseConfig {
   readonly poolMax: number;
   readonly connectTimeoutMs: number;
   readonly queryTimeoutMs: number;
+  readonly idleTransactionTimeoutMs: number;
+}
+
+export interface OutboxConfig {
+  readonly pollIntervalMs: number;
+  readonly batchSize: number;
+  /** Life of webhook receipts and published events. */
+  readonly retentionDays: number;
 }
 
 export interface IdempotencyConfig {
@@ -26,10 +34,21 @@ interface ProviderTimings {
 }
 
 const HOUR_MS = 3_600_000;
+const IDLE_MARGIN_MS = 10_000;
 const LEASE_MARGIN_MS = 5_000; // saving the payer and the response, after the last provider answer
 
-/** PERSISTENCE=memory (undefined: nothing to connect to) or postgres. */
-export function databaseConfig(env: Env): DatabaseConfig | undefined {
+/** Mangopay retries a notification for 3 days: receipts must outlive that, or a late retry is published again. */
+export const outboxConfig = (env: Env): OutboxConfig => ({
+  pollIntervalMs: int(env, 'OUTBOX_POLL_INTERVAL_MS', 200, 10, 60_000),
+  batchSize: int(env, 'OUTBOX_BATCH_SIZE', 20, 1, 100),
+  retentionDays: int(env, 'WEBHOOK_RETENTION_DAYS', 30, 4, 365),
+});
+
+/**
+ * PERSISTENCE=memory (undefined: nothing to connect to) or postgres.
+ * `longestBatchMs`: how long the relay can publish inside one transaction.
+ */
+export function databaseConfig(env: Env, longestBatchMs: number): DatabaseConfig | undefined {
   const persistence = env['PERSISTENCE'] ?? 'memory';
   if (persistence === 'memory') return undefined;
   if (persistence !== 'postgres') throw new Error(`PERSISTENCE must be memory or postgres, got "${persistence}"`);
@@ -44,6 +63,7 @@ export function databaseConfig(env: Env): DatabaseConfig | undefined {
     poolMax: int(env, 'DB_POOL_MAX', 10, 1, 100),
     connectTimeoutMs: int(env, 'DB_CONNECT_TIMEOUT_MS', 2000, 50, 30_000),
     queryTimeoutMs: int(env, 'DB_QUERY_TIMEOUT_MS', 2000, 50, 30_000),
+    idleTransactionTimeoutMs: longestBatchMs + IDLE_MARGIN_MS,
   };
 }
 
