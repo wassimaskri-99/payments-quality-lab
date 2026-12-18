@@ -170,25 +170,29 @@ test.describe('Relay on PostgreSQL (persistence)', () => {
   });
 });
 
+/** The API on this database, in this process; no broker unless `changes` gives one. */
+const appOn = (database: string, port: number, changes: Record<string, string> = {}) =>
+  buildApp(
+    loadConfig({
+      PERSISTENCE: 'postgres',
+      DB_PORT: String(port),
+      DB_NAME: database,
+      DB_USER: appSettings(database).user,
+      DB_PASSWORD: appSettings(database).password,
+      DB_CONNECT_TIMEOUT_MS: '300',
+      DB_QUERY_TIMEOUT_MS: '300',
+      LOG: 'off',
+      OUTBOX_POLL_INTERVAL_MS: '20',
+      ...changes,
+    }),
+  );
+
 test.describe('Webhook on PostgreSQL (persistence)', () => {
   let app: FastifyInstance;
   let proxy: TcpProxy;
   test.beforeEach(async ({ freshDatabase }) => {
     proxy = new TcpProxy(LANE.postgres);
-    const { user, password } = appSettings(freshDatabase);
-    app = buildApp(
-      loadConfig({
-        PERSISTENCE: 'postgres',
-        DB_PORT: String(await proxy.start()),
-        DB_NAME: freshDatabase,
-        DB_USER: user,
-        DB_PASSWORD: password,
-        DB_CONNECT_TIMEOUT_MS: '300',
-        DB_QUERY_TIMEOUT_MS: '300',
-        LOG: 'off',
-        OUTBOX_POLL_INTERVAL_MS: '20',
-      }),
-    );
+    app = appOn(freshDatabase, await proxy.start());
   });
   test.afterEach(async () => {
     await app.close();
@@ -216,4 +220,26 @@ test.describe('Webhook on PostgreSQL (persistence)', () => {
     await expect.poll(rows, { timeout: 10_000 }).toEqual([{ published: true, n: 1 }]);
     expect((await app.inject(url)).json()).toEqual({ status: 'duplicate' });
   });
+});
+
+// Not in the group above: its own API has no broker, and its relay would publish the event.
+test('Kafka unreachable: 200, the event is kept across a restart of the API, and /ready stays 200', async ({
+  freshDatabase,
+}) => {
+  const kafkaDown = { KAFKA_BROKERS: '127.0.0.1:1', KAFKA_PUBLISH_TIMEOUT_MS: '300' };
+  const first = appOn(freshDatabase, LANE.postgres, kafkaDown);
+  const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: newResourceId(), Date: 1765980000 });
+  const accepted = await first.inject(url);
+  expect([accepted.statusCode, accepted.json()]).toEqual([200, { status: 'published' }]);
+  const ready = await first.inject('/ready');
+  expect(ready.statusCode).toBe(200);
+  expect(validateAgainst('Ready', ready.json())).toEqual([]);
+  await first.close();
+
+  const second = appOn(freshDatabase, LANE.postgres, kafkaDown);
+  expect((await second.inject(url)).json()).toEqual({ status: 'duplicate' });
+  await second.close();
+  expect(
+    await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.outbox WHERE published_at IS NULL'),
+  ).toEqual([{ n: 1 }]);
 });

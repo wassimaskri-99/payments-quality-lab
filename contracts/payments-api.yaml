@@ -29,7 +29,10 @@ paths:
   /ready:
     get:
       operationId: ready
-      summary: Readiness - the service can do its job (event bus reachable when one is configured)
+      summary: Readiness - the service can do its job
+      description: >
+        503 when the storage is unreachable. Kafka unreachable: still 200 with PERSISTENCE=postgres (the outbox keeps the
+        events), 503 with PERSISTENCE=memory (the webhook cannot accept them).
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:

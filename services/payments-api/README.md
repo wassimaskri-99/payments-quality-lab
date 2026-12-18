@@ -1,6 +1,6 @@
 # payments-api
 
-Public REST API: payers (`POST /users`, `GET /users/{id}`) on top of Mangopay, and the Mangopay webhook (`GET /hooks/mangopay`) turned into Kafka events through an outbox (docs/adr/0008-webhook-outbox.md). Contract: `contracts/payments-api.yaml`.
+Public REST API: payers (`POST /users`, `GET /users/{id}`) on top of Mangopay, and the Mangopay webhook (`GET /hooks/mangopay`) turned into Kafka events (docs/adr/0008-webhook-outbox.md: through an outbox with PostgreSQL, published before the answer in memory). Contract: `contracts/payments-api.yaml`.
 
 ```
 src/

@@ -36,7 +36,8 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   healthRoutes(app, {
     providerMode: cfg.provider.mode,
     eventBus: () => c.publisher.kind,
-    eventBusReady: () => c.publisher.isReady(),
+    // with a durable outbox, Kafka down only delays the events
+    eventsAccepted: () => (c.storage.pendingEvents ? Promise.resolve(true) : c.publisher.isReady()),
     storageReady: () => c.storage.isReady(),
   });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
