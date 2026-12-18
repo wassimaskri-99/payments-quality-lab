@@ -1,7 +1,8 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { validateAgainst } from '@support/contract';
-import { eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
+import { KAFKA_BROKERS, eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
+import { TOPIC } from '@support/ports';
 
 // Webhook -> event, checked through what payments-api published (works with or without Kafka).
 const DATE = 1765980000; // 2025-12-17T14:00:00Z
@@ -36,7 +37,8 @@ test.describe('Mangopay webhook -> payments.events', () => {
     const events = await published(request, rid);
     expect(events).toHaveLength(1);
     const [event] = events;
-    expect(event!.topic).toBe('payments.events');
+    // with a broker the topic carries the lane prefix (KAFKA_TOPIC_PREFIX); the in-memory bus keeps the plain name
+    expect(event!.topic).toBe(KAFKA_BROKERS ? TOPIC : 'payments.events');
     expect(eventSchemaErrors(event!.value)).toEqual([]);
     expect(event!.value).toMatchObject({
       type: 'PAYIN_NORMAL_SUCCEEDED',

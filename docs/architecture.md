@@ -38,7 +38,7 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 
 ### ledger-worker
 
-`domain/ledger.ts` (dedup by eventId) · `application/use-cases/process-payment-event.ts` + ports (`EventValidator`, `DeadLetterPublisher`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher) · `interface/http/ledger-view.ts` · `main/worker.ts`.
+`domain/ledger.ts` (dedup by eventId) · `application/use-cases/process-payment-event.ts` + ports (`EventValidator`, `DeadLetterPublisher`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher) · `interface/http/ledger-view.ts` · `main/config.ts` (env read and validated once) + `main/worker.ts`.
 
 ### Structured data at each boundary
 

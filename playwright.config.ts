@@ -1,8 +1,12 @@
 import { defineConfig } from '@playwright/test';
+import { LANE } from './tests/support/ports';
 
-// 3300, not 3000: docker compose publishes its API on 3000, and `reuseExistingServer` would silently
-// run the tests against it (no test hooks, no WireMock) instead of the API started below
-const API_PORT = Number(process.env.PORT ?? 3300);
+// Ports of this lane (tests/support/ports.ts): 3300/3400 by default, all moved by PQL_PORT_OFFSET.
+// Never 3000/3100: docker compose publishes its API and worker there, and `reuseExistingServer` would
+// silently run the tests against them (no test hooks, no WireMock) instead of the servers started below.
+const API_PORT = LANE.api;
+const lanePorts = { PRISM_PORT: String(LANE.prism), WIREMOCK_PORT: String(LANE.wiremock) };
+const kafkaNames = { KAFKA_TOPIC_PREFIX: LANE.topicPrefix };
 const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 // TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
@@ -12,7 +16,7 @@ const target = process.env.TARGET_URL;
 // server while it is still closing, before it writes its coverage.
 const gracefulShutdown = { signal: 'SIGTERM' as const, timeout: 15_000 }; // worker: ~4 s to leave Kafka
 
-// mock mode: tests -> payments-api -> WireMock (fault injection, :4020) -> Prism (Mangopay mock, :4010)
+// mock mode: tests -> payments-api -> WireMock (fault injection, :4020+offset) -> Prism (Mangopay mock, :4010+offset)
 export default defineConfig({
   testDir: 'tests',
   globalSetup: './tests/support/global-setup.ts',
@@ -35,10 +39,11 @@ export default defineConfig({
     : [
         ...(mode === 'mock'
           ? [
-              { command: 'npm run mock', port: 4010, reuseExistingServer: true, timeout: 60_000 },
+              { command: 'npm run mock', port: LANE.prism, reuseExistingServer: true, timeout: 60_000, env: lanePorts },
               {
                 command: 'npm run wiremock',
-                url: 'http://127.0.0.1:4020/__admin/mappings',
+                url: `http://127.0.0.1:${LANE.wiremock}/__admin/mappings`,
+                env: lanePorts,
                 reuseExistingServer: true,
                 timeout: 90_000,
               },
@@ -48,10 +53,11 @@ export default defineConfig({
           ? [
               {
                 command: 'node --import tsx services/ledger-worker/src/main/worker.ts',
-                url: 'http://127.0.0.1:3100/health',
+                url: `http://127.0.0.1:${LANE.worker}/health`,
                 reuseExistingServer: true,
                 timeout: 90_000,
                 gracefulShutdown,
+                env: { KAFKA_BROKERS: kafka, WORKER_PORT: String(LANE.worker), ...kafkaNames },
               },
             ]
           : []),
@@ -65,12 +71,12 @@ export default defineConfig({
             PORT: String(API_PORT),
             LOG: 'off',
             PROVIDER_MODE: mode,
-            ...(mode === 'mock' ? { MANGOPAY_BASE_URL: 'http://127.0.0.1:4020' } : {}),
+            ...(mode === 'mock' ? { MANGOPAY_BASE_URL: `http://127.0.0.1:${LANE.wiremock}` } : {}),
             PROVIDER_TIMEOUT_MS: '800',
             PROVIDER_MAX_ATTEMPTS: '3',
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
-            ...(kafka ? { KAFKA_BROKERS: kafka } : {}),
+            ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames } : {}),
           },
         },
       ],

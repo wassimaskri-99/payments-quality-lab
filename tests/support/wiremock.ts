@@ -1,7 +1,9 @@
 // Small client for the WireMock admin API. WireMock sits between payments-api and the Prism mock:
 // by default it proxies everything to Prism; a test adds stubs (priority 1) to inject faults.
-export const WIREMOCK = process.env.WIREMOCK_URL ?? 'http://127.0.0.1:4020';
-export const PRISM = process.env.PRISM_URL ?? 'http://127.0.0.1:4010';
+import { LANE } from './ports';
+
+export const WIREMOCK = process.env.WIREMOCK_URL ?? `http://127.0.0.1:${LANE.wiremock}`;
+export const PRISM = process.env.PRISM_URL ?? `http://127.0.0.1:${LANE.prism}`;
 export const USERS_PATH = '/v2.01/[^/]+/users/natural';
 
 async function admin(path: string, init?: RequestInit) {

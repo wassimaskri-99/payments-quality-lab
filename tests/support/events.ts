@@ -2,6 +2,7 @@ import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { LANE } from './ports';
 
 const ajv = new Ajv({ allErrors: true });
 addFormats(ajv);
@@ -13,7 +14,7 @@ export function eventSchemaErrors(event: unknown): string[] {
 }
 
 export const KAFKA_BROKERS = process.env.KAFKA_BROKERS;
-export const WORKER = `http://127.0.0.1:${process.env.WORKER_PORT ?? 3100}`;
+export const WORKER = `http://127.0.0.1:${LANE.worker}`;
 
 /** A unique Mangopay-like resource id per test, so tests never deduplicate each other. */
 export const newResourceId = (prefix = 'payin_m_') => prefix + randomBytes(8).toString('hex');

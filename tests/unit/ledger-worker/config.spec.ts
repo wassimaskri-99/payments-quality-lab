@@ -1,0 +1,34 @@
+import { test, expect } from '@playwright/test';
+import { loadWorkerConfig } from '@ledger-worker/main/config';
+
+test.describe('ledger-worker main/config (unit)', () => {
+  test('defaults: local broker, payments.events, group ledger-worker, port 3100', () => {
+    expect(loadWorkerConfig({})).toEqual({
+      kafka: { brokers: ['localhost:9092'], topic: 'payments.events', group: 'ledger-worker' },
+      port: 3100,
+      host: '127.0.0.1',
+    });
+  });
+
+  test('KAFKA_TOPIC_PREFIX isolates both the topic and the consumer group of a parallel run', () => {
+    const { kafka } = loadWorkerConfig({ KAFKA_TOPIC_PREFIX: 'lane1.' });
+    expect(kafka.topic).toBe('lane1.payments.events');
+    expect(kafka.group).toBe('lane1.ledger-worker');
+  });
+
+  test('KAFKA_BROKERS is trimmed', () => {
+    expect(loadWorkerConfig({ KAFKA_BROKERS: ' a:9092 , b:9092 ,' }).kafka.brokers).toEqual(['a:9092', 'b:9092']);
+  });
+
+  for (const [name, value] of [
+    ['WORKER_PORT', 'abc'],
+    ['WORKER_PORT', '0'],
+    ['WORKER_PORT', '70000'],
+    ['KAFKA_TOPIC_PREFIX', 'lane 1.'],
+    ['KAFKA_BROKERS', ' , '],
+  ] as const) {
+    test(`refuses ${name}="${value}" at start-up`, () => {
+      expect(() => loadWorkerConfig({ [name]: value })).toThrow(new RegExp(name));
+    });
+  }
+});
