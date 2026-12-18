@@ -5,17 +5,22 @@
 # coverage/offsets are written). Passwords are generated for this run; your .env is not used.
 #
 # Usage: scripts/check-images.sh
-#   COMPOSE_PROJECT_NAME  compose project (default pql-images), so a stack you already run is never touched
+#   PQL_IMAGES_PROJECT    compose project (default pql-images); refused if it already has containers or volumes,
+#                         because this script deletes both at the end. COMPOSE_PROJECT_NAME is ignored on purpose
 #   COMPOSE_EXTRA_FILE    optional override file, e.g. other host ports when 3000/3100 are taken
 #   POSTGRES_PORT         host port of PostgreSQL (default 55432: 5432 is often taken)
 #   API_URL / WORKER_URL  where the published ports answer (default http://127.0.0.1:3000 / :3100)
 set -euo pipefail
 
-project=${COMPOSE_PROJECT_NAME:-pql-images}
+project=${PQL_IMAGES_PROJECT:-pql-images}
 api_url=${API_URL:-http://127.0.0.1:3000}
 worker_url=${WORKER_URL:-http://127.0.0.1:3100}
 files=(-f docker-compose.yml)
 [ -n "${COMPOSE_EXTRA_FILE:-}" ] && files+=(-f "$COMPOSE_EXTRA_FILE")
+label=label=com.docker.compose.project=$project
+if [ -n "$(docker ps -aq --filter "$label")$(docker volume ls -q --filter "$label")" ]; then
+  echo "FAIL compose project $project already exists: remove it, or choose another PQL_IMAGES_PROJECT"; exit 1
+fi
 work=$(mktemp -d)
 mkdir "$work/backups"
 for name in POSTGRES PAYMENTS_MIGRATOR PAYMENTS_APP LEDGER_MIGRATOR LEDGER_APP; do
@@ -53,6 +58,13 @@ curl -fsS "$worker_url/health" >/dev/null && echo "ok   ledger-worker /health"
 TARGET_URL=$api_url npx playwright test --project=smoke
 npm run --silent test:postman -- --env-var "baseUrl=$api_url"
 npm run --silent test:karate -- "-DbaseUrl=$api_url"
+
+# a row refused by PostgreSQL never reaches the server log
+dc exec -T postgres psql -U postgres -d payments >/dev/null 2>&1 \
+  -c "INSERT INTO app.payers VALUES ('bad', 'user_m_x', 'Ada', 'Lovelace', 'leak@example.com', now())" || true
+dc logs postgres | grep "chk_payers_id" >/dev/null || { echo "FAIL the refusal is not in the PostgreSQL log"; exit 1; }
+if dc logs postgres | grep "leak@example.com" | grep "DETAIL"; then echo "FAIL email in the PostgreSQL log"; exit 1; fi
+echo "ok   PostgreSQL logs a refusal without the row"
 
 # a payer survives the restart of the API
 payer=$(curl -fsS -X POST "$api_url/users" -H 'Content-Type: application/json' -H "Idempotency-Key: restart-$(openssl rand -hex 8)" \

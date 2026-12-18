@@ -18,8 +18,9 @@ backup() {
   partial=$BACKUP_DIR/$name.partial
   pg_tool pg_dump --format=custom --schema=app --no-password > "$partial"
   pg_tool pg_restore --list < "$partial" >/dev/null # a readable archive, not a truncated one
+  # the checksum first: a .dump that exists can always be verified
+  echo "$(sha256 < "$partial" | cut -d ' ' -f 1)  $name" > "$BACKUP_DIR/$name.sha256"
   mv "$partial" "$BACKUP_DIR/$name"
-  (cd "$BACKUP_DIR" && sha256 "$name" > "$name.sha256")
   "$here/retention.sh" "$BACKUP_DIR" "$service"
   echo "backup $BACKUP_DIR/$name"
 }
@@ -29,5 +30,11 @@ label=${2:+-$2}
 load_env_file
 find_pg_tools
 mkdir -p "$BACKUP_DIR"
-[ "$target" = all ] && target=$SERVICES
-for service in $target; do backup "$service" "$label"; done
+find "$BACKUP_DIR" -name '*.partial' -mmin +60 -delete # left by a killed backup; they contain emails
+if [ "$target" = all ]; then
+  status=0
+  # one process each: the failure of a database does not prevent the backup of the others
+  for service in $SERVICES; do "$here/backup.sh" "$service" ${2:+"$2"} || status=1; done
+  exit "$status"
+fi
+backup "$target" "$label"

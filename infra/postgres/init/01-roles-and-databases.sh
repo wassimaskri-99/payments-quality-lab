@@ -25,9 +25,14 @@ GRANT USAGE ON SCHEMA app TO :"app";
 SQL
 }
 
-create_service payments \
-  "${PAYMENTS_MIGRATOR_PASSWORD:?set it in .env}" "${PAYMENTS_APP_PASSWORD:?set it in .env}"
-create_service ledger \
-  "${LEDGER_MIGRATOR_PASSWORD:?set it in .env}" "${LEDGER_APP_PASSWORD:?set it in .env}"
+# all of them before creating anything. The image never runs this script again on the same volume: after a
+# failure the healthcheck stays red, fix .env then `docker compose --profile db down -v`.
+for name in PAYMENTS_MIGRATOR_PASSWORD PAYMENTS_APP_PASSWORD LEDGER_MIGRATOR_PASSWORD LEDGER_APP_PASSWORD; do
+  [ -n "${!name:-}" ] || { echo "ERROR $name is not set (see .env.example)" >&2; exit 1; }
+done
+create_service payments "$PAYMENTS_MIGRATOR_PASSWORD" "$PAYMENTS_APP_PASSWORD"
+create_service ledger "$LEDGER_MIGRATOR_PASSWORD" "$LEDGER_APP_PASSWORD"
+# "terse": without the DETAIL line, which repeats the refused row (names, emails) in the server log
 psql -X -q -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
+  -c "ALTER SYSTEM SET log_error_verbosity = 'terse'" \
   -c 'REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC'

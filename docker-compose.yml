@@ -91,8 +91,9 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      # TCP, not the socket: during the first start the image runs a socket-only server for the init scripts
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      # TCP, not the socket: during the first start the image runs a socket-only server for the init scripts.
+      # The ledger schema is the last thing they create: a half-initialised volume is never healthy
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "ledger", "-c", "SELECT 'app'::regnamespace"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -114,7 +115,8 @@ services:
       - ./scripts/db:/scripts:ro
       - ${BACKUP_DIR:-./backups}:/backups
     healthcheck:
-      test: ["CMD-SHELL", "find /backups -name '*.sha256' -mmin -1500 | grep -q ."]
+      # a recent daily backup of each database (25 h), "premigrate" files do not count
+      test: ["CMD", "/scripts/backups-are-recent.sh", "/backups"]
       interval: 5s
       timeout: 5s
       retries: 12

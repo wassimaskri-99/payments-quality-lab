@@ -16,6 +16,10 @@ load_env_file() {
 find_pg_tools() {
   [ -n "${PG_CONTAINER:-}" ] && return
   if pg_dump --version 2>/dev/null | grep -q ' 18\.'; then return; fi
+  case "${PGHOST:-127.0.0.1}" in
+    127.0.0.1 | localhost) ;;
+    *) fail "PGHOST=$PGHOST needs the PostgreSQL 18 client tools on this machine" ;;
+  esac
   PG_CONTAINER=$(docker compose --profile db ps -q postgres 2>/dev/null || true)
   [ -n "$PG_CONTAINER" ] || fail "no PostgreSQL 18 tools here and no running postgres: docker compose --profile db up -d"
 }

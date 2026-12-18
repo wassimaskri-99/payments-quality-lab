@@ -90,9 +90,20 @@ echo "--- 2. backup"
 dump=$(scripts/db/backup.sh payments | sed -n 's/^backup //p')
 [ -s "$dump" ] || fail "no backup file"
 
+# one database fails: the other is saved, the command fails and the healthcheck of db-backup sees it
+partial=$work/partial
+if BACKUP_DIR=$partial LEDGER_MIGRATOR_PASSWORD='' scripts/db/backup.sh all 2>"$work/refusal"; then
+  fail "the failure of one database is hidden"
+fi
+ls "$partial"/payments-*Z.dump >/dev/null || fail "payments was not saved"
+if scripts/db/backups-are-recent.sh "$partial" 2>"$work/refusal"; then fail "healthy without a ledger backup"; fi
+cat "$work/refusal"
+BACKUP_DIR=$partial scripts/db/backup.sh ledger >/dev/null
+scripts/db/backups-are-recent.sh "$partial" || fail "not healthy with both backups"
+
 echo "--- 3. a damaged file is refused"
 cp "$dump" "$work/payments-damaged.dump"
-sed "s|$(basename "$dump")|payments-damaged.dump|" "$dump.sha256" >"$work/payments-damaged.dump.sha256"
+cp "$dump.sha256" "$work/payments-damaged.dump.sha256"
 printf 'x' >>"$work/payments-damaged.dump"
 if scripts/db/restore.sh payments "$work/payments-damaged.dump" 2>"$work/refusal"; then fail "damaged file accepted"; fi
 grep "SHA-256 mismatch" "$work/refusal" || fail "refused for another reason: $(cat "$work/refusal")"
@@ -103,6 +114,7 @@ started=$SECONDS
 scripts/db/restore.sh payments "$dump"
 if scripts/db/restore.sh payments "$dump" 2>"$work/refusal"; then fail "a non-empty database was overwritten"; fi
 grep "is not empty" "$work/refusal" || fail "refused for another reason: $(cat "$work/refusal")"
+query "INSERT INTO app.payers VALUES ('usr_afterbackup1', 'user_m_after', 'After', 'Backup', 'after@example.com', now())"
 scripts/db/restore.sh payments "$dump" --force
 
 echo "--- 5. same content"

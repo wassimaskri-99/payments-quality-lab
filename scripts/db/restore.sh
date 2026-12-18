@@ -12,7 +12,8 @@ service=${1:-} file=${2:-} option=${3:-}
 [ -z "$option" ] || [ "$option" = --force ] || fail "unknown option $option"
 [ -f "$file" ] || fail "$file not found"
 [ -f "$file.sha256" ] || fail "$file.sha256 not found: the backup cannot be verified"
-(cd "$(dirname "$file")" && sha256 -c "$(basename "$file").sha256" >/dev/null 2>&1) ||
+# the digest of this very file, not of the name written in the .sha256
+[ "$(sha256 < "$file" | cut -d ' ' -f 1)" = "$(cut -d ' ' -f 1 "$file.sha256")" ] ||
   fail "SHA-256 mismatch: $file is damaged or was modified"
 case "$(basename "$file")" in "$service"-*) ;; *) fail "$file is not a backup of $service" ;; esac
 
