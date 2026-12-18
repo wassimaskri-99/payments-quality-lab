@@ -1,18 +1,25 @@
-/** What to do when the running unit of work ends. */
+import type { KeyedLocks } from './keyed-locks.js';
+
+/** What one unit of work must undo if it fails, and the locks it keeps until its end. */
 export class Journal {
   private readonly undoSteps: (() => void)[] = [];
-  private readonly commitSteps: (() => void)[] = [];
+  private readonly held = new Map<string, () => void>();
+
+  constructor(private readonly locks: KeyedLocks) {}
+
+  async lock(key: string): Promise<void> {
+    if (!this.held.has(key)) this.held.set(key, await this.locks.acquire(key));
+  }
 
   onRollback(undo: () => void): void {
     this.undoSteps.push(undo);
   }
-  onCommit(step: () => void): void {
-    this.commitSteps.push(step);
-  }
-  commit(): void {
-    for (const step of this.commitSteps) step();
-  }
+
   rollback(): void {
     for (const undo of this.undoSteps.reverse()) undo();
+  }
+
+  releaseLocks(): void {
+    for (const release of this.held.values()) release();
   }
 }

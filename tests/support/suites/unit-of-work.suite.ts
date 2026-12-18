@@ -1,5 +1,4 @@
 import { expect, type test as baseTest } from '@playwright/test';
-import type { PendingEvents } from '@payments-api/application/ports/outbox';
 import type { PayerRepository } from '@payments-api/application/ports/payer-repository';
 import type { PayinRepository } from '@payments-api/application/ports/payin-repository';
 import type { UnitOfWork } from '@payments-api/application/ports/unit-of-work';
@@ -11,13 +10,14 @@ import { aPayer } from './payer-repository.suite';
 
 export interface EventStorage {
   readonly unitOfWork: UnitOfWork;
-  readonly pendingEvents: PendingEvents;
   readonly payers: PayerRepository;
   purgeEvents(before: Date): Promise<number>;
+  /** The events published since the last call. */
+  published(): Promise<PaymentEvent[]>;
 }
 
-// One suite for the ports UnitOfWork, WebhookDedupStore, Outbox, PendingEvents and PayinRepository, against memory
-// (unit) and PostgreSQL (persistence). `storage` must give an empty outbox to each test.
+// One suite for the ports UnitOfWork, WebhookDedupStore, Outbox and PayinRepository, against memory (unit) and PostgreSQL
+// (persistence). What only a durable outbox does (PendingEvents) is in tests/persistence/relay.spec.ts.
 export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage: () => EventStorage) {
   const accept = (event: PaymentEvent, ctx = aContext()) =>
     storage().unitOfWork.run(async ({ receipts, outbox }) => {
@@ -27,39 +27,31 @@ export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage:
     });
   const inUnit = <T>(work: (payins: PayinRepository) => Promise<T>) =>
     storage().unitOfWork.run(({ payins }) => work(payins));
-  /** Publishes one batch and returns what was published. */
-  const relay = async (limit = 10) => {
-    const seen: PaymentEvent[] = [];
-    const batch = await storage().pendingEvents.publishBatch(limit, async event => void seen.push(event));
-    expect(batch).toEqual({ published: seen.length });
-    return seen;
-  };
   const broken = () => Promise.reject(new Error('broken on purpose'));
 
-  test.describe(`Webhook receipts and outbox contract — ${adapter}`, () => {
+  test.describe(`Webhook receipts and events contract — ${adapter}`, () => {
     test('a notification is accepted once, also when it comes 10 times at once', async () => {
       const event = anEvent();
       const outcomes = await Promise.all(Array.from({ length: 10 }, () => accept(event)));
       expect(outcomes.filter(o => o === 'accepted')).toHaveLength(1);
-      expect(await relay()).toEqual([event]);
+      expect(await storage().published()).toEqual([event]);
     });
 
     test('a failed unit of work leaves nothing: the retry is accepted, its event published once', async () => {
       const event = anEvent();
       const payer = await storage().payers.save(aPayer());
       const payin = aPayin(payer.id);
-      const failed = storage().unitOfWork.run(async ({ receipts, outbox, payins }) => {
+      const failed = storage().unitOfWork.run(async ({ receipts, payins }) => {
         await payins.create(payin, aContext());
         await receipts.firstReceipt(event);
-        await outbox.add(event, aContext());
         return broken();
       });
       await expect(failed).rejects.toThrow('broken on purpose');
 
-      expect(await relay()).toEqual([]);
+      expect(await storage().published()).toEqual([]);
       expect(await inUnit(payins => payins.findById(payin.id))).toBeUndefined();
       expect(await accept(event)).toBe('accepted');
-      expect(await relay()).toEqual([event]);
+      expect(await storage().published()).toEqual([event]);
     });
 
     test('a simultaneous duplicate is accepted when the first unit of work fails', async () => {
@@ -73,85 +65,19 @@ export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage:
       expect(await second).toBe('accepted');
     });
 
-    test('an event is not published before its unit of work is committed', async () => {
-      await storage().unitOfWork.run(async ({ outbox }) => {
-        await outbox.add(anEvent(), aContext());
-        expect(await relay()).toEqual([]);
-      });
-      expect(await relay()).toHaveLength(1);
-    });
-
-    test('the relay gets the event and the request id exactly as they were stored, once', async () => {
-      const [event, ctx] = [anEvent(), aContext()];
-      await accept(event, ctx);
-      const seen: unknown[] = [];
-      await storage().pendingEvents.publishBatch(10, async (e, c) => void seen.push(e, c));
-      expect(seen).toEqual([event, ctx]);
-      expect(await relay()).toEqual([]);
-    });
-
-    test('events of one resource come one batch after the other, in order', async () => {
-      const [a, b] = [newResourceId(), newResourceId()];
-      const events = [anEvent(a, 0), anEvent(a, 1), anEvent(b, 0), anEvent(a, 2)];
-      for (const event of events) await accept(event);
-      expect(await relay()).toEqual([events[0], events[2]]);
-      expect(await relay()).toEqual([events[1]]);
-      expect(await relay()).toEqual([events[3]]);
-    });
-
-    test('a batch is never larger than its limit', async () => {
-      for (let i = 0; i < 5; i++) await accept(anEvent());
-      expect(await relay(2)).toHaveLength(2);
-      expect(await relay(2)).toHaveLength(2);
-      expect(await relay(2)).toHaveLength(1);
-    });
-
-    test('a refused event stays pending, holds back its resource only, and lets the others go first', async () => {
-      const bad = newResourceId('bad_');
-      const [refused, next, other] = [anEvent(bad, 0), anEvent(bad, 1), anEvent()];
-      const ctx = aContext();
-      for (const event of [refused, next, other]) await accept(event, ctx);
-      const refuseBad = (e: PaymentEvent) =>
-        e.eventId === refused.eventId ? Promise.reject(new Error('message too large')) : Promise.resolve();
-
-      const failure = { reason: 'message too large', eventId: refused.eventId, requestId: ctx.requestId };
-      const { pendingEvents } = storage();
-      expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 0, failure });
-      expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 1, failure });
-      expect((await pendingEvents.backlog()).pending).toBe(2);
-      expect(await relay()).toEqual([refused]);
-      expect(await relay()).toEqual([next]);
-    });
-
-    test('two relays at the same time never get the same event, nor overtake each other on a resource', async () => {
+    test('events of one resource are published in the order they were accepted', async () => {
       const rid = newResourceId();
-      await accept(anEvent(rid, 0));
-      await accept(anEvent(rid, 1));
-      const { pendingEvents } = storage();
-      let secondRelay: PaymentEvent[] = [];
-      const first = await pendingEvents.publishBatch(1, async () => {
-        secondRelay = await relay(); // the first event is being published, the next one must wait
-      });
-      expect(first).toEqual({ published: 1 });
-      expect(secondRelay).toEqual([]);
-      expect(await relay()).toEqual([anEvent(rid, 1)]);
+      const events = [anEvent(rid, 0), anEvent(rid, 1), anEvent(rid, 2)];
+      for (const event of events) await accept(event);
+      expect(await storage().published()).toEqual(events);
     });
 
-    test('the backlog counts the pending events and the age of the oldest', async () => {
-      const { pendingEvents } = storage();
-      expect(await pendingEvents.backlog()).toEqual({ pending: 0, oldestAgeSeconds: 0 });
-      await accept(anEvent());
-      await accept(anEvent());
-      await expect.poll(async () => (await pendingEvents.backlog()).oldestAgeSeconds).toBeGreaterThan(0);
-      expect((await pendingEvents.backlog()).pending).toBe(2);
-    });
-
-    test('the purge forgets old receipts, never an event that is still pending', async () => {
+    test('the purge forgets the receipts older than its date, not the others', async () => {
       const event = anEvent();
       await accept(event);
-      expect(await storage().purgeEvents(event.receivedAt)).toBe(0);
+      await storage().purgeEvents(event.receivedAt);
+      expect(await accept(event)).toBe('duplicate');
       await storage().purgeEvents(new Date(event.receivedAt.getTime() + 1));
-      expect(await relay()).toEqual([event]);
       expect(await accept(event)).toBe('accepted');
     });
   });

@@ -115,23 +115,44 @@ test.describe('Mangopay webhook -> payments.events', () => {
     });
   }
 
-  test('event bus down: 200, the event waits in the outbox and is published once the bus is back', async ({
-    request,
-  }) => {
-    const rid = newResourceId();
-    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+  // the answer depends on the storage: only PostgreSQL can keep the event until the bus is back
+  if (process.env.PERSISTENCE === 'postgres') {
+    test('event bus down: 200, the event waits in the outbox and is published once the bus is back', async ({
+      request,
+    }) => {
+      const rid = newResourceId();
+      const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
 
-    await request.put('/__test/event-bus', { data: { down: true } });
-    const accepted = await request.get(url);
-    expect(accepted.status()).toBe(200);
-    expect(validateAgainst('HookAck', await accepted.json())).toEqual([]);
-    expect((await (await request.get(url)).json()).status).toBe('duplicate');
-    expect(await pending(request)).toBe(1);
-    expect(await publishedSoFar(request, rid)).toHaveLength(0);
+      await request.put('/__test/event-bus', { data: { down: true } });
+      const accepted = await request.get(url);
+      expect(accepted.status()).toBe(200);
+      expect(validateAgainst('HookAck', await accepted.json())).toEqual([]);
+      expect((await (await request.get(url)).json()).status).toBe('duplicate');
+      expect(await pending(request)).toBe(1);
+      expect(await publishedSoFar(request, rid)).toHaveLength(0);
 
-    await request.put('/__test/event-bus', { data: { down: false } });
-    expect(await published(request, rid)).toHaveLength(1);
-  });
+      await request.put('/__test/event-bus', { data: { down: false } });
+      expect(await published(request, rid)).toHaveLength(1);
+    });
+  } else {
+    test('event bus down, nothing durable: 503 EVENT_BUS_UNAVAILABLE, the retry of Mangopay is published once', async ({
+      request,
+    }) => {
+      const rid = newResourceId();
+      const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+
+      await request.put('/__test/event-bus', { data: { down: true } });
+      const refused = await request.get(url);
+      expect(refused.status()).toBe(503);
+      expect(validateAgainst('Error', await refused.json())).toEqual([]);
+      expect((await refused.json()).code).toBe('EVENT_BUS_UNAVAILABLE');
+
+      await request.put('/__test/event-bus', { data: { down: false } });
+      expect((await (await request.get(url)).json()).status).toBe('published');
+      expect((await (await request.get(url)).json()).status).toBe('duplicate');
+      expect(await published(request, rid)).toHaveLength(1);
+    });
+  }
 
   test('answers well under the 2 s Mangopay limit', async ({ request }) => {
     const started = Date.now();

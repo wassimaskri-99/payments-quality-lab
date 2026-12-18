@@ -5,7 +5,7 @@ import type { Clock } from '../ports/system.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
 
 /**
- * Use case: accept a Mangopay notification once, and leave the event to publish in the outbox.
+ * Use case: accept a Mangopay notification once, and leave its event in the outbox.
  * Mangopay retries until it gets a 200 within 2 s, so duplicates (also concurrent ones) are expected.
  * Receipt and event are stored together or not at all: a retry after a failure is never lost as a duplicate.
  */

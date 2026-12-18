@@ -15,8 +15,9 @@ import { createStorage } from './storage.js';
 
 /** Composition root: picks the adapters for each port and builds the use cases. */
 export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProblem) {
-  const storage = createStorage(cfg.database, onStorageProblem);
-  const { payers } = storage;
+  const publisher = createEventPublisher(cfg.kafka);
+  const storage = createStorage(cfg.database, publisher, onStorageProblem);
+  const { payers, pendingEvents } = storage;
   const idempotency = new LeasedIdempotencyStore({
     records: storage.idempotencyRecords,
     codec: payerResponseCodec,
@@ -24,7 +25,6 @@ export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProble
     sleep,
     policy: cfg.idempotency,
   });
-  const publisher = createEventPublisher(cfg.kafka);
   const provider = new MangopayGateway(new MangopayClient(cfg.provider, systemClock));
   return {
     payers,
@@ -40,12 +40,9 @@ export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProble
     }),
     getPayer: new GetPayer(payers),
     receiveNotification: new ReceiveProviderNotification(storage.unitOfWork, systemClock),
-    relayOutbox: new RelayOutbox({
-      pendingEvents: storage.pendingEvents,
-      publisher,
-      metrics: noopMetrics,
-      batchSize: cfg.outbox.batchSize,
-    }),
+    relayOutbox:
+      pendingEvents &&
+      new RelayOutbox({ pendingEvents, publisher, metrics: noopMetrics, batchSize: cfg.outbox.batchSize }),
   };
 }
 

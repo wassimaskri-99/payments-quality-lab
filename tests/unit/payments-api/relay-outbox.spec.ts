@@ -2,17 +2,12 @@ import { test, expect } from '@playwright/test';
 import { ApplicationError } from '@payments-api/application/application-error';
 import { RelayOutbox } from '@payments-api/application/use-cases/relay-outbox';
 import { startRelayLoop } from '@payments-api/infrastructure/messaging/relay-loop';
-import { InMemoryEvents } from '@payments-api/infrastructure/persistence/in-memory/in-memory-events';
-import { Journal } from '@payments-api/infrastructure/persistence/in-memory/journal';
 import { anEvent } from '@support/payment-events';
-import { FakePublisher, RecordingMetrics, context } from './fakes';
+import { FakePendingEvents, FakePublisher, RecordingMetrics, context } from './fakes';
 
 test.describe('RelayOutbox use case (unit)', () => {
-  async function setup(events: number) {
-    const pendingEvents = new InMemoryEvents();
-    const journal = new Journal();
-    for (let i = 0; i < events; i++) await pendingEvents.outboxIn(journal).add(anEvent(), context());
-    journal.commit();
+  function setup(events: number) {
+    const pendingEvents = new FakePendingEvents(Array.from({ length: events }, () => anEvent()));
     const publisher = new FakePublisher();
     const metrics = new RecordingMetrics();
     return { publisher, metrics, relay: new RelayOutbox({ pendingEvents, publisher, metrics, batchSize: 2 }) };
@@ -21,7 +16,7 @@ test.describe('RelayOutbox use case (unit)', () => {
     metrics.recorded.filter(m => m.name === name).map(m => m.value);
 
   test('publishes one batch, counts it and reports what is left', async () => {
-    const { publisher, metrics, relay } = await setup(3);
+    const { publisher, metrics, relay } = setup(3);
     expect(await relay.execute()).toEqual({ published: 2 });
     expect(publisher.sent).toHaveLength(2);
     expect(publisher.requestIds).toEqual([context().requestId, context().requestId]);
@@ -31,7 +26,7 @@ test.describe('RelayOutbox use case (unit)', () => {
   });
 
   test('a refused event is not counted as published and stays in the backlog', async () => {
-    const { publisher, metrics, relay } = await setup(1);
+    const { publisher, metrics, relay } = setup(1);
     publisher.failures = 1;
     expect(await relay.execute()).toEqual({
       published: 0,

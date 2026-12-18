@@ -23,14 +23,17 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
       c.storage.purgeEvents(new Date(systemClock.now().getTime() - cfg.outbox.retentionDays * DAY_MS)),
     ),
   ];
-  const stopRelay = startRelayLoop({
-    relay: () => c.relayOutbox.execute(),
-    intervalMs: cfg.outbox.pollIntervalMs,
-    maxPauseMs: MAX_RELAY_PAUSE_MS,
-    onFailure: failure => log.warn(failure, 'outbox not published, next try soon'),
-  });
-  return () => {
+  const { relayOutbox } = c;
+  const stopRelay =
+    relayOutbox &&
+    startRelayLoop({
+      relay: () => relayOutbox.execute(),
+      intervalMs: cfg.outbox.pollIntervalMs,
+      maxPauseMs: MAX_RELAY_PAUSE_MS,
+      onFailure: failure => log.warn(failure, 'outbox not published, next try soon'),
+    });
+  return async () => {
     for (const stop of stopPurges) stop();
-    return stopRelay(); // the running batch is finished before the connections close
+    await stopRelay?.(); // the running batch is finished before the connections close
   };
 }

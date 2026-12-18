@@ -3,6 +3,7 @@ import { PostgresIdempotencyRecords } from '@payments-api/infrastructure/persist
 import { PostgresPendingEvents } from '@payments-api/infrastructure/persistence/postgres/postgres-outbox';
 import { PostgresPayerRepository } from '@payments-api/infrastructure/persistence/postgres/postgres-payer-repository';
 import { PostgresUnitOfWork } from '@payments-api/infrastructure/persistence/postgres/postgres-unit-of-work';
+import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 import { adminSettings, poolSettings, sql } from '@support/database';
 import { test } from '@support/persistence-test';
 import { idempotencyStoreSuite } from '@support/suites/idempotency-store.suite';
@@ -25,7 +26,12 @@ unitOfWorkSuite(test, 'PostgreSQL', () => {
   const pendingEvents = new PostgresPendingEvents(db);
   return {
     unitOfWork: new PostgresUnitOfWork(db),
-    pendingEvents,
+    published: async () => {
+      const events: PaymentEvent[] = [];
+      const publish = async (event: PaymentEvent) => void events.push(event);
+      while ((await pendingEvents.publishBatch(10, publish)).published > 0); // one event per resource at a time
+      return events;
+    },
     payers: new PostgresPayerRepository(db),
     purgeEvents: before => pendingEvents.purge(before),
   };

@@ -61,8 +61,8 @@ paths:
       responses:
         '200':
           description: >
-            Notification accepted: "published" = stored, its event is (or will be) published on Kafka, also when
-            Kafka is down at this moment; "duplicate" = already accepted before, nothing new
+            Notification accepted: its event cannot be lost any more ("published"), or it was accepted before
+            ("duplicate", nothing new). See HookAck
           headers:
             X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
@@ -72,7 +72,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '503':
-          $ref: '#/components/responses/NotificationNotStored'
+          $ref: '#/components/responses/NotificationNotAccepted'
   /users:
     post:
       operationId: createUser
@@ -308,10 +308,11 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    NotificationNotStored:
+    NotificationNotAccepted:
       description: >
-        The notification could not be stored (STORAGE_UNAVAILABLE): Mangopay will retry.
-        EVENT_BUS_UNAVAILABLE stays in the list of codes for compatibility; the webhook no longer sends it since W0d-2
+        Notification not accepted: Mangopay will retry. STORAGE_UNAVAILABLE = database down or too slow.
+        EVENT_BUS_UNAVAILABLE = Kafka down with PERSISTENCE=memory only; no longer sent with PERSISTENCE=postgres since
+        W0d-2 (the event waits in the outbox)
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
       content:
@@ -356,6 +357,10 @@ components:
       example: { status: ready, eventBus: kafka }
     HookAck:
       type: object
+      description: >
+        "published" = accepted for publication. With PERSISTENCE=postgres the event is stored with the notification and
+        published on Kafka just after, or when Kafka is back; with PERSISTENCE=memory it is already on Kafka.
+        "duplicate" = this notification was already accepted, nothing new is published.
       additionalProperties: false
       required: [status]
       properties:

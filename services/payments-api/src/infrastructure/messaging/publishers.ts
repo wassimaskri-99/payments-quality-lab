@@ -25,6 +25,13 @@ interface Transport {
   close(): Promise<void>;
 }
 
+interface ProducerConnection {
+  readonly client: Producer;
+  readonly connected: Promise<void>;
+  /** Ends with the last send asked so far; never rejects. One send at a time, so one given up can still be withdrawn. */
+  lastSend: Promise<void>;
+}
+
 /** Rejects when `work` has not settled after `ms` (the timer is always cleared). */
 function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -35,13 +42,14 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Kafka transport: acks=all, key = resourceId (order per payment). One `send` = one request at most: the outbox is
- * the retry, so kafkajs must not retry too. A request given up while it is sent can still arrive late (ADR 0008).
+ * Kafka transport: acks=all, key = resourceId (order per payment). One `send` = one request at most: the relay, or
+ * Mangopay in memory mode, is the retry, so kafkajs must not retry too. A request given up while it is sent can still
+ * arrive late (ADR 0008).
  */
 export class KafkaTransport implements Transport {
   readonly kind = 'kafka' as const;
   private readonly kafka: Kafka;
-  private producer: { readonly client: Producer; readonly connected: Promise<void> } | undefined;
+  private producer: ProducerConnection | undefined;
   private readonly admin: Admin;
   private adminConnected: Promise<void> | undefined;
   /** Producers given up after a failure, until they are closed. */
@@ -54,46 +62,56 @@ export class KafkaTransport implements Transport {
       logLevel: logLevel.WARN,
       connectionTimeout: settings.publishTimeoutMs,
       requestTimeout: settings.publishTimeoutMs,
-      retry: { retries: 0 }, // the relay and the readiness probe ask again themselves
+      retry: { retries: 0 }, // the relay, Mangopay and the readiness probe ask again themselves
     });
     this.admin = this.kafka.admin();
   }
 
   async send(record: PublishedRecord): Promise<void> {
-    const { client, connected } = (this.producer ??= this.connectProducer());
+    const connection = (this.producer ??= this.connectProducer());
     let givenUp = false;
-    const sent = connected.then(() => {
-      if (givenUp) throw new Error('connected too late');
-      return client.send({
-        topic: record.topic,
-        acks: -1,
-        timeout: this.settings.publishTimeoutMs,
-        messages: [{ key: record.key, value: JSON.stringify(record.value), headers: { ...record.headers } }],
+    const previous = connection.lastSend;
+    const sent = connection.connected
+      .then(() => previous)
+      .then(() => {
+        if (givenUp) throw new Error('not sent in time'); // refused: must not leave later
+        return connection.client.send({
+          topic: record.topic,
+          acks: -1,
+          timeout: this.settings.publishTimeoutMs,
+          messages: [{ key: record.key, value: JSON.stringify(record.value), headers: { ...record.headers } }],
+        });
       });
-    });
+    connection.lastSend = sent.then(
+      () => undefined,
+      () => undefined,
+    );
     try {
       await withDeadline(sent, this.settings.publishTimeoutMs);
     } catch (error) {
       givenUp = true;
-      this.giveUp(client, sent);
+      this.giveUp(connection);
       throw error;
     }
   }
 
-  /** The state of this producer is unknown: the next message gets a new one, this one is closed once it is quiet. */
-  private giveUp(client: Producer, sent: Promise<unknown>): void {
+  /**
+   * The state of this producer is unknown: the next message gets a new one, this one is closed once its last send has
+   * ended. Several sends of one producer can fail together: the first one closes it.
+   */
+  private giveUp(connection: ProducerConnection): void {
+    if (this.producer !== connection) return;
     this.producer = undefined;
-    const closed: Promise<void> = sent
-      .catch(() => undefined)
-      .then(() => client.disconnect())
+    const closed: Promise<void> = connection.lastSend
+      .then(() => connection.client.disconnect())
       .catch(() => undefined) // already closed
       .finally(() => this.closing.delete(closed));
     this.closing.add(closed);
   }
 
-  private connectProducer() {
+  private connectProducer(): ProducerConnection {
     const client = this.kafka.producer({ maxInFlightRequests: 1 });
-    return { client, connected: client.connect() };
+    return { client, connected: client.connect(), lastSend: Promise.resolve() };
   }
 
   /** Ready = the cluster answers a metadata request within publishTimeoutMs. */

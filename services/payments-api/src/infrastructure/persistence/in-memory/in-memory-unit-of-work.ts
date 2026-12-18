@@ -1,38 +1,47 @@
+import type { Outbox } from '../../../application/ports/outbox.js';
 import type { PayerRepository } from '../../../application/ports/payer-repository.js';
 import type { TransactionalStores, UnitOfWork } from '../../../application/ports/unit-of-work.js';
-import type { InMemoryEvents } from './in-memory-events.js';
 import { InMemoryPayinRepository, type PayinTable } from './in-memory-payin-repository.js';
+import type { InMemoryReceipts } from './in-memory-receipts.js';
 import { Journal } from './journal.js';
+import { KeyedLocks } from './keyed-locks.js';
 
-/** One unit of work at a time, undone step by step when it fails. */
+export interface InMemoryStores {
+  readonly outbox: Outbox;
+  readonly receipts: InMemoryReceipts;
+  readonly payins: PayinTable;
+  readonly payers: Pick<PayerRepository, 'findById'>;
+}
+
+/** Undone step by step when it fails. Two units wait for each other only on the same event, resource or pay-in. */
 export class InMemoryUnitOfWork implements UnitOfWork {
-  private last: Promise<unknown> = Promise.resolve();
+  private readonly locks = new KeyedLocks();
 
-  constructor(
-    private readonly events: InMemoryEvents,
-    private readonly payins: PayinTable,
-    private readonly payers: Pick<PayerRepository, 'findById'>,
-  ) {}
+  constructor(private readonly stores: InMemoryStores) {}
 
-  run<T>(work: (stores: TransactionalStores) => Promise<T>): Promise<T> {
-    const result = this.last.then(() => this.attempt(work));
-    this.last = result.catch(() => undefined); // the caller gets the error; the next one must still run
-    return result;
-  }
-
-  private async attempt<T>(work: (stores: TransactionalStores) => Promise<T>): Promise<T> {
-    const journal = new Journal();
+  async run<T>(work: (stores: TransactionalStores) => Promise<T>): Promise<T> {
+    const { payins, payers, receipts } = this.stores;
+    const journal = new Journal(this.locks);
     try {
-      const result = await work({
-        payins: new InMemoryPayinRepository(this.payins, this.payers, journal),
-        receipts: this.events.receiptsIn(journal),
-        outbox: this.events.outboxIn(journal),
+      return await work({
+        payins: new InMemoryPayinRepository(payins, payers, journal),
+        receipts: receipts.in(journal),
+        outbox: this.outboxIn(journal),
       });
-      journal.commit();
-      return result;
     } catch (error) {
       journal.rollback();
       throw error;
+    } finally {
+      journal.releaseLocks();
     }
+  }
+
+  private outboxIn(journal: Journal): Outbox {
+    return {
+      add: async (event, ctx) => {
+        await journal.lock(`resource:${event.resourceId}`); // events of one resource leave in order
+        await this.stores.outbox.add(event, ctx);
+      },
+    };
   }
 }

@@ -1,7 +1,11 @@
 import type { PaymentEvent } from '../../domain/payment-event/payment-event.js';
 import type { RequestContext } from '../dto/request-context.js';
 
-/** Where a use case leaves an event to publish, in the same unit of work as the change it describes. */
+/**
+ * Where a use case leaves an event to publish, in the same unit of work as the change it describes. `add` resolves only
+ * when the event can no longer be lost: stored with the unit of work (PostgreSQL), or already published (memory, where
+ * nothing is durable: rejects with EVENT_BUS_UNAVAILABLE when it cannot be published). Call it last.
+ */
 export interface Outbox {
   /** Several resources in one unit of work: always in the same order (one writer at a time per resource). */
   add(event: PaymentEvent, ctx: RequestContext): Promise<void>;
