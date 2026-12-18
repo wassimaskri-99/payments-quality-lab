@@ -32,14 +32,16 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => void stop().then(() => process.exit(0)));
 }
 
-/** One JSON line for each dead letter: position and request id, never the content of the message. */
+/** One JSON line for each event that needs a look: position and request id, never the content of the message. */
 async function handle(message: IncomingMessage): Promise<void> {
   const outcome = await processEvent.execute(message);
-  if (outcome.action !== 'dead-lettered') return;
+  if (outcome.action === 'recorded' || outcome.action === 'duplicate') return;
   const { partition, offset, requestId } = message;
-  console.error(
-    JSON.stringify({ level: 'warn', msg: 'dead letter', reason: outcome.reason, partition, offset, requestId }),
-  );
+  const about =
+    outcome.action === 'dead-lettered'
+      ? { msg: 'dead letter', reason: outcome.reason }
+      : { msg: 'pay-in already credited by another event, no second credit' };
+  console.error(JSON.stringify({ level: 'warn', ...about, partition, offset, requestId }));
 }
 
 runtime

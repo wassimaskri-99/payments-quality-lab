@@ -59,7 +59,7 @@ const processed = (changes: Row = {}): Row => ({
 });
 const entry = (changes: Row = {}): Row => ({
   event_id: `evt_${hex(12)}`,
-  payin_id: PAYIN,
+  payin_id: `pay_${hex(6)}`,
   amount_cents: 1,
   currency: 'EUR',
   direction: 'credit',
@@ -98,7 +98,6 @@ const accepted: [Table, Row][] = [
   ['webhook_receipts', { resource_id: 'x'.repeat(128) }],
   ['outbox', { aggregate_id: 'x'.repeat(128), attempts: 0 }],
   ['processed_events', { resource_id: 'x'.repeat(128) }],
-  ['ledger_entries', { direction: 'debit', currency: 'USD' }],
 ];
 
 const refused: [Table, Row, constraint: string][] = [
@@ -176,7 +175,6 @@ test.describe('Constraints of the payment tables (persistence)', () => {
     ['payins', 'provider_payin_id', 'uq_payins_provider_payin_id'],
     ['webhook_receipts', 'event_key', 'pk_webhook_receipts'],
     ['processed_events', 'event_id', 'pk_processed_events'],
-    ['ledger_entries', 'event_id', 'uq_ledger_entries_event_id'],
   ] as const) {
     test(`${table} refuses the same ${column} twice (${constraint})`, async ({ database, ledgerDatabase }) => {
       const first = TABLES[table]();
@@ -194,6 +192,30 @@ test.describe('Constraints of the payment tables (persistence)', () => {
       code: UNIQUE,
       constraint: 'pk_outbox',
     });
+  });
+
+  test('ledger: one entry for each event, one credit for each pay-in; debits are not limited', async ({
+    database,
+    ledgerDatabase,
+  }) => {
+    const aStoredEvent = async () => {
+      const event = processed();
+      const { statement, values } = insert('processed_events', event);
+      await sql(ledgerAppSettings(ledgerDatabase), statement, values);
+      return event.event_id;
+    };
+    const [first, second, third] = [await aStoredEvent(), await aStoredEvent(), await aStoredEvent()];
+    const payin_id = `pay_${hex(6)}`;
+    for (const [changes, constraint] of [
+      [{ event_id: first, payin_id }, undefined],
+      [{ event_id: first }, 'uq_ledger_entries_event_id'],
+      [{ event_id: second, payin_id }, 'uq_ledger_entries_payin_credit'],
+      [{ event_id: second, payin_id, direction: 'debit', currency: 'USD' }, undefined],
+      [{ event_id: third, payin_id, direction: 'debit' }, undefined],
+    ] as const) {
+      const answer = constraint && { code: UNIQUE, constraint };
+      expect(await refusalOf('ledger_entries', changes, { database, ledgerDatabase })).toEqual(answer);
+    }
   });
 
   test('a pay-in is created once and gets one final status: never FAILED then SUCCEEDED', async ({
@@ -219,6 +241,7 @@ test.describe('Constraints of the payment tables (persistence)', () => {
   for (const [table, changes, constraint] of [
     ['payins', { payer_id: 'usr_unknown00000' }, 'fk_payins_payer_id'],
     ['payin_status_history', { payin_id: 'pay_unknown00000' }, 'fk_payin_status_history_payin_id'],
+    ['ledger_entries', { event_id: `evt_${'0'.repeat(24)}` }, 'fk_ledger_entries_event_id'],
   ] as const) {
     test(`${table} refuses an unknown parent (${constraint})`, async ({ database, ledgerDatabase }) => {
       expect(await refusalOf(table, changes, { database, ledgerDatabase })).toEqual({ code: FOREIGN_KEY, constraint });

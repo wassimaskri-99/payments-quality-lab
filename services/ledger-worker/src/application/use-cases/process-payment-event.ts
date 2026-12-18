@@ -1,11 +1,9 @@
 import { entryFor, type PaymentEventFact } from '../../domain/ledger.js';
-import { EventRefused, type LedgerRepository } from '../ports/ledger-repository.js';
+import { EventRefused, type LedgerRepository, type RecordOutcome } from '../ports/ledger-repository.js';
 import type { DeadLetterPublisher, EventValidator, IncomingMessage } from '../ports/ports.js';
 
 export type ProcessOutcome =
-  | { readonly action: 'recorded' }
-  | { readonly action: 'duplicate' }
-  | { readonly action: 'dead-lettered'; readonly reason: string };
+  { readonly action: RecordOutcome } | { readonly action: 'dead-lettered'; readonly reason: string };
 
 /** Counters since the worker started. */
 export interface ProcessingStats {
@@ -48,7 +46,7 @@ export class ProcessPaymentEvent {
       { eventId, type, resourceId, occurredAt, partition, offset },
       entryFor(event),
     );
-    this.count(action === 'recorded' ? 'processed' : 'duplicates');
+    this.count(action === 'duplicate' ? 'duplicates' : 'processed');
     return { action };
   }
 

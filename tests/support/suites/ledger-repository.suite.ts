@@ -52,6 +52,21 @@ export function ledgerRepositorySuite(
       expect(await entriesOf(event.eventId)).toHaveLength(1);
     });
 
+    test('two different events that credit the same pay-in, at once: both are stored, one credit', async () => {
+      const [a, b] = [aProcessedEvent(), aProcessedEvent()];
+      const credit = aCredit(a.eventId);
+      const outcomes = await Promise.all([
+        ledger().record(a, credit),
+        ledger().record(b, { ...credit, eventId: b.eventId }),
+      ]);
+      expect([...outcomes].sort()).toEqual(['already-credited', 'recorded']);
+      expect(await ledger().list(a.resourceId)).toEqual([a]);
+      expect(await ledger().list(b.resourceId)).toEqual([b]);
+      expect([...(await entriesOf(a.eventId)), ...(await entriesOf(b.eventId))]).toHaveLength(1);
+      // read again by Kafka: duplicates, still one credit
+      expect(await ledger().record(b, { ...credit, eventId: b.eventId })).toBe('duplicate');
+    });
+
     test('events are listed in the order they were stored, for one resource or for all', async () => {
       const first = aProcessedEvent();
       const second = aProcessedEvent({ resourceId: first.resourceId });

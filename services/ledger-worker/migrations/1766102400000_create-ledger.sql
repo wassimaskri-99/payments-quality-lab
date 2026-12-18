@@ -32,6 +32,7 @@ CREATE TABLE app.ledger_entries (
   direction text NOT NULL,
   recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT pk_ledger_entries PRIMARY KEY (id),
+  CONSTRAINT fk_ledger_entries_event_id FOREIGN KEY (event_id) REFERENCES app.processed_events (event_id) ON DELETE RESTRICT,
   CONSTRAINT uq_ledger_entries_event_id UNIQUE (event_id),
   CONSTRAINT chk_ledger_entries_event_id CHECK (event_id ~ '^evt_[a-f0-9]{24}$'),
   CONSTRAINT chk_ledger_entries_payin_id CHECK (payin_id ~ '^pay_[a-z0-9]{12}$'),
@@ -39,6 +40,8 @@ CREATE TABLE app.ledger_entries (
   CONSTRAINT chk_ledger_entries_currency CHECK (currency IN ('EUR', 'USD', 'GBP')),
   CONSTRAINT chk_ledger_entries_direction CHECK (direction IN ('credit', 'debit'))
 );
+CREATE UNIQUE INDEX uq_ledger_entries_payin_credit ON app.ledger_entries (payin_id) WHERE direction = 'credit';
+COMMENT ON INDEX app.uq_ledger_entries_payin_credit IS 'A pay-in is credited once, whatever the number of events that say it succeeded.';
 COMMENT ON TABLE app.ledger_entries IS 'Money movements. Append-only: a mistake is corrected by a new entry, never by an update.';
 COMMENT ON COLUMN app.ledger_entries.event_id IS 'Event that caused the entry: at most one entry per event.';
 COMMENT ON COLUMN app.ledger_entries.payin_id IS 'Pay-in of payments-api. Logical link: the pay-in is in the database of another service.';

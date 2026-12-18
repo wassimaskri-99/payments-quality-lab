@@ -88,7 +88,7 @@ erDiagram
   }
   ledger_entries {
     bigint id PK
-    text event_id UK
+    text event_id FK,UK
     text payin_id
     bigint amount_cents
     char currency
@@ -106,8 +106,8 @@ erDiagram
   même base.
 - `webhook_receipts` et `outbox` n'ont pas de FK vers `payins` : Mangopay peut notifier une ressource inconnue de l'API.
 - `ledger_entries.payin_id` est un **lien logique**, sans FK : le pay-in est dans la base d'un autre service.
-- `ledger_entries.event_id` correspond toujours à une ligne de `processed_events` : les deux sont écrites par la même
-  instruction SQL (`postgres-ledger-repository.ts`).
+- `ledger_entries.event_id` → `processed_events` : vraie FK (`ON DELETE RESTRICT`) ; les deux lignes sont écrites par la
+  même instruction SQL (`postgres-ledger-repository.ts`).
 
 ## Colonnes
 
@@ -187,6 +187,7 @@ erDiagram
 | `ledger_entries` | `chk_ledger_entries_direction` | `CHECK ((direction = ANY (ARRAY['credit'::text, 'debit'::text])))` | Deux sens seulement |
 | `ledger_entries` | `chk_ledger_entries_event_id` | `CHECK ((event_id ~ '^evt_[a-f0-9]{24}$'::text))` | Même format que le schéma de l'événement |
 | `ledger_entries` | `chk_ledger_entries_payin_id` | `CHECK ((payin_id ~ '^pay_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`PayinId`) |
+| `ledger_entries` | `fk_ledger_entries_event_id` | `FOREIGN KEY (event_id) REFERENCES app.processed_events(event_id) ON DELETE RESTRICT` | Pas d'écriture sans l'événement qui la justifie |
 | `ledger_entries` | `pk_ledger_entries` | `PRIMARY KEY (id)` | Ordre d'écriture |
 | `ledger_entries` | `uq_ledger_entries_event_id` | `UNIQUE (event_id)` | Un événement crée au plus une écriture |
 | `outbox` | `chk_outbox_aggregate_id` | `CHECK (((char_length(aggregate_id) >= 1) AND (char_length(aggregate_id) <= 128)))` | Bornes du schéma de l'événement |
@@ -233,9 +234,10 @@ Les clés primaires et les contraintes UNIQUE ont déjà leur index. Pas d'index
 de purge de `webhook_receipts` et `outbox` : aucune requête de l'API ne filtre sur `payer_id`, et la purge (une fois
 par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 
-| Table | Nom | Définition | Requête servie |
+| Table | Nom | Définition | Requête servie ou règle |
 |---|---|---|---|
 | `idempotency_keys` | `ix_idempotency_keys_expires_at` | `btree (expires_at)` | Purge : `DELETE … WHERE expires_at <= $1` |
+| `ledger_entries` | `uq_ledger_entries_payin_credit` | `UNIQUE btree (payin_id) WHERE (direction = 'credit'::text)` | **Crédit unique** : un pay-in est crédité une seule fois, même si deux événements différents annoncent son succès |
 | `outbox` | `ix_outbox_pending` | `btree (aggregate_id, created_at, id) WHERE (published_at IS NULL)` | Relais : le plus ancien événement en attente de chaque ressource ; ne contient que les lignes en attente |
 | `processed_events` | `ix_processed_events_processed_at` | `btree (processed_at)` | `GET /entries` : les derniers événements |
 | `processed_events` | `ix_processed_events_resource_id` | `btree (resource_id, processed_at)` | `GET /entries?resourceId=…` |

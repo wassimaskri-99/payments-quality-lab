@@ -10,14 +10,19 @@ export interface ProcessedEvent {
   readonly offset: string;
 }
 
+/**
+ * `duplicate`: this eventId is already stored, nothing written. `already-credited`: the event is stored, but another
+ * event had already credited the same pay-in, so no entry is written.
+ */
+export type RecordOutcome = 'recorded' | 'already-credited' | 'duplicate';
+
 /** Storage of the ledger. Append-only: nothing is ever changed or deleted. */
 export interface LedgerRepository {
   /**
-   * Stores the event, and its entry when it has one: both or none. `duplicate` = this eventId is already
-   * stored, nothing written. Rejects with EventRefused when the storage can never accept this event; any
-   * other rejection is temporary (read the message again later).
+   * Stores the event, and its entry when it has one: both or none. Rejects with EventRefused when the storage can
+   * never accept this event; any other rejection is temporary (read the message again later).
    */
-  record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<'recorded' | 'duplicate'>;
+  record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome>;
   /** The latest events (MAX_LISTED at most), oldest first. */
   list(resourceId?: string): Promise<readonly ProcessedEvent[]>;
 }

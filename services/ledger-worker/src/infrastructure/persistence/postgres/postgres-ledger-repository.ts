@@ -4,6 +4,7 @@ import {
   type LedgerRepository,
   MAX_LISTED,
   type ProcessedEvent,
+  type RecordOutcome,
 } from '../../../application/ports/ledger-repository.js';
 import type { LedgerEntry } from '../../../domain/ledger.js';
 
@@ -20,7 +21,8 @@ interface ProcessedEventRow {
   readonly offset: string; // bigint
 }
 
-// One statement, so event and entry are written together or not at all. Nothing for a duplicate.
+// One statement, so event and entry are written together or not at all. Nothing for a duplicate. A second credit of the
+// same pay-in is skipped by the index uq_ledger_entries_payin_credit, also between two workers.
 const RECORD = `
   WITH recorded AS (
     INSERT INTO app.processed_events (event_id, type, resource_id, occurred_at, partition, "offset")
@@ -30,8 +32,10 @@ const RECORD = `
   ), entry AS (
     INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, direction)
     SELECT event_id, $7, $8, $9, $10 FROM recorded WHERE $7::text IS NOT NULL
+    ON CONFLICT (payin_id) WHERE direction = 'credit' DO NOTHING
+    RETURNING event_id
   )
-  SELECT event_id FROM recorded`;
+  SELECT (SELECT count(*)::int FROM recorded) AS events, (SELECT count(*)::int FROM entry) AS entries`;
 const LIST = `
   SELECT event_id, type, resource_id, occurred_at, partition, "offset" FROM (
     SELECT * FROM app.processed_events WHERE $1::text IS NULL OR resource_id = $1
@@ -80,12 +84,13 @@ export class PostgresLedgerRepository implements LedgerRepository {
     this.pool.on('error', error => onConnectionLost(ledgerError(error).message));
   }
 
-  async record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<'recorded' | 'duplicate'> {
-    const rows = await this.query<{ event_id: string }>(RECORD, [
+  async record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome> {
+    const [written] = await this.query<{ events: number; entries: number }>(RECORD, [
       ...[event.eventId, event.type, event.resourceId, event.occurredAt, event.partition, event.offset],
       ...[entry?.payinId, entry?.amountCents, entry?.currency, entry?.direction],
     ]);
-    return rows.length === 1 ? 'recorded' : 'duplicate';
+    if (written?.events !== 1) return 'duplicate';
+    return entry && written.entries === 0 ? 'already-credited' : 'recorded';
   }
 
   async list(resourceId?: string): Promise<readonly ProcessedEvent[]> {

@@ -61,6 +61,16 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
     expect(useCase.stats).toEqual({ processed: 1, duplicates: 2, deadLettered: 0 });
   });
 
+  test('a second event that credits the same pay-in is processed without a second credit', async () => {
+    const { ledger, useCase } = setup();
+    const payin = { payinId: 'pay_0123456789ab', status: 'SUCCEEDED', amount: { value: 2500, currency: 'EUR' } };
+    const second = { ...event, eventId: 'evt_89abcdef0123456701234567', payin };
+    expect(await useCase.execute(message({ ...event, payin }))).toEqual({ action: 'recorded' });
+    expect(await useCase.execute(message(second, 'payin_1', '1'))).toEqual({ action: 'already-credited' });
+    expect(ledger.entries.map(e => e.eventId)).toEqual([event.eventId]);
+    expect(useCase.stats).toEqual({ processed: 2, duplicates: 0, deadLettered: 0 });
+  });
+
   for (const [label, msg, reason] of [
     ['invalid JSON', message('{"not": "json"'), /invalid JSON/],
     ['missing field', message({ ...event, eventId: undefined }), /eventId/],

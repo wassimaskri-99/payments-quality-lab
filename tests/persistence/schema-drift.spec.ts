@@ -80,10 +80,10 @@ test.describe('docs/data/schema.md = migrated schema (persistence)', () => {
     expect(constraints.filter(c => !/^(pk|uq|fk|chk)_/.test(c.name))).toEqual([]);
   });
 
-  test('indexes: same names and definitions, named ix_', async ({ database, ledgerDatabase }) => {
+  test('indexes: same names and definitions, named ix_ (uq_ when unique)', async ({ database, ledgerDatabase }) => {
     const { indexes } = await bothCatalogues(database, ledgerDatabase);
     expect(rules('Index')).toEqual([...indexes].sort(byName));
-    expect(indexes.filter(i => !i.name.startsWith('ix_'))).toEqual([]);
+    expect(indexes.filter(i => !i.name.startsWith(i.definition.startsWith('UNIQUE') ? 'uq_' : 'ix_'))).toEqual([]);
   });
 
   test('rights of the role app: the same, table by table', async ({ database, ledgerDatabase }) => {
