@@ -1,6 +1,6 @@
 # ADR 0003 — Mangopay webhooks become Kafka events
 
-Status: accepted (2026-12-17). Amended by [ADR 0008](0008-webhook-outbox.md): the webhook stores the event in an outbox, so Kafka down → `200`, and the dedup is in PostgreSQL.
+Status: accepted (2026-12-17). Amended by [ADR 0008](0008-webhook-outbox.md): with `PERSISTENCE=postgres` the webhook stores the event in an outbox, so Kafka down → `200`, and the dedup is in PostgreSQL. With `PERSISTENCE=memory` this ADR still applies: Kafka down → `503`.
 
 **Context.** Mangopay notifies by `GET ?EventType=&RessourceId=&Date=`, needs a 200 within 2 s, retries otherwise, and only sends the resource id.
 

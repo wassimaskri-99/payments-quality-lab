@@ -32,9 +32,9 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 | --- | --- | --- |
 | domain | `payer/payer.ts`, `payer/value-objects.ts` (`PayerId`, `Email`, `PersonName`), `payin/` (`Payin` and its allowed transitions, `PayinId`, `Money` in cents), `payment-event/payment-event.ts`, `shared/domain-error.ts` | a value that exists is valid; `eventIdOf()` makes duplicates detectable |
 | application | `use-cases/create-payer.ts`, `get-payer.ts`, `receive-provider-notification.ts`, `relay-outbox.ts`; `ports/` (`PaymentProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
-| infrastructure | `mangopay/` (`MangopayClient`: token + retries + correlation header, shared by every Mangopay adapter; gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message, readiness, relay loop), `logging/` (email masking), `persistence/` (memory; `postgres/`: pool, transactions, row mappers, error translation), `idempotency/` (the lease algorithm over a small record store), `metrics/` (no-op until wave 2), `system/` | the outside world behind the ports |
+| infrastructure | `mangopay/` (`MangopayClient`: token + retries + correlation header, shared by every Mangopay adapter; gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message, readiness, relay loop, direct publication in memory mode), `logging/` (email masking), `persistence/` (memory; `postgres/`: pool, transactions, row mappers, error translation), `idempotency/` (the lease algorithm over a small record store), `metrics/` (no-op until wave 2), `system/` | the outside world behind the ports |
 | interface | `http/routes/*`, `http/correlation.ts` (X-Request-Id), `http/presenters/error.presenter.ts` (the only `code -> HTTP status` table), `http/openapi-contract.ts` | request validation from `contracts/payments-api.yaml` |
-| main | `config.ts` + `persistence-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay, purges), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
+| main | `config.ts` + `persistence-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay with PostgreSQL, purges), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
 
 ### ledger-worker
 
@@ -51,7 +51,7 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 | PostgreSQL | row types + one mapper per table | `PayerRow` (snake_case) -> `Payer` ([schema](data/schema.md)) |
 | Kafka | `PaymentEventMessage` (JSON Schema) | dates as ISO strings, key = resourceId |
 
-## From the webhook to the ledger
+## From the webhook to the ledger (`PERSISTENCE=postgres`)
 
 ```
 Mangopay -> GET /hooks/mangopay -> [receipt + event] one transaction -> 200
@@ -61,8 +61,9 @@ Mangopay -> GET /hooks/mangopay -> [receipt + event] one transaction -> 200
                                         [processed event + ledger entry] one statement -> offset committed
 ```
 
-At least once at every arrow, once in the ledger: `processed_events.event_id` is a primary key. Failure by failure:
-[ADR 0008](adr/0008-webhook-outbox.md). The worker does not commit the offset of an event its database could not store:
+At least once at every arrow, once in the ledger: `processed_events.event_id` is a primary key, and a unique index allows
+one credit per pay-in. With `PERSISTENCE=memory` there is no outbox: the webhook publishes on Kafka before its `200`, or
+answers `503`. Failure by failure: [ADR 0008](adr/0008-webhook-outbox.md). The worker does not commit the offset of an event its database could not store:
 Kafka gives it again. An event the database can never accept goes to the DLQ.
 
 ## Enforced, not just written
@@ -78,7 +79,7 @@ Kafka gives it again. An event the database can never accept goes to the DLQ.
 | --- | --- | --- |
 | Unit | `tests/unit` | domain value objects, use cases with fake ports (provider, publisher, metrics, clock, ids), mappers, config, logs, ledger use case, KPI catalogue ↔ code |
 | API / contract | `tests/integration/api`, Postman, Karate | every route and status against the OpenAPI schemas; X-Request-Id; readiness |
-| Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429, timeout, reset; idempotency under concurrency; X-Request-Id sent to Mangopay |
+| Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |
 | Consumer contract | `tests/contract` | Pact: checkout-client ↔ payments-api |
 | Events | `tests/integration/events`, `tests/e2e` | webhook → event (always), Kafka end to end (when `KAFKA_BROKERS` is set) |

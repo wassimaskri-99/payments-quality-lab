@@ -53,7 +53,7 @@ PostgreSQL, keep their data across a restart, stop cleanly) and `npm run db:rest
 
 ## Coverage and mutation testing
 
-- **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI; the same goes for the PostgreSQL code without `PERSISTENCE=postgres`.
+- **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). `scripts/coverage-report.mjs` then builds the report: Playwright and tsx compile the same file differently, and `c8 report` would mix the two. CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI; the same goes for the PostgreSQL code without `PERSISTENCE=postgres`.
 - **Mutation** (`npm run test:mutation`): Stryker mutates `domain/` and `application/` of both services and runs the unit tests against each mutant (`tests/unit/playwright.config.ts`, no server). CI job `mutation` fails under **80 %**; HTML report in `reports/mutation/`.
 
 ## Observability: correlation id, logs, health
@@ -62,8 +62,9 @@ PostgreSQL, keep their data across a restart, stop cleanly) and `npm run db:rest
   in every JSON log line of the request (`requestId`), sent to Mangopay and in the `x-request-id` header of the Kafka
   event ([ADR 0007](docs/adr/0007-correlation-id.md)). Emails are masked in logs (`w***@example.com`); request bodies
   are never logged.
-- `GET /health` = liveness (process up). `GET /ready` = readiness: `503 NOT_READY` when Kafka is configured but does
-  not answer within `KAFKA_PUBLISH_TIMEOUT_MS`, or when the database does not answer or is not migrated.
+- `GET /health` = liveness (process up). `GET /ready` = readiness: `503 NOT_READY` when the database does not answer
+  or is not migrated. Kafka down: still `200` with `PERSISTENCE=postgres` (the outbox absorbs it, watch `outbox_pending`),
+  `503` with `memory`.
 - A storage failure is logged with its SQLSTATE or network code (`details.reason`), never with the values of the row.
 - Metrics: only those of the [KPI catalogue](docs/quality/kpi-catalogue.md) (port `Metrics`; Prometheus in wave 2).
 - Quality rules for every PR: [definition of done](docs/quality/definition-of-done.md). Contracts gate:
@@ -91,7 +92,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
 | `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
 | `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
-| `PERSISTENCE` | both | `memory` | `memory` (lost at each restart) or `postgres` |
+| `PERSISTENCE` | both | `memory` | `memory` (lost at each restart; Kafka down → webhook `503`) or `postgres` (durable outbox; Kafka down → webhook `200`) |
 | `DB_HOST` / `DB_PORT` | both | `127.0.0.1` / `5432` | PostgreSQL server |
 | `DB_NAME` / `DB_USER` | both | API: `payments` / `payments_app` · worker: `ledger` / `ledger_app` | Database and role (DML only) |
 | `DB_PASSWORD` | both | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` and `LEDGER_APP_PASSWORD` |
@@ -172,14 +173,14 @@ database of docker compose. Each test worker gets its own database.
 
 ## Postman / Newman
 
-`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
+`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions, + 5 requests and 5 assertions while Kafka is down when `persistence` is set (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
-- **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). The CI runs it on every push.
+- **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). With the Kafka outage: start the API with `TEST_HOOKS=1`, add `-- --env-var persistence=memory` (or `postgres`, like the API). The CI runs both modes on every push.
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a small Maven project: 16 scenarios: `users.feature` (12: health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 3 unreadable bodies, 404) and `webhook.feature` (4: published then duplicate, 3 invalid notifications). Karate prints one `scenarios:` line per feature, then the total. Same API, same rules as Postman, written in Gherkin like a banking QA team would.
+`tests/karate/` is a small Maven project: 16 scenarios: `users.feature` (12: health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 3 unreadable bodies, 404) and `webhook.feature` (4: published then duplicate, 3 invalid notifications). With `-Dpersistence=memory` or `postgres` (API started with `TEST_HOOKS=1`), `kafka-down.feature` adds the scenario of that mode. Karate prints one `scenarios:` line per feature, then the total. Same API, same rules as Postman, written in Gherkin like a banking QA team would.
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000
@@ -191,8 +192,9 @@ open tests/karate/target/karate-reports/karate-summary.html
 
 - `GET /hooks/mangopay?EventType=&RessourceId=&Date=` (Mangopay's real format; `RessourceId` is their spelling) publishes an event on `payments.events`, key = resource id, value = `contracts/events/payment-event.schema.json`.
 - Mangopay retries until it gets a 200 within 2 s, so duplicates are expected: the same notification (also 5 at once) publishes **one** event.
-- **Transactional outbox** ([ADR 0008](docs/adr/0008-webhook-outbox.md)): the notification and its event are stored in one transaction, then a relay publishes it. Kafka down -> still **200**, published when Kafka is back. Database down -> **503** so Mangopay retries, and the retry is not lost.
-- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. The ledger is append-only: PostgreSQL refuses `UPDATE` and `DELETE` to the worker. Events of one payment keep their order (same key, same partition).
+- **No `200` before the event is safe** ([ADR 0008](docs/adr/0008-webhook-outbox.md)). `PERSISTENCE=memory`: published on Kafka before the answer; Kafka down -> **503 EVENT_BUS_UNAVAILABLE**, Mangopay retries.
+- `PERSISTENCE=postgres`, **transactional outbox**: the notification and its event are stored in one transaction, then a relay publishes it. Kafka down -> still **200**, published when Kafka is back. Database down -> **503** so Mangopay retries, and the retry is not lost.
+- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. A pay-in is credited **once**, even when two different events say it succeeded. The ledger is append-only: PostgreSQL refuses `UPDATE` and `DELETE` to the worker. Events of one payment keep their order (same key, same partition).
 - Without a broker the webhook tests still run (in-memory bus). With `KAFKA_BROKERS` set, the end-to-end Kafka tests run too:
 
 ```bash
