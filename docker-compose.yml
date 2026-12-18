@@ -71,7 +71,7 @@ services:
     profiles: ["kafka"]
 
   pact-broker:
-    image: pactfoundation/pact-broker:latest
+    image: pactfoundation/pact-broker:3.2.0-pactbroker2.124.0
     environment:
       PACT_BROKER_DATABASE_ADAPTER: sqlite
       PACT_BROKER_DATABASE_NAME: /tmp/pact_broker.sqlite
