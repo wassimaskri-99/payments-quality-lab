@@ -1,0 +1,53 @@
+# Sauvegarde et restauration (local)
+
+| Objectif | Cible | Comment |
+|---|---|---|
+| RPO (perte maximale) | 24 h | Service compose `db-backup` : une sauvegarde au démarrage, puis une par jour |
+| RTO (remise en service) | < 15 min | Mesuré par le « restore drill » à chaque CI : quelques secondes sur les données de test |
+
+Pour la production, la cible est différente (PITR, chiffrement) : [ADR 0011](../adr/0011-production-backups.md), non implémenté.
+
+## Ce qui est sauvegardé
+
+- Un fichier par base : `backups/<base>-<date UTC>.dump` (`pg_dump -Fc`, schéma `app`) et son `.sha256`.
+- Rétention : 7 quotidiennes, 4 hebdomadaires, et les 5 dernières `-premigrate` (faites avant chaque migration).
+- **Non sauvegardés** : les rôles et leurs mots de passe. Ils sont recréés par `infra/postgres/init/` à partir de `.env`.
+- Les fichiers contiennent des **emails** : lisibles par leur propriétaire seulement, ignorés par git, jamais envoyés
+  hors de la machine ([données personnelles](personal-data.md)).
+
+## Sauvegarder
+
+```bash
+docker compose --profile db up -d     # PostgreSQL + sauvegarde quotidienne
+npm run db:backup                     # tout de suite, les deux bases
+```
+
+Sous Linux, si ton utilisateur n'a pas l'id 1000 : `BACKUP_UID=$(id -u) BACKUP_GID=$(id -g)` devant `docker compose`,
+et crée le dossier `backups/` avant.
+
+## Restaurer, pas à pas
+
+1. Arrêter l'API, pour que rien ne soit écrit pendant la restauration : `docker compose stop payments-api`.
+2. Choisir le fichier : `ls -t backups/payments-*.dump | head`.
+3. Base perdue : repartir d'un volume vide avec `docker compose --profile db up -d postgres` (les rôles sont recréés).
+4. Restaurer : `npm run db:restore -- payments backups/payments-<date>.dump`.
+   - SHA-256 absent ou faux : refus.
+   - Base qui contient déjà des tables : refus. `--force` **remplace** son contenu ; faire une sauvegarde avant.
+   - Une seule transaction : en cas d'échec, la base reste comme avant.
+5. Redémarrer et vérifier : `docker compose --profile db up -d`, puis `curl -f http://127.0.0.1:3000/ready`.
+
+Les écritures faites après la sauvegarde sont perdues. Un payeur créé entre-temps existe encore chez Mangopay ;
+l'API ne le connaît plus.
+
+## Migration en échec
+
+`npm run db:migrate` sauvegarde d'abord, puis applique toutes les migrations en attente dans une transaction.
+
+1. La migration échoue : rien n'est appliqué, corriger le fichier SQL et relancer.
+2. La migration passe mais elle est mauvaise : `npm run db:migrate:down` annule la dernière.
+3. Le `down` ne suffit pas (données perdues) : restaurer le fichier `-premigrate` affiché, avec `--force`.
+
+## Preuve
+
+`npm run db:restore-drill` (job CI `restore-drill`) : données créées par l'API → sauvegarde → fichier abîmé refusé →
+restauration dans un conteneur neuf → mêmes nombres de lignes, contraintes, index et droits → smoke vert.
