@@ -11,3 +11,4 @@ reports/
 .DS_Store
 tests/karate/target/
 build/
+backups/
