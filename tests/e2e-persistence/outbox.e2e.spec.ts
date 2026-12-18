@@ -1,7 +1,15 @@
-import { adminSettings, appSettings, ledgerAppSettings, sql } from '@support/database';
+import { RelayOutbox } from '@payments-api/application/use-cases/relay-outbox';
+import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
+import { RecordingEventPublisher, KafkaTransport } from '@payments-api/infrastructure/messaging/publishers';
+import { PostgresDatabase } from '@payments-api/infrastructure/persistence/postgres/postgres-database';
+import { PostgresPendingEvents } from '@payments-api/infrastructure/persistence/postgres/postgres-outbox';
+import { PostgresUnitOfWork } from '@payments-api/infrastructure/persistence/postgres/postgres-unit-of-work';
+import { adminSettings, appSettings, ledgerAppSettings, poolSettings, sql } from '@support/database';
 import { hookUrl, newResourceId } from '@support/events';
-import { isolatedPrefix, kafkaClient, messagesOn } from '@support/kafka';
+import { createTopic, isolatedPrefix, kafkaClient, messagesOn } from '@support/kafka';
+import { aContext, anEvent } from '@support/payment-events';
 import { expect, test } from '@support/persistence-test';
+import { RecordingMetrics } from '../unit/payments-api/fakes';
 import { LANE } from '@support/ports';
 import { ApiProcess, WorkerProcess } from '@support/service-process';
 import { TcpProxy } from '@support/tcp-proxy';
@@ -80,6 +88,103 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
     // the ledger would hide a second message: count them on the topic, once the API has nothing left to send
     expect(await api.stop()).toBe(0);
     expect(await messagesOn(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`)).toBe(1);
+  });
+
+  test('PERSISTENCE=memory, Kafka down: the webhook answers 503 and keeps nothing; Kafka back: the retry is published once', async () => {
+    const KAFKA_TOPIC_PREFIX = isolatedPrefix();
+    await createTopic(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`);
+    const kafka = await proxyTo(Number(BROKER.split(':')[1]));
+    const env = { PERSISTENCE: 'memory', KAFKA_BROKERS: `127.0.0.1:${kafka.port}`, KAFKA_TOPIC_PREFIX };
+    const api = await started(new ApiProcess(env));
+    const url = api.url + hookUrl({ EventType: TYPE, RessourceId: newResourceId(), Date: DATE });
+    const call = async (path: string) => {
+      const res = await fetch(path);
+      const { status, code } = (await res.json()) as { status?: string; code?: string };
+      return [res.status, code ?? status];
+    };
+
+    kafka.proxy.down();
+    expect(await call(url)).toEqual([503, 'EVENT_BUS_UNAVAILABLE']);
+    expect(await call(`${api.url}/ready`)).toEqual([503, 'NOT_READY']);
+    await api.stop(); // nothing was accepted: a restart loses nothing
+    await api.start();
+    kafka.proxy.mode = 'up';
+    await expect.poll(() => call(url), { timeout: 20_000 }).toEqual([200, 'published']);
+    expect(await call(url)).toEqual([200, 'duplicate']);
+    expect(await call(`${api.url}/ready`)).toEqual([200, 'ready']);
+    expect(await api.stop()).toBe(0);
+    expect(await messagesOn(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`)).toBe(1);
+  });
+
+  test('KPI: outbox_pending and outbox_oldest_age_seconds rise while Kafka is down, and fall to 0 when it is back', async ({
+    freshDatabase,
+  }) => {
+    const topic = `${isolatedPrefix()}payments.events`;
+    await createTopic(BROKER, topic);
+    const kafka = await proxyTo(Number(BROKER.split(':')[1]));
+    const db = new PostgresDatabase(poolSettings(freshDatabase), () => undefined);
+    const transport = new KafkaTransport({ brokers: [`127.0.0.1:${kafka.port}`], topic, publishTimeoutMs: 1000 });
+    const metrics = new RecordingMetrics();
+    const relay = new RelayOutbox({
+      pendingEvents: new PostgresPendingEvents(db),
+      publisher: new RecordingEventPublisher(transport, topic),
+      metrics,
+      batchSize: 10,
+    });
+    const gauges = () =>
+      ['outbox_pending', 'outbox_oldest_age_seconds'].map(
+        name => metrics.recorded.filter(m => m.name === name).at(-1)!.value,
+      ) as [number, number];
+    const accept = () => new PostgresUnitOfWork(db).run(({ outbox }) => outbox.add(anEvent(), aContext()));
+
+    kafka.proxy.down();
+    await accept();
+    await relay.execute();
+    const [pending, age] = gauges();
+    expect(pending).toBe(1);
+    await accept();
+    await relay.execute();
+    expect(gauges()[0]).toBe(2);
+    expect(gauges()[1]).toBeGreaterThan(age);
+
+    kafka.proxy.mode = 'up';
+    await expect.poll(async () => (await relay.execute()) && gauges(), { timeout: 20_000 }).toEqual([0, 0]);
+    expect(await messagesOn(BROKER, topic)).toBe(2);
+    await transport.close();
+    await db.close();
+  });
+
+  test('two events say the same pay-in succeeded: both are processed, one credit, and one line in the log', async ({
+    freshLedger,
+  }) => {
+    const KAFKA_TOPIC_PREFIX = isolatedPrefix();
+    const topic = `${KAFKA_TOPIC_PREFIX}payments.events`;
+    const worker = await started(
+      new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), KAFKA_BROKERS: BROKER, KAFKA_TOPIC_PREFIX }),
+    );
+    const payin = { payinId: 'pay_0123456789ab', status: 'SUCCEEDED', amount: { value: 2500, currency: 'EUR' } };
+    const producer = kafkaClient(BROKER).producer();
+    await producer.connect();
+    await producer.send({
+      topic,
+      messages: ['a', 'b'].map(id => {
+        const event = anEvent('payin_m_1');
+        const value = JSON.stringify({ ...toMessage(event), eventId: `evt_${id.repeat(24)}`, payin });
+        return { partition: 0, key: 'payin_m_1', value };
+      }),
+    });
+    await producer.disconnect();
+    await expect
+      .poll(async () => (await fetch(`${worker.url}/stats`)).json(), { timeout: 30_000 })
+      .toEqual({ processed: 2, duplicates: 0, deadLettered: 0 });
+    expect(await sql(adminSettings(freshLedger), 'SELECT event_id, payin_id FROM app.ledger_entries')).toEqual([
+      { event_id: `evt_${'a'.repeat(24)}`, payin_id: payin.payinId },
+    ]);
+    expect(await worker.stop()).toBe(0);
+    const lines = worker.output.split('\n').filter(l => l.includes('already credited'));
+    expect(lines.map(l => JSON.parse(l))).toEqual([
+      expect.objectContaining({ level: 'warn', partition: 0, offset: '1' }),
+    ]);
   });
 
   test('API killed in the middle of the relay: no event lost, duplicates absorbed by the ledger, order kept', async ({
