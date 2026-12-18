@@ -26,6 +26,7 @@ mkdir "$work/backups"
 for name in POSTGRES PAYMENTS_MIGRATOR PAYMENTS_APP LEDGER_MIGRATOR LEDGER_APP; do
   echo "${name}_PASSWORD=$(openssl rand -hex 24)"
 done >"$work/env"
+export TEST_HOOKS=1 # Postman and Karate cut the event bus of the API
 export PERSISTENCE=postgres API_KAFKA_BROKERS=redpanda:29092 POSTGRES_PORT=${POSTGRES_PORT:-55432}
 export BACKUP_DIR=$work/backups BACKUP_UID=$(id -u) BACKUP_GID=$(id -g)
 dc() { docker compose -p "$project" --env-file "$work/env" "${files[@]}" --profile kafka --profile db "$@"; }
@@ -56,8 +57,8 @@ ENV_FILE=$work/env PG_CONTAINER=$(dc ps -q postgres) npm run --silent db:migrate
 curl -fsS "$api_url/ready" >/dev/null && echo "ok   payments-api /ready (503 before the migrations)"
 curl -fsS "$worker_url/health" >/dev/null && echo "ok   ledger-worker /health"
 TARGET_URL=$api_url npx playwright test --project=smoke
-npm run --silent test:postman -- --env-var "baseUrl=$api_url"
-npm run --silent test:karate -- "-DbaseUrl=$api_url"
+npm run --silent test:postman -- --env-var "baseUrl=$api_url" --env-var persistence=postgres
+npm run --silent test:karate -- "-DbaseUrl=$api_url" -Dpersistence=postgres
 
 # a row refused by PostgreSQL never reaches the server log
 dc exec -T postgres psql -U postgres -d payments >/dev/null 2>&1 \
