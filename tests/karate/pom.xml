@@ -15,6 +15,8 @@
     <karate.version>1.5.0</karate.version>
     <!-- override with: mvn test -DbaseUrl=http://127.0.0.1:3000 -->
     <baseUrl>http://localhost:3000</baseUrl>
+    <!-- memory or postgres = run kafka-down.feature too, on an API started with TEST_HOOKS=1 -->
+    <persistence/>
   </properties>
 
   <dependencies>
@@ -45,6 +47,7 @@
           <argLine>-Dfile.encoding=UTF-8</argLine>
           <systemPropertyVariables>
             <baseUrl>${baseUrl}</baseUrl>
+            <persistence>${persistence}</persistence>
           </systemPropertyVariables>
         </configuration>
       </plugin>

@@ -4,7 +4,8 @@ Feature: Mangopay webhook (GET ?EventType=&RessourceId=&Date=)
     * url baseUrl
     * def payinId = 'payin_karate_' + java.lang.System.currentTimeMillis()
 
-  Scenario: a notification is published once, Mangopay's retry is acknowledged as duplicate
+  # published = accepted for publication: PostgreSQL has stored the event, or Kafka already has it (memory) - ADR 0008
+  Scenario: a notification is accepted once, Mangopay's retry is acknowledged as duplicate
     Given path 'hooks', 'mangopay'
     And params { EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: '#(payinId)', Date: '1765980000' }
     When method get

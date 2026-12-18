@@ -14,7 +14,7 @@ test.describe('smoke', () => {
     expect(['kafka', 'memory']).toContain(body.eventBus);
   });
 
-  test('ready: the event bus is reachable, and the X-Request-Id sent comes back', async ({ request }) => {
+  test('ready: the service can do its job, and the X-Request-Id sent comes back', async ({ request }) => {
     const requestId = randomUUID();
     const res = await request.get('/ready', { headers: { 'X-Request-Id': requestId } });
     expect(res.status()).toBe(200);

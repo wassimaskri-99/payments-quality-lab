@@ -4,7 +4,8 @@
 |---|---|---|---|
 | `payers` (base `payments`) | prénom, nom, email | Créer et retrouver le payeur chez Mangopay | Tant que le payeur existe |
 | `idempotency_keys.response_body` | prénom, nom, email (réponse de `POST /users`) | Rejouer la même réponse à un client qui réessaie | Jusqu'à `expires_at` (24 h par défaut), puis purge |
-| `backups/*.dump` | copie des deux tables ci-dessus | Restaurer la base | les 7 derniers jours et les 4 dernières semaines **ayant une sauvegarde**, et 5 `-premigrate` : pas de date limite si les sauvegardes s'arrêtent |
+| `payins`, `payin_status_history`, `webhook_receipts`, `outbox`, base `ledger` | aucune directement : identifiants techniques, montants. `payins.payer_id` relie un paiement à son payeur | Payer, suivre les événements | `webhook_receipts` et événements publiés : `WEBHOOK_RETENTION_DAYS` (30 jours) ; les autres : sans limite (pièces comptables) |
+| `backups/*.dump` | copie de toutes les tables ci-dessus | Restaurer la base | les 7 derniers jours et les 4 dernières semaines **ayant une sauvegarde**, et 5 `-premigrate` : pas de date limite si les sauvegardes s'arrêtent |
 | Mangopay (mock dans ce projet) | prénom, nom, email | Utilisateur du fournisseur de paiement | Selon Mangopay |
 
 **Suppression / anonymisation : ticket RGPD à venir.** D'ici là, le rôle de l'API ne peut ni modifier ni supprimer un

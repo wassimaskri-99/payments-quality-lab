@@ -5,6 +5,8 @@ import {
   databaseConfig,
   type IdempotencyConfig,
   idempotencyConfig,
+  type OutboxConfig,
+  outboxConfig,
 } from './persistence-config.js';
 
 export type ProviderMode = 'mock' | 'sandbox';
@@ -19,6 +21,7 @@ export interface AppConfig {
   /** undefined = PERSISTENCE=memory */
   readonly database: DatabaseConfig | undefined;
   readonly idempotency: IdempotencyConfig;
+  readonly outbox: OutboxConfig;
 }
 
 export interface ProviderConfig {
@@ -84,14 +87,17 @@ function kafkaConfig(env: Env): KafkaConfig | undefined {
 
 export function loadConfig(env: Env = process.env): AppConfig {
   const provider = providerConfig(env);
+  const kafka = kafkaConfig(env);
+  const outbox = outboxConfig(env);
   return {
     port: int(env, 'PORT', 3000, 1, 65_535),
     host: env['HOST'] ?? '127.0.0.1',
     logging: env['LOG'] !== 'off',
     testHooks: env['TEST_HOOKS'] === '1',
     provider,
-    kafka: kafkaConfig(env),
-    database: databaseConfig(env),
+    kafka,
+    database: databaseConfig(env, outbox.batchSize * (kafka?.publishTimeoutMs ?? 0)),
     idempotency: idempotencyConfig(env, provider),
+    outbox,
   };
 }
