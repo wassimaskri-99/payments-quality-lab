@@ -3,6 +3,7 @@ import type { RequestContext } from '../dto/request-context.js';
 
 /** Where a use case leaves an event to publish, in the same unit of work as the change it describes. */
 export interface Outbox {
+  /** Several resources in one unit of work: always in the same order (one writer at a time per resource). */
   add(event: PaymentEvent, ctx: RequestContext): Promise<void>;
 }
 

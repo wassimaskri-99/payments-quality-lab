@@ -36,7 +36,7 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /**
  * Kafka transport: acks=all, key = resourceId (order per payment). One `send` = one request at most: the outbox is
- * the retry, a second one inside kafkajs could send an event again after a newer one.
+ * the retry, so kafkajs must not retry too. A request given up while it is sent can still arrive late (ADR 0008).
  */
 export class KafkaTransport implements Transport {
   readonly kind = 'kafka' as const;

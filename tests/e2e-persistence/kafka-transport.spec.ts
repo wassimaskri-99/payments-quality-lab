@@ -8,7 +8,7 @@ import { TcpProxy } from '@support/tcp-proxy';
 
 const BROKER = process.env.KAFKA_BROKERS!.split(',')[0]!;
 
-test('a publication given up (no answer in time) is never sent later, when Kafka answers again', async () => {
+test('a publication given up before it was sent (connection too slow) is never sent later, when Kafka answers again', async () => {
   const topic = `${isolatedPrefix()}payments.events`;
   await createTopic(BROKER, topic);
   const proxy = new TcpProxy(Number(BROKER.split(':')[1]));

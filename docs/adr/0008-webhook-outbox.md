@@ -17,7 +17,7 @@ it twice, and the memory of one process knew the duplicates.
 | Property | How |
 | --- | --- |
 | No lost event | the event is committed with the receipt; a row is marked only after Kafka has acknowledged it |
-| At least once | relay killed before its commit, or acknowledgement of Kafka lost or too late: PostgreSQL frees the rows, they are sent again. One attempt = one request to Kafka (no retry inside kafkajs), and an attempt given up never sends later. `ledger-worker` ignores an `eventId` it already has (primary key) |
+| At least once | relay killed before its commit, or acknowledgement of Kafka lost or too late: PostgreSQL frees the rows, they are sent again. One attempt = one request to Kafka (no retry inside kafkajs), and an attempt given up before it sends never sends. One given up *while* it sends can still arrive late, so a slow Kafka can show an old event again after a newer one: consumers must deduplicate by `eventId`. `ledger-worker` ignores an `eventId` it already has (primary key) |
 | Order per resource | only the oldest pending event of a resource can be taken, Kafka key = resource id. A lock per resource, kept until the commit, makes the order of the outbox the order of the commits |
 | Several instances | `SKIP LOCKED`: two relays never hold the same row |
 | A message Kafka refuses | `attempts` + 1, the least failed go first: it blocks its own resource; the others wait 5 s at most. Logged each time with its `eventId` and `X-Request-Id` |
