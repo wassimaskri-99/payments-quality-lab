@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - uses: actions/setup-java@v4  # WireMock (fault injection) runs on Java
         with:
@@ -34,12 +34,23 @@ jobs:
       - run: npm run lint
       - name: Architecture rules (dependency-cruiser)
         run: npm run lint:arch
-      - run: npx playwright test
+      - name: Contracts (OpenAPI valid, examples match schemas, public API rules)
+        run: npm run lint:contracts
+      - name: Duplication (jscpd, < 3 % of TypeScript)
+        run: npm run lint:dup
+      - name: Full suite on PostgreSQL with coverage (c8, threshold in .c8rc.json)
+        run: npm run test:coverage
         env:
+          PERSISTENCE: postgres # a container started by the tests (Testcontainers)
           PROVIDER_MODE: mock
           PACT_DO_NOT_TRACK: 'true'
           KAFKA_BROKERS: localhost:9092
           KAFKAJS_NO_PARTITIONER_WARNING: '1'
+      - name: API, resilience and contract tests with the in-memory storage
+        run: npx playwright test --project=api --project=resilience --project=events --project=contract-provider
+        env:
+          PERSISTENCE: memory
+          PACT_DO_NOT_TRACK: 'true'
       - name: API tests against the running API (Postman/Newman + Karate)
         run: |
           npm run mock > /tmp/mock.log 2>&1 &
@@ -52,7 +63,12 @@ jobs:
         if: always()
         with:
           name: newman-report
-          path: reports
+          path: reports/newman-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: reports/coverage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,3 +84,54 @@ jobs:
         with:
           name: pact-contract
           path: pacts
+
+  # Mutation testing (Stryker) on domain + application: are the unit tests able to catch a bug?
+  # Separate job: it only needs Node and runs in parallel with api-contract.
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Stryker (fails under 80 %, see stryker.config.mjs)
+        run: npm run test:mutation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: reports/mutation
+
+  # Deliverability: the images build, start healthy as a non-root user, pass the smoke tests against the
+  # compose stack and stop cleanly. Images pinned to exact versions (docker-compose.yml, Dockerfiles).
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v4  # Karate
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: npm ci
+      - name: Build, start, check and stop the compose stack (scripts/check-images.sh)
+        run: scripts/check-images.sh
+
+  # A backup is only worth its restore: data -> backup -> new container -> same rows and constraints -> smoke.
+  restore-drill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Restore drill (scripts/db/restore-drill.sh)
+        run: scripts/db/restore-drill.sh

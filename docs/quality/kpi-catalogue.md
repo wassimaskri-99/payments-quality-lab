@@ -1,0 +1,27 @@
+# Catalogue KPI
+
+Les seules métriques que le code a le droit d'émettre. Le port `Metrics` (`services/payments-api/src/application/ports/metrics.ts`
+et `services/ledger-worker/src/application/ports/ports.ts`) n'accepte que ces noms et ces labels : un test unitaire
+(`tests/unit/kpi-catalogue.spec.ts`) échoue si ce tableau et le code divergent. Implémentation Prometheus : vague 2.
+
+## Règles
+
+- Noms Prometheus en `snake_case`, unité en suffixe (`_seconds`, `_total`), une seule unité par métrique.
+- **Aucun label à forte cardinalité** : chaque label prend ses valeurs dans une liste fermée, écrite ci-dessous et typée
+  dans le port. Interdits comme label : identifiants (payer, pay-in, ressource, événement, `X-Request-Id`), email, URL
+  brute, message d'erreur, montant. L'identifiant de corrélation va dans les **logs**, jamais dans une métrique.
+- Durées en secondes, montants en centimes entiers.
+
+## Métriques
+
+| Métrique | Type | Labels autorisés | Unité | Objectif | Service |
+|---|---|---|---|---|---|
+| `payins_total` | counter | `status` ∈ CREATED, SUCCEEDED, FAILED | pay-ins | Taux de succès SUCCEEDED / (SUCCEEDED + FAILED) ≥ 95 % sur 1 h ; alerte en dessous de 90 % | payments-api |
+| `payin_settlement_seconds` | histogram | `status` ∈ SUCCEEDED, FAILED | secondes (création → statut final) | p95 < 5 s en mode mock ; en sandbox, suivi sans objectif (dépend du payeur) | payments-api |
+| `http_request_duration_seconds` | histogram | `method` ∈ GET, POST ; `route` ∈ gabarits du contrat (`/users/{id}`…) ou unmatched ; `status_class` ∈ 2xx, 4xx, 5xx | secondes | p95 < 300 ms et 5xx < 0,5 % (seuils de PQL-06, mode mock) | payments-api |
+| `provider_attempts_total` | counter | `operation` ∈ token, create_payer, create_payin, get_payin ; `outcome` ∈ success, retryable_failure, final_failure | appels Mangopay | retryable_failure < 5 % des appels ; final_failure < 0,5 % | payments-api |
+| `idempotent_replays_total` | counter | `operation` ∈ create_payer, create_payin | requêtes rejouées | Suivi ; alerte si > 10 % des créations sur 15 min (client qui rejoue en boucle) | payments-api |
+| `webhooks_deduplicated_total` | counter | `event_type` ∈ PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED, OTHER | notifications ignorées | Suivi ; alerte si > 50 % des notifications sur 15 min (Mangopay ne reçoit plus nos 200) | payments-api |
+| `ledger_entries_total` | counter | `outcome` ∈ recorded, duplicate | écritures | `recorded` sur 1 h = `payins_total{status="SUCCEEDED"}` sur 1 h (voir `reconciliation_gap`) | ledger-worker |
+| `dlq_messages_total` | counter | `reason` ∈ invalid_json, schema_violation, key_mismatch | messages | 0 en régime normal ; alerte dès 1 | ledger-worker |
+| `reconciliation_gap` | gauge | `currency` ∈ EUR, USD, GBP | centimes | = 0 (somme des pay-ins SUCCEEDED côté API − somme des écritures du ledger) ; alerte si ≠ 0 pendant plus de 5 min | payments-api (rapprochement, vague 2) |

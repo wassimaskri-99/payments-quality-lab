@@ -7,15 +7,18 @@ const STATUS: Readonly<Record<ApplicationErrorCode, number>> = {
   VALIDATION_ERROR: 400,
   IDEMPOTENCY_KEY_REQUIRED: 400,
   IDEMPOTENCY_KEY_REUSED: 422,
+  IDEMPOTENCY_REQUEST_IN_PROGRESS: 409,
   NOT_FOUND: 404,
+  PAYER_NOT_FOUND: 422,
   PROVIDER_UNAVAILABLE: 502,
   PROVIDER_REJECTED: 502,
   PROVIDER_TIMEOUT: 504,
   EVENT_BUS_UNAVAILABLE: 503,
+  STORAGE_UNAVAILABLE: 503,
 };
 
 export interface ErrorBody {
-  readonly code: ApplicationErrorCode | 'INTERNAL_ERROR';
+  readonly code: ApplicationErrorCode | 'NOT_READY' | 'INTERNAL_ERROR';
   readonly message: string;
 }
 
@@ -23,10 +26,14 @@ export interface ErrorBody {
 export function registerErrorPresenter(app: FastifyInstance): void {
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof ApplicationError) {
-      if (err.details['attempts'] !== undefined) reply.header('Provider-Attempts', String(err.details['attempts']));
+      const { attempts, retryAfterSeconds } = err.details;
+      if (attempts !== undefined) reply.header('Provider-Attempts', String(attempts));
+      if (retryAfterSeconds !== undefined) reply.header('Retry-After', String(retryAfterSeconds));
+      // a dependency failed: the cause (SQLSTATE, attempts) goes to the log, never to the client
+      if (STATUS[err.code] >= 500) req.log.warn({ code: err.code, details: err.details }, 'request failed');
       return reply.code(STATUS[err.code]).send({ code: err.code, message: err.message } satisfies ErrorBody);
     }
-    if (err instanceof DomainError || isValidationError(err)) {
+    if (err instanceof DomainError || isValidationError(err) || isUnreadableBody(err)) {
       return reply.code(400).send({ code: 'VALIDATION_ERROR', message: (err as Error).message } satisfies ErrorBody);
     }
     req.log.error({ err }, 'unexpected error');
@@ -39,3 +46,15 @@ const isValidationError = (err: unknown): boolean =>
   err !== null &&
   'validation' in err &&
   Boolean((err as { validation: unknown }).validation);
+
+/**
+ * Fastify could not read the body (invalid or empty JSON, unsupported Content-Type, body too large): the
+ * caller's mistake, so 400 like any other invalid input, never 500. Fastify's messages for these are fixed
+ * texts that never repeat the body (no personal data in the response or the logs).
+ */
+const isUnreadableBody = (err: unknown): boolean =>
+  typeof err === 'object' &&
+  err !== null &&
+  'code' in err &&
+  typeof (err as { code: unknown }).code === 'string' &&
+  (err as { code: string }).code.startsWith('FST_ERR_CTP_');

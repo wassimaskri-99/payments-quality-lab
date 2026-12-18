@@ -1,0 +1,18 @@
+# Only what the images need is sent to the builder: never secrets, never local artefacts.
+.env
+.env.*
+!.env.example
+.git
+node_modules
+build
+reports
+coverage
+test-results
+playwright-report
+pacts
+.stryker-tmp
+tests
+docs
+apps
+mocks
+backups

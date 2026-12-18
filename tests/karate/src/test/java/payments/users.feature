@@ -24,6 +24,16 @@ Feature: Payers - payments-api (create, idempotency, read, validation)
     And match response.status == 'ok'
     And match response.providerMode == '#? _ == "mock" || _ == "sandbox"'
     And assert responseTime < 500
+    And match karate.response.header('X-Request-Id') == '#uuid'
+
+  Scenario: readiness returns the X-Request-Id sent by the client
+    * def requestId = java.util.UUID.randomUUID() + ''
+    Given path 'ready'
+    And header X-Request-Id = requestId
+    When method get
+    Then status 200
+    And match response == { status: 'ready', eventBus: '#? _ == "kafka" || _ == "memory"' }
+    And match karate.response.header('X-Request-Id') == requestId
 
   Scenario: create a payer, replay the same call, refuse the key with another body, read it back
     * def key = newKey()
@@ -83,6 +93,21 @@ Feature: Payers - payments-api (create, idempotency, read, validation)
       | empty firstName | { firstName: '', lastName: 'A', email: 'a@b.co' }                 |
       | missing email   | { firstName: 'W', lastName: 'A' }                                 |
       | unknown field   | { firstName: 'W', lastName: 'A', email: 'a@b.co', iban: 'FR76' }  |
+
+  Scenario Outline: unreadable body is refused with 400, never 500 - <case>
+    Given path 'users'
+    And header Idempotency-Key = newKey()
+    And header Content-Type = '<contentType>'
+    And request '<body>'
+    When method post
+    Then status 400
+    And match response == { code: 'VALIDATION_ERROR', message: '#string' }
+
+    Examples:
+      | case                     | contentType                       | body               |
+      | malformed JSON           | application/json                  | {"firstName": "W", |
+      | empty JSON body          | application/json                  |                    |
+      | unsupported Content-Type | application/x-www-form-urlencoded | firstName=W        |
 
   Scenario: unknown payer gives 404
     Given path 'users', 'usr_000000000000'

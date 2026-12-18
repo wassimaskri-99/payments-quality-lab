@@ -1,0 +1,21 @@
+{
+  "all": true,
+  "src": ["services"],
+  "include": ["services/*/src/**/*.ts"],
+  "exclude": [
+    "services/payments-api/src/application/ports/event-publisher.ts",
+    "services/payments-api/src/application/ports/idempotency-store.ts",
+    "services/payments-api/src/application/ports/payer-repository.ts",
+    "services/payments-api/src/application/ports/system.ts",
+    "services/payments-api/src/application/dto/*.dto.ts",
+    "services/payments-api/src/infrastructure/mangopay/mangopay.dto.ts",
+    "services/ledger-worker/src/application/ports/ports.ts",
+    "services/payments-api/src/application/dto/request-context.ts",
+    "services/payments-api/src/infrastructure/idempotency/idempotency-records.ts"
+  ],
+  "exclude-after-remap": true,
+  "reporter": ["html", "text-summary", "lcov"],
+  "reports-dir": "reports/coverage",
+  "check-coverage": true,
+  "lines": 90
+}

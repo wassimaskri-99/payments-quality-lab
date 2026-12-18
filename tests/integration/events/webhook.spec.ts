@@ -1,6 +1,8 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { validateAgainst } from '@support/contract';
-import { eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
+import { KAFKA_BROKERS, eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
+import { TOPIC } from '@support/ports';
 
 // Webhook -> event, checked through what payments-api published (works with or without Kafka).
 const DATE = 1765980000; // 2025-12-17T14:00:00Z
@@ -17,6 +19,7 @@ test.describe('Mangopay webhook -> payments.events', () => {
   interface Published {
     key: string;
     topic: string;
+    headers: Record<string, string>;
     value: { type: string; eventId: string } & Record<string, unknown>;
   }
   const published = async (request: APIRequestContext, resourceId: string) =>
@@ -34,7 +37,8 @@ test.describe('Mangopay webhook -> payments.events', () => {
     const events = await published(request, rid);
     expect(events).toHaveLength(1);
     const [event] = events;
-    expect(event!.topic).toBe('payments.events');
+    // with a broker the topic carries the lane prefix (KAFKA_TOPIC_PREFIX); the in-memory bus keeps the plain name
+    expect(event!.topic).toBe(KAFKA_BROKERS ? TOPIC : 'payments.events');
     expect(eventSchemaErrors(event!.value)).toEqual([]);
     expect(event!.value).toMatchObject({
       type: 'PAYIN_NORMAL_SUCCEEDED',
@@ -42,6 +46,17 @@ test.describe('Mangopay webhook -> payments.events', () => {
       occurredAt: '2025-12-17T14:00:00.000Z',
       source: 'mangopay-webhook',
     });
+  });
+
+  test('the published event carries the X-Request-Id of the webhook call in its x-request-id header', async ({
+    request,
+  }) => {
+    const id = randomUUID();
+    const rid = newResourceId();
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+    expect((await request.get(url, { headers: { 'X-Request-Id': id } })).status()).toBe(200);
+    const [event] = await published(request, rid);
+    expect(event!.headers).toEqual({ 'content-type': 'application/json', 'x-request-id': id });
   });
 
   test('Mangopay retries the same notification: second call is acknowledged as duplicate, nothing new published', async ({

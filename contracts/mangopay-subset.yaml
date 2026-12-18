@@ -5,6 +5,15 @@ info:
   description: >
     Hand-written subset of the Mangopay API, used to run a local mock with Prism.
     It only covers the calls payments-api makes. Field names follow Mangopay (PascalCase).
+    Amounts are integer cents, as in the real API. Card data never reaches payments-api: a Card Web PayIn returns a
+    RedirectURL (Mangopay's secure page) and Mangopay sends the payer back to ReturnURL.
+x-webhooks:
+  description: >
+    Mangopay notifies with GET {hook URL}?EventType=...&RessourceId=...&Date=... (unix seconds) and retries until it
+    gets a 200 within 2 s. The notification carries no status and no amount: the receiver must read the resource
+    again (GET /v2.01/{ClientId}/payins/{PayInId}). Served by payments-api at /hooks/mangopay.
+  eventTypes: [PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED]
+  example: /hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=payin_m_01JMOCK0000000000000000001&Date=1765980000
 servers:
   - url: http://127.0.0.1:4010
 paths:
@@ -30,8 +39,8 @@ paths:
                 required: [access_token, token_type, expires_in]
                 properties:
                   access_token: { type: string }
-                  token_type: { type: string }
-                  expires_in: { type: integer }
+                  token_type: { type: string, enum: [Bearer] }
+                  expires_in: { type: integer, minimum: 600, maximum: 3600 }
               example:
                 access_token: mock-token
                 token_type: Bearer
@@ -43,6 +52,14 @@ paths:
         - name: ClientId
           in: path
           required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 16, maxLength: 64 }
+        - name: X-Request-Id
+          in: header
+          required: false
           schema: { type: string }
       requestBody:
         required: true
@@ -74,13 +91,173 @@ paths:
                 UserCategory: PAYER
                 CreationDate: 1765900800
                 Tag: payments-quality-lab
+  /v2.01/{ClientId}/payins/card/web:
+    post:
+      operationId: createCardWebPayIn
+      parameters:
+        - name: ClientId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 16, maxLength: 64 }
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCardWebPayIn'
+      responses:
+        '200':
+          description: Pay-in created, waiting for the payer on RedirectURL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardWebPayIn'
+              example:
+                Id: payin_m_01JMOCK0000000000000000001
+                Status: CREATED
+                AuthorId: user_m_01JMOCK0000000000000000001
+                CreditedWalletId: wallet_m_platform
+                DebitedFunds: { Currency: EUR, Amount: 2500 }
+                Fees: { Currency: EUR, Amount: 0 }
+                ReturnURL: http://localhost:5173/payins/return
+                RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                ExecutionType: WEB
+                PaymentType: CARD
+                Type: PAYIN
+                Nature: REGULAR
+                CreationDate: 1765980000
+  /v2.01/{ClientId}/payins/{PayInId}:
+    get:
+      operationId: getPayIn
+      parameters:
+        - name: ClientId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: PayInId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: >
+            The pay-in as Mangopay knows it. Prism serves the `created` example by default;
+            send `Prefer: example=succeeded` or `example=failed` to get another one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardWebPayIn'
+              examples:
+                created:
+                  value:
+                    Id: payin_m_01JMOCK0000000000000000001
+                    Status: CREATED
+                    AuthorId: user_m_01JMOCK0000000000000000001
+                    CreditedWalletId: wallet_m_platform
+                    DebitedFunds: { Currency: EUR, Amount: 2500 }
+                    Fees: { Currency: EUR, Amount: 0 }
+                    ReturnURL: http://localhost:5173/payins/return
+                    RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                    ExecutionType: WEB
+                    PaymentType: CARD
+                    Type: PAYIN
+                    Nature: REGULAR
+                    CreationDate: 1765980000
+                succeeded:
+                  value:
+                    Id: payin_m_01JMOCK0000000000000000001
+                    Status: SUCCEEDED
+                    ResultCode: '000000'
+                    ResultMessage: Success
+                    AuthorId: user_m_01JMOCK0000000000000000001
+                    CreditedWalletId: wallet_m_platform
+                    DebitedFunds: { Currency: EUR, Amount: 2500 }
+                    Fees: { Currency: EUR, Amount: 0 }
+                    ReturnURL: http://localhost:5173/payins/return
+                    RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                    ExecutionType: WEB
+                    PaymentType: CARD
+                    Type: PAYIN
+                    Nature: REGULAR
+                    CreationDate: 1765980000
+                    ExecutionDate: 1765980060
+                failed:
+                  value:
+                    Id: payin_m_01JMOCK0000000000000000001
+                    Status: FAILED
+                    ResultCode: '101001'
+                    ResultMessage: The user does not complete transaction
+                    AuthorId: user_m_01JMOCK0000000000000000001
+                    CreditedWalletId: wallet_m_platform
+                    DebitedFunds: { Currency: EUR, Amount: 2500 }
+                    Fees: { Currency: EUR, Amount: 0 }
+                    ReturnURL: http://localhost:5173/payins/return
+                    RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                    ExecutionType: WEB
+                    PaymentType: CARD
+                    Type: PAYIN
+                    Nature: REGULAR
+                    CreationDate: 1765980000
 components:
   schemas:
+    Money:
+      type: object
+      required: [Currency, Amount]
+      properties:
+        Currency: { type: string, enum: [EUR, USD, GBP] }
+        Amount: { type: integer, minimum: 0 }
+    CreateCardWebPayIn:
+      type: object
+      required: [AuthorId, CreditedWalletId, DebitedFunds, Fees, ReturnURL, CardType, Culture]
+      properties:
+        AuthorId: { type: string }
+        CreditedWalletId: { type: string }
+        DebitedFunds: { $ref: '#/components/schemas/Money' }
+        Fees: { $ref: '#/components/schemas/Money' }
+        ReturnURL: { type: string, format: uri }
+        CardType: { type: string, enum: [CB_VISA_MASTERCARD] }
+        Culture: { type: string, enum: [EN, FR] }
+        SecureMode: { type: string, enum: [DEFAULT, FORCE, NO_CHOICE] }
+        Tag: { type: string }
+    CardWebPayIn:
+      type: object
+      required: [Id, Status, AuthorId, CreditedWalletId, DebitedFunds, Fees, ReturnURL, RedirectURL, ExecutionType, PaymentType, Type, Nature, CreationDate]
+      properties:
+        Id: { type: string }
+        Status: { type: string, enum: [CREATED, SUCCEEDED, FAILED] }
+        ResultCode: { type: string }
+        ResultMessage: { type: string }
+        AuthorId: { type: string }
+        CreditedWalletId: { type: string }
+        DebitedFunds: { $ref: '#/components/schemas/Money' }
+        Fees: { $ref: '#/components/schemas/Money' }
+        ReturnURL: { type: string }
+        RedirectURL: { type: string }
+        ExecutionType: { type: string, enum: [WEB] }
+        PaymentType: { type: string, enum: [CARD] }
+        Type: { type: string, enum: [PAYIN] }
+        Nature: { type: string, enum: [REGULAR] }
+        CreationDate: { type: integer }
+        ExecutionDate: { type: integer, nullable: true }
+        Tag: { type: string }
     NaturalUser:
       type: object
       required: [Id, FirstName, LastName, Email, PersonType, UserCategory, CreationDate]
       properties:
-        Id: { type: string }
+        # random in the mock (prism -d): two payers never share a Mangopay user
+        Id: { type: string, pattern: '^user_m_[0-9A-Z]{26}$' }
         FirstName: { type: string }
         LastName: { type: string }
         Email: { type: string }

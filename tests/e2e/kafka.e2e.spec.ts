@@ -1,13 +1,14 @@
 import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { Kafka, logLevel } from 'kafkajs';
 import { KAFKA_BROKERS, WORKER, eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
+import { TOPIC } from '@support/ports';
 
 // End to end with a real broker: webhook -> payments-api -> Kafka -> ledger-worker.
 // Runs only when KAFKA_BROKERS is set (CI starts Redpanda; locally: docker compose --profile kafka up).
 test.skip(!KAFKA_BROKERS, 'KAFKA_BROKERS not set: no broker to test against');
 
-const TOPIC = 'payments.events';
-const DLQ = 'payments.events.dlq';
+const DLQ = `${TOPIC}.dlq`;
 const DATE = 1765980000;
 const kafka = () =>
   new Kafka({ clientId: 'e2e-tests', brokers: KAFKA_BROKERS!.split(','), logLevel: logLevel.NOTHING });
@@ -56,6 +57,17 @@ test.describe('Kafka end to end (Redpanda)', () => {
     const [message] = messages;
     expect(eventSchemaErrors(JSON.parse(message!.value))).toEqual([]);
     expect(message!.headers['content-type']).toBe('application/json');
+  });
+
+  test('the Kafka message carries the X-Request-Id of the webhook call in its x-request-id header', async ({
+    request,
+  }) => {
+    const id = randomUUID();
+    const rid = newResourceId();
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: rid, Date: DATE });
+    expect((await request.get(url, { headers: { 'X-Request-Id': id } })).status()).toBe(200);
+    const [message] = await readTopic(TOPIC, k => k === rid, 1);
+    expect(message!.headers['x-request-id']).toBe(id);
   });
 
   test('ledger-worker records the payment once, even when Mangopay sends it twice', async ({ request }) => {

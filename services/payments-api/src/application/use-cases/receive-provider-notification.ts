@@ -1,6 +1,7 @@
 import { eventIdOf, paymentEventFrom } from '../../domain/payment-event/payment-event.js';
 import { ApplicationError } from '../application-error.js';
 import type { NotificationOutcome, ProviderNotificationCommand } from '../dto/notification.dto.js';
+import type { RequestContext } from '../dto/request-context.js';
 import type { PaymentEventPublisher } from '../ports/event-publisher.js';
 import type { Clock } from '../ports/system.js';
 
@@ -18,21 +19,21 @@ export class ReceiveProviderNotification {
     private readonly clock: Clock,
   ) {}
 
-  execute(cmd: ProviderNotificationCommand): Promise<NotificationOutcome> {
+  execute(cmd: ProviderNotificationCommand, ctx: RequestContext): Promise<NotificationOutcome> {
     const eventId = eventIdOf(cmd);
     if (this.published.has(eventId)) return Promise.resolve('duplicate');
     const running = this.inFlight.get(eventId);
     if (running) return running.then(() => 'duplicate');
 
-    const work = this.publish(cmd).finally(() => this.inFlight.delete(eventId));
+    const work = this.publish(cmd, ctx).finally(() => this.inFlight.delete(eventId));
     this.inFlight.set(eventId, work);
     return work;
   }
 
-  private async publish(cmd: ProviderNotificationCommand): Promise<NotificationOutcome> {
+  private async publish(cmd: ProviderNotificationCommand, ctx: RequestContext): Promise<NotificationOutcome> {
     const event = paymentEventFrom(cmd, this.clock.now());
     try {
-      await this.publisher.publish(event);
+      await this.publisher.publish(event, ctx);
     } catch {
       throw new ApplicationError('EVENT_BUS_UNAVAILABLE', 'Event not stored, retry later');
     }
