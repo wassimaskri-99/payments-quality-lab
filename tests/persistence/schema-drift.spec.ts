@@ -71,6 +71,14 @@ test.describe('docs/data/schema.md = migrated schema (persistence)', () => {
     expect(indexes.filter(i => !i.name.startsWith('ix_'))).toEqual([]);
   });
 
+  test('rights of the role app: the same, table by table', async ({ database }) => {
+    const documented = tableUnder('Droits du rôle `payments_app`')
+      .filter(([, rights]) => rights !== 'aucun')
+      .map(([table, rights]) => ({ table, rights: rights!.replaceAll('`', '').split(', ').sort().join(', ') }))
+      .sort((a, b) => a.table!.localeCompare(b.table!));
+    expect(documented).toEqual((await catalogueOf(database)).rights);
+  });
+
   test('the mermaid diagram shows every table and column', async ({ database }) => {
     const { columns } = await catalogueOf(database);
     const expected: Record<string, string[]> = {};

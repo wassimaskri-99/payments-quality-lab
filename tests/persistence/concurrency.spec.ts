@@ -36,8 +36,8 @@ test.describe('Concurrency (persistence)', () => {
   });
 
   test('a pool of 5 serves 20 slow calls: no connection is held while Mangopay works', async ({ database }) => {
-    // a connection held during the work would make calls 6 to 20 fail: 400 ms > the 250 ms wait for the pool
-    const db = new PostgresDatabase(poolSettings(database, { poolMax: 5, connectTimeoutMs: 250 }), () => undefined);
+    // a connection held during the work would make calls 6 to 20 fail: 1500 ms > the 1000 ms wait for the pool
+    const db = new PostgresDatabase(poolSettings(database, { poolMax: 5, connectTimeoutMs: 1000 }), () => undefined);
     const store = new LeasedIdempotencyStore<number>({
       records: new PostgresIdempotencyRecords(db, 201),
       codec: { encode: n => n, decode: Number },
@@ -49,7 +49,7 @@ test.describe('Concurrency (persistence)', () => {
     let mostRunning = 0;
     const slowProvider = async () => {
       mostRunning = Math.max(mostRunning, ++running);
-      await sleep(400);
+      await sleep(1500);
       return running--;
     };
     try {

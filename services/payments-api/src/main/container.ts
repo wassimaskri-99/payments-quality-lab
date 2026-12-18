@@ -6,13 +6,14 @@ import { payerResponseCodec } from '../infrastructure/idempotency/payer-response
 import { MangopayClient } from '../infrastructure/mangopay/mangopay-client.js';
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
+import type { OnStorageProblem } from '../infrastructure/persistence/postgres/postgres-database.js';
 import { randomIds, sleep, systemClock } from '../infrastructure/system/system.js';
 import type { AppConfig } from './config.js';
 import { createStorage } from './storage.js';
 
 /** Composition root: picks the adapters for each port and builds the use cases. */
-export function buildContainer(cfg: AppConfig, onStorageIdleError: (reason: string) => void) {
-  const storage = createStorage(cfg.database, onStorageIdleError);
+export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProblem) {
+  const storage = createStorage(cfg.database, onStorageProblem);
   const { payers } = storage;
   const idempotency = new LeasedIdempotencyStore({
     records: storage.idempotencyRecords,

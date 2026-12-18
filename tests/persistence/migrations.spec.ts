@@ -15,7 +15,13 @@ test.describe('Migrations (persistence)', () => {
       'SELECT count(*)::int AS n FROM app.pgmigrations',
     );
     await migrate(emptyDatabase, 'down', done!.n);
-    expect(await catalogueOf(emptyDatabase)).toEqual({ columns: [], constraints: [], indexes: [], uncommented: [] });
+    expect(await catalogueOf(emptyDatabase)).toEqual({
+      columns: [],
+      constraints: [],
+      indexes: [],
+      rights: [],
+      uncommented: [],
+    });
 
     await migrate(emptyDatabase, 'up');
     expect(await catalogueOf(emptyDatabase)).toEqual(first);

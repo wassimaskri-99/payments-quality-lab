@@ -12,6 +12,10 @@ export interface PostgresSettings {
   readonly queryTimeoutMs: number;
 }
 
+/** Problems that no request reports: for the logs. */
+export type StorageProblem = 'idle database connection lost' | 'storage not ready';
+export type OnStorageProblem = (problem: StorageProblem, reason: string) => void;
+
 /**
  * The connection pool of payments-api: bounded size, bounded waits. Every statement borrows a connection and
  * gives it back at once. Errors leave this class without any value of the row (personal data).
@@ -19,7 +23,10 @@ export interface PostgresSettings {
 export class PostgresDatabase {
   private readonly pool: Pool;
 
-  constructor(settings: PostgresSettings, onIdleError: (reason: string) => void) {
+  constructor(
+    settings: PostgresSettings,
+    private readonly onProblem: OnStorageProblem,
+  ) {
     this.pool = new Pool({
       host: settings.host,
       port: settings.port,
@@ -33,7 +40,7 @@ export class PostgresDatabase {
       application_name: 'payments-api',
     });
     // without a listener, a connection lost while idle would crash the process
-    this.pool.on('error', error => onIdleError(storageFailureReason(error)));
+    this.pool.on('error', error => onProblem('idle database connection lost', storageFailureReason(error)));
   }
 
   async query<R extends QueryResultRow>(sql: string, values: readonly unknown[] = []): Promise<readonly R[]> {
@@ -56,10 +63,11 @@ export class PostgresDatabase {
   /** Ready = the database answers in time and the migrations have been run. */
   async isReady(): Promise<boolean> {
     try {
-      await this.query('SELECT 1 FROM app.payers, app.idempotency_keys LIMIT 0');
+      await this.pool.query('SELECT 1 FROM app.payers, app.idempotency_keys LIMIT 0');
       return true;
-    } catch {
-      return false; // not an error to report: "not ready" is the answer
+    } catch (error) {
+      this.onProblem('storage not ready', storageFailureReason(error));
+      return false;
     }
   }
 

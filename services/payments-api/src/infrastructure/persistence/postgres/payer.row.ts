@@ -1,5 +1,6 @@
 import type { Payer } from '../../../domain/payer/payer.js';
 import { Email, PayerId, PersonName } from '../../../domain/payer/value-objects.js';
+import { restorePayer } from '../stored-payer.js';
 
 /** One row of app.payers, as `pg` returns it. */
 export interface PayerRow {
@@ -23,11 +24,12 @@ export const toPayerValues = (payer: Payer): readonly unknown[] => [
 
 export const PAYER_COLUMNS = 'id, provider_user_id, first_name, last_name, email, created_at';
 
-export const toPayer = (row: PayerRow): Payer => ({
-  id: PayerId.parse(row.id),
-  firstName: PersonName.parse(row.first_name, 'firstName'),
-  lastName: PersonName.parse(row.last_name, 'lastName'),
-  email: Email.parse(row.email),
-  providerUserId: row.provider_user_id,
-  createdAt: row.created_at,
-});
+export const toPayer = (row: PayerRow): Payer =>
+  restorePayer(() => ({
+    id: PayerId.parse(row.id),
+    firstName: PersonName.parse(row.first_name, 'firstName'),
+    lastName: PersonName.parse(row.last_name, 'lastName'),
+    email: Email.parse(row.email),
+    providerUserId: row.provider_user_id,
+    createdAt: row.created_at,
+  }));

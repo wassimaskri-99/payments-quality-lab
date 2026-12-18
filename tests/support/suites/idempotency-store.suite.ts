@@ -199,6 +199,26 @@ export function idempotencyStoreSuite(test: typeof baseTest, adapter: string, re
       expect(await store.run(key, A, async () => 'never')).toEqual({ kind: 'replay', value: 'winner' });
     });
 
+    test('a slow call whose key was taken over then freed asks for a retry, without running the work again', async () => {
+      const { store, clock } = setup();
+      const key = newKey();
+      const provider = pending<string>();
+      const started = pending<undefined>();
+      let runs = 0;
+      const slow = store.run(key, A, () => {
+        started.resolve(undefined);
+        runs++;
+        return provider.promise;
+      });
+      await started.promise;
+      clock.advance(LEASE_MS);
+      await expect(store.run(key, A, () => Promise.reject(new Error('refused')))).rejects.toThrow('refused');
+      provider.resolve('late');
+      expect(await slow).toEqual({ kind: 'in_progress', retryAfterMs: 0 });
+      expect(runs).toBe(1);
+      expect(await store.run(key, A, async () => 'retry')).toEqual({ kind: 'first', value: 'retry' });
+    });
+
     test('a result is replayed until its TTL, then the key is free again', async () => {
       const { store, clock } = setup();
       const key = newKey();

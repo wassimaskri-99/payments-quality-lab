@@ -1,4 +1,12 @@
-import { appSettings, ledgerAppSettings, refusal, sql } from '@support/database';
+import {
+  adminSettings,
+  appSettings,
+  ledgerAppSettings,
+  ledgerMigratorSettings,
+  migratorSettings,
+  refusal,
+  sql,
+} from '@support/database';
 import { expect, test } from '@support/persistence-test';
 
 const INSUFFICIENT_PRIVILEGE = '42501';
@@ -29,8 +37,20 @@ test.describe('Database roles (persistence)', () => {
     ]);
   });
 
-  test('no app role can even connect to the database of the other service', async () => {
-    expect((await refusal(appSettings('ledger'), 'SELECT 1'))?.code).toBe(INSUFFICIENT_PRIVILEGE);
-    expect((await refusal(ledgerAppSettings('payments'), 'SELECT 1'))?.code).toBe(INSUFFICIENT_PRIVILEGE);
+  test('no role, app or migrator, can even connect to the database of the other service', async () => {
+    for (const target of [
+      appSettings('ledger'),
+      migratorSettings('ledger'),
+      ledgerAppSettings('payments'),
+      ledgerMigratorSettings('payments'),
+    ]) {
+      expect((await refusal(target, 'SELECT 1'))?.code, target.user).toBe(INSUFFICIENT_PRIVILEGE);
+    }
+  });
+
+  test('the server never writes the values of a refused row to its own log', async () => {
+    expect(await sql(adminSettings('postgres'), 'SHOW log_error_verbosity')).toEqual([
+      { log_error_verbosity: 'terse' },
+    ]);
   });
 });

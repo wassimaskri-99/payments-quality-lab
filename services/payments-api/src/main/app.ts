@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { startPurge } from '../infrastructure/idempotency/purge-schedule.js';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
+import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
@@ -26,7 +27,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     // `example` is an OpenAPI keyword of the contract, not a validation rule: declared so ajv strict mode accepts it
     ajv: { customOptions: { removeAdditional: false, keywords: ['example'] } },
   });
-  const c = buildContainer(cfg, reason => app.log.warn({ reason }, 'idle database connection lost'));
+  const c = buildContainer(cfg, (problem, reason) => app.log.warn({ reason }, problem));
   const stopPurge = startPurge({
     purge: () => c.idempotency.purgeExpired(),
     intervalMs: cfg.idempotency.purgeIntervalMs,
@@ -35,6 +36,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   });
 
   registerCorrelation(app);
+  registerGracefulClose(app);
   registerErrorPresenter(app);
   healthRoutes(app, {
     providerMode: cfg.provider.mode,

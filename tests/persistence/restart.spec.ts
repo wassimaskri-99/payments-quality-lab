@@ -51,7 +51,20 @@ test.describe('API process and stored data (persistence)', () => {
     expect(await userCalls()).toHaveLength(1);
   });
 
-  test('SIGTERM closes the pool: exit code 0 and no connection left', async ({ freshDatabase }) => {
+  test('SIGTERM during the Mangopay call: the request is answered and stored, then exit 0', async ({
+    freshDatabase,
+  }) => {
+    await faults.slow(900);
+    const running = create(newKey());
+    await expect.poll(async () => (await userCalls()).length).toBe(1);
+    expect(await api.stop('SIGTERM')).toBe(0);
+    expect((await running).status).toBe(201);
+    const db = adminSettings(freshDatabase);
+    expect(await sql(db, 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 1 }]);
+    expect(await sql(db, 'SELECT status FROM app.idempotency_keys')).toEqual([{ status: 'completed' }]);
+  });
+
+  test('SIGTERM with open connections: exit code 0 and no connection left', async ({ freshDatabase }) => {
     await create(newKey());
     const connections = () =>
       sql<{ n: number }>(
@@ -78,14 +91,15 @@ test.describe('API process and stored data (persistence)', () => {
     ]);
 
     await resetWireMock();
-    // the lease of the dead process, long enough for the restart to happen before its end
-    await sql(adminSettings(freshDatabase), "UPDATE app.idempotency_keys SET locked_until = now() + interval '5 s'");
+    // the lease of the dead process: an hour, then over, so the test does not depend on the speed of the restart
+    await sql(adminSettings(freshDatabase), "UPDATE app.idempotency_keys SET locked_until = now() + interval '1 h'");
     await api.start();
     const tooEarly = await create(key);
     expect(tooEarly.status).toBe(409);
     expect(Number(tooEarly.headers.get('retry-after'))).toBeGreaterThan(0);
 
-    await expect.poll(async () => (await create(key)).status, { timeout: 15_000 }).toBe(201);
+    await sql(adminSettings(freshDatabase), 'UPDATE app.idempotency_keys SET locked_until = now()');
+    expect((await create(key)).status).toBe(201);
     expect(await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 1 }]);
   });
 

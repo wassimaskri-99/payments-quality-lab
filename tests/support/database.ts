@@ -26,6 +26,8 @@ export const adminSettings = (database: string) => connection(database, 'postgre
 export const migratorSettings = (database: string) =>
   connection(database, 'payments_migrator', 'PAYMENTS_MIGRATOR_PASSWORD');
 export const appSettings = (database: string) => connection(database, 'payments_app', 'PAYMENTS_APP_PASSWORD');
+export const ledgerMigratorSettings = (database: string) =>
+  connection(database, 'ledger_migrator', 'LEDGER_MIGRATOR_PASSWORD');
 export const ledgerAppSettings = (database: string) => connection(database, 'ledger_app', 'LEDGER_APP_PASSWORD');
 
 /** What PostgresDatabase needs, for the role app. */

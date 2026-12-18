@@ -91,6 +91,12 @@ test.describe('main/config (unit)', () => {
       });
     });
 
+    test('a lease as long as the life of the key is refused (the key would expire while its request runs)', () => {
+      const hour = { IDEMPOTENCY_TTL_HOURS: '1' };
+      expect(loadConfig({ ...hour, IDEMPOTENCY_LEASE_MS: '3599999' }).idempotency.leaseMs).toBe(3_599_999);
+      expect(() => loadConfig({ ...hour, IDEMPOTENCY_LEASE_MS: '3600000' })).toThrow('IDEMPOTENCY_TTL_HOURS');
+    });
+
     test('a lease shorter than the slowest provider call is refused (two calls could run for one key)', () => {
       expect(loadConfig({ IDEMPOTENCY_LEASE_MS: '18600' }).idempotency.leaseMs).toBe(18_600);
       expect(() => loadConfig({ IDEMPOTENCY_LEASE_MS: '18599' })).toThrow(/IDEMPOTENCY_LEASE_MS/);

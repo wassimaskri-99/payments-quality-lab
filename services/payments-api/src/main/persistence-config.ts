@@ -56,9 +56,12 @@ export function providerBudgetMs(p: ProviderTimings): number {
 /** The lease must outlive the slowest provider call, or two calls could run for the same key. */
 export function idempotencyConfig(env: Env, provider: ProviderTimings): IdempotencyConfig {
   const budget = providerBudgetMs(provider);
+  const leaseMs = int(env, 'IDEMPOTENCY_LEASE_MS', budget + LEASE_MARGIN_MS, budget, 24 * HOUR_MS);
+  const ttlMs = int(env, 'IDEMPOTENCY_TTL_HOURS', 24, 1, 720) * HOUR_MS;
+  if (ttlMs <= leaseMs) throw new Error('IDEMPOTENCY_TTL_HOURS must be longer than IDEMPOTENCY_LEASE_MS');
   return {
-    leaseMs: int(env, 'IDEMPOTENCY_LEASE_MS', budget + LEASE_MARGIN_MS, budget, 24 * HOUR_MS),
-    ttlMs: int(env, 'IDEMPOTENCY_TTL_HOURS', 24, 1, 720) * HOUR_MS,
+    leaseMs,
+    ttlMs,
     waitMs: int(env, 'IDEMPOTENCY_WAIT_MS', 10_000, 0, 60_000),
     purgeIntervalMs: int(env, 'IDEMPOTENCY_PURGE_INTERVAL_MS', HOUR_MS, 100, 24 * HOUR_MS),
   };

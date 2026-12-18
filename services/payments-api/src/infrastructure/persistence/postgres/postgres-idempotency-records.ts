@@ -23,7 +23,11 @@ const COMPLETE = `
   SET status = 'completed', response_status = $3, response_body = $4, locked_until = NULL
   WHERE ${HELD}`;
 const RELEASE = `DELETE FROM app.idempotency_keys WHERE ${HELD}`;
-const PURGE = 'DELETE FROM app.idempotency_keys WHERE expires_at <= $1';
+// by batches: after a long stop, one big DELETE could hit the statement timeout at every attempt
+const PURGE_BATCH = 1000;
+const PURGE = `
+  DELETE FROM app.idempotency_keys WHERE key IN
+    (SELECT key FROM app.idempotency_keys WHERE expires_at <= $1 LIMIT ${PURGE_BATCH}) AND expires_at <= $1`;
 
 export class PostgresIdempotencyRecords implements IdempotencyRecords {
   constructor(
@@ -50,7 +54,11 @@ export class PostgresIdempotencyRecords implements IdempotencyRecords {
     await this.db.execute(RELEASE, [r.key, r.lockedUntil]);
   }
 
-  purgeExpired(now: Date): Promise<number> {
-    return this.db.execute(PURGE, [now]);
+  async purgeExpired(now: Date): Promise<number> {
+    let total = 0;
+    for (let deleted = PURGE_BATCH; deleted === PURGE_BATCH; total += deleted) {
+      deleted = await this.db.execute(PURGE, [now]);
+    }
+    return total;
   }
 }
