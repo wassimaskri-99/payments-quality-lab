@@ -627,6 +627,328 @@
       ]
     },
     {
+      "name": "Card pay-ins",
+      "item": [
+        {
+          "name": "P1 Start a payment",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('payinKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('CREATED, with a page to go to and the amount asked', () => {",
+                  "  pm.expect(b.id).to.match(/^pay_[a-z0-9]{12}$/);",
+                  "  pm.expect(b.status).to.eql('CREATED');",
+                  "  pm.expect(b.redirectUrl).to.match(/^https?:/);",
+                  "  pm.expect(b.amount).to.eql({ value: 2500, currency: 'EUR' });",
+                  "});",
+                  "pm.collectionVariables.set('paymentId', b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{userId}}\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P2 Same key = same payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('replayed', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('paymentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{userId}}\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P3 Same key + other amount = 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 IDEMPOTENCY_KEY_REUSED', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REUSED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{userId}}\",\n  \"amount\": {\n    \"value\": 9900,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P4 Read the payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, still CREATED', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('CREATED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "P5 Unknown payer = 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 PAYER_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('PAYER_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"usr_000000000000\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P6 Amount of 0 = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{userId}}\",\n  \"amount\": {\n    \"value\": 0,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P7 Unknown payment = 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins/pay_000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins",
+                "pay_000000000000"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Mangopay webhook",
       "item": [
         {
@@ -1043,6 +1365,14 @@
     },
     {
       "key": "requestId",
+      "value": ""
+    },
+    {
+      "key": "payinKey",
+      "value": ""
+    },
+    {
+      "key": "paymentId",
       "value": ""
     }
   ]

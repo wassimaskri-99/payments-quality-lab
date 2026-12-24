@@ -15,6 +15,27 @@ export interface User {
   createdAt: string;
 }
 
+export interface Money {
+  /** Integer cents. */
+  value: number;
+  currency: 'EUR' | 'USD' | 'GBP';
+}
+
+export interface CreatePayinInput {
+  payerId: string;
+  amount: Money;
+  returnUrl: string;
+}
+
+export interface Payin extends CreatePayinInput {
+  id: string;
+  status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
+  /** Mangopay ResultCode, only when the status is FAILED. */
+  failureCode?: string;
+  /** Where the payer enters the card. */
+  redirectUrl: string;
+}
+
 export class PaymentsApiError extends Error {
   constructor(
     readonly status: number,
@@ -64,14 +85,27 @@ export class PaymentsClient {
 
   /** Creates a payer. The same idempotencyKey must be reused when the call is retried. */
   createUser(input: CreateUserInput, idempotencyKey: string): Promise<User> {
-    return this.send<User>('/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify(input),
-    });
+    return this.create('/users', input, idempotencyKey);
   }
 
   getUser(id: string): Promise<User> {
     return this.send<User>(`/users/${encodeURIComponent(id)}`, { method: 'GET' });
+  }
+
+  /** Starts a card payment. Same rule for the key as createUser. */
+  createPayin(input: CreatePayinInput, idempotencyKey: string): Promise<Payin> {
+    return this.create('/payins', input, idempotencyKey);
+  }
+
+  getPayin(id: string): Promise<Payin> {
+    return this.send<Payin>(`/payins/${encodeURIComponent(id)}`, { method: 'GET' });
+  }
+
+  private create<T>(path: string, input: object, idempotencyKey: string): Promise<T> {
+    return this.send<T>(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(input),
+    });
   }
 }
