@@ -8,6 +8,7 @@ const BASE = {
   workerExtra: 3410,
   prism: 4010,
   wiremock: 4020,
+  mangopay: 4030, // the mock that remembers pay-ins (mocks/mangopay), for the front-end
   front: 5173,
   postgres: 5440, // not 5432: docker compose, or a PostgreSQL installed on the machine
   postgresControl: 5441,
@@ -36,6 +37,7 @@ export function laneFrom(env: Readonly<Record<string, string | undefined>>): Lan
     workerExtra: BASE.workerExtra + offset,
     prism: BASE.prism + offset,
     wiremock: BASE.wiremock + offset,
+    mangopay: BASE.mangopay + offset,
     front: BASE.front + offset,
     postgres: BASE.postgres + offset,
     postgresControl: BASE.postgresControl + offset,

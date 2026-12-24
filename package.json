@@ -5,7 +5,7 @@
   "description": "QA portfolio: payments API on top of Mangopay (mock or sandbox) - OpenAPI, Pact, Kafka, resilience, Python, k6/JMeter",
   "scripts": {
     "api": "tsx services/payments-api/src/main/server.ts",
-    "format": "prettier --write \"services/**/*.ts\" \"tests/**/*.ts\" \"apps/*/src/**/*.{ts,html,css}\" \"apps/*/*.mjs\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
+    "format": "prettier --write \"services/**/*.ts\" \"tests/**/*.ts\" \"mocks/**/*.ts\" \"apps/*/src/**/*.{ts,html,css}\" \"apps/*/*.mjs\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
     "front": "scripts/front.sh",
     "lint": "eslint . && prettier --check \"services/**/*.ts\" \"tests/**/*.ts\" \"apps/*/src/**/*.{ts,html,css}\" \"apps/*/*.mjs\" \"*.{ts,mjs}\" tsconfig.json \"contracts/**/*.json\"",
     "lint:arch": "depcruise services apps/checkout-web/src --config .dependency-cruiser.cjs",
