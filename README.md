@@ -175,11 +175,14 @@ database of docker compose. Each test worker gets its own database.
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a small Maven project: 16 scenarios: `users.feature` (12: health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 3 unreadable bodies, 404) and `webhook.feature` (4: published then duplicate, 3 invalid notifications). Karate prints one `scenarios:` line per feature, then the total. Same API, same rules as Postman, written in Gherkin like a banking QA team would.
+`tests/karate/` is a Maven project that covers the whole API from A to Z: 82 scenarios by default (health, correlation, payers, validation, unreadable bodies, idempotency, webhook), 11 `@resilience` scenarios (Mangopay faults through WireMock) and 3 `@kafka` scenarios (webhook -> Kafka -> ledger). Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](tests/karate/README.md).
 
 ```bash
-# needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000
-npm run test:karate                 # or: mvn -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
+# needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); the script starts and stops what it needs
+npm run test:karate                 # API + Prism mock (PERSISTENCE=postgres for a real database)
+npm run test:karate:resilience      # + WireMock fault injection
+npm run test:karate:kafka           # + ledger-worker on a broker (KAFKA_BROKERS, default localhost:9092)
+mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # against an API already running
 open tests/karate/target/karate-reports/karate-summary.html
 ```
 

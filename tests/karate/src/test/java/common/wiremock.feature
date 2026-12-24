@@ -64,10 +64,11 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
     * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { fault: 'CONNECTION_RESET_BY_PEER' } } }
 
   @userCalls
-  Scenario: calls that reached Mangopay, returned as `calls` and their distinct Idempotency-Keys as `keys`
+  Scenario: calls that reached Mangopay, returned as `calls` (headers only) and their distinct Idempotency-Keys as `keys`
     Given path '__admin', 'requests', 'find'
     And request onUsers
     When method post
     Then status 200
-    * def calls = response.requests
+    # the bodies carry the payer's email: only the headers are kept, so a failure message shows no personal data
+    * def calls = karate.map(response.requests, function(r){ return { headers: r.headers } })
     * def keys = karate.distinct(karate.map(calls, function(c){ return c.headers['Idempotency-Key'] }))

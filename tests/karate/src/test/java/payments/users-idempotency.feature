@@ -45,8 +45,7 @@ Feature: Payers — idempotency of POST /users (Idempotency-Key)
 
   Scenario: 5 identical calls at the same time create one payer
     * def key = data.key()
-    * def concurrent = read('classpath:common/concurrent.js')
-    * def results = concurrent({ url: baseUrl + '/users', headers: { 'Idempotency-Key': key }, body: data.payer(), times: 5 })
+    * def results = concurrent.post(baseUrl + '/users', { 'Idempotency-Key': key }, data.payer(), 5)
     * match each results contains { status: 201 }
     * def ids = karate.distinct(karate.map(results, function(r){ return r.body.id }))
     * match ids == '#[1]'

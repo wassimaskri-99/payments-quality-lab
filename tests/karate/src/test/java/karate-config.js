@@ -24,7 +24,7 @@ function fn() {
   karate.configure('connectTimeout', 5000);
   karate.configure('readTimeout', 10000);
   // emails are personal data: masked in the logs and in the HTML reports kept as CI artifacts
-  karate.configure('logModifier', Java.type('payments.MaskingLogModifier').INSTANCE);
+  karate.configure('logModifier', Java.type('support.MaskingLogModifier').INSTANCE);
   karate.log('karate.env =', config.env, '| baseUrl =', config.baseUrl);
   return config;
 }

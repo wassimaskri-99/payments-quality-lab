@@ -38,8 +38,7 @@ Feature: Resilience — what really reaches Mangopay (idempotency and correlatio
     * match callsToMangopay().calls == '#[0]'
 
   Scenario: 5 concurrent calls with the same key reach Mangopay once
-    * def concurrent = read('classpath:common/concurrent.js')
-    * def results = concurrent({ url: baseUrl + '/users', headers: { 'Idempotency-Key': data.key() }, body: data.payer(), times: 5 })
+    * def results = concurrent.post(baseUrl + '/users', { 'Idempotency-Key': data.key() }, data.payer(), 5)
     * match each results contains { status: 201 }
     * match callsToMangopay().calls == '#[1]'
 

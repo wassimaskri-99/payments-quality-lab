@@ -11,8 +11,8 @@ Feature: Resilience — Mangopay down, slow, refusing or rate limiting (faults i
     * call read('classpath:common/wiremock.feature@reset')
     * def createPayer =
       """
-      function(key) {
-        return karate.call('classpath:resilience/post-payer.feature', { key: key || data.key() });
+      function(key, payer) {
+        return karate.call('classpath:common/post-payer.feature', { key: key || data.key(), payer: payer || data.payer() });
       }
       """
     * def callsToMangopay = function(){ return karate.call('classpath:common/wiremock.feature@userCalls') }
@@ -68,9 +68,10 @@ Feature: Resilience — Mangopay down, slow, refusing or rate limiting (faults i
 
   Scenario: a failed call is not cached — the same key works once Mangopay is back
     * def key = data.key()
+    * def payer = data.payer()
     * call read('classpath:common/wiremock.feature@always') { status: 503 }
-    * match createPayer(key).responseStatus == 502
+    * match createPayer(key, payer).responseStatus == 502
     * call read('classpath:common/wiremock.feature@reset')
-    * def retry = createPayer(key)
+    * def retry = createPayer(key, payer)
     * match retry.responseStatus == 201
     * match data.headerOf(retry, 'Idempotent-Replayed') == 'false'

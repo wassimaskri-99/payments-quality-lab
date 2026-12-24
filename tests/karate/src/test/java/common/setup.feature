@@ -1,9 +1,11 @@
 @ignore
-Feature: Shared setup — test data helpers and the response schemas read from the OpenAPI contracts
+Feature: Shared setup — test data, concurrent calls and the response schemas read from the OpenAPI contracts
 
-  # Called once per feature from its Background (callonce): every scenario gets `data`, `contract`, `ledgerContract`.
+  # Called once per feature from its Background (callonce). The helpers are Java objects (package support):
+  # unlike JavaScript closures, they keep their state when Karate passes them from one feature to another.
   Scenario:
-    * def data = call read('classpath:common/data.js')
-    * def toContract = read('classpath:common/contract.js')
-    * def contract = toContract(read('file:' + contractsDir + '/payments-api.yaml'))
-    * def ledgerContract = toContract(read('file:' + contractsDir + '/ledger-view.yaml'))
+    * def data = Java.type('support.TestData').INSTANCE
+    * def concurrent = Java.type('support.ConcurrentRequests').INSTANCE
+    * def Contract = Java.type('support.Contract')
+    * def contract = Contract.load(contractsDir + '/payments-api.yaml')
+    * def ledgerContract = Contract.load(contractsDir + '/ledger-view.yaml')

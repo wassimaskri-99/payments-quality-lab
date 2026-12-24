@@ -1,4 +1,4 @@
-package payments;
+package support;
 
 import com.intuit.karate.http.HttpLogModifier;
 import java.util.regex.Pattern;

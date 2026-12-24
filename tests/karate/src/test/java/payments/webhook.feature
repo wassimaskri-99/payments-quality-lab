@@ -50,7 +50,7 @@ Feature: Mangopay webhook — GET /hooks/mangopay?EventType=&RessourceId=&Date=
     Examples:
       | case                     | eventType              | rid                                               | date        |
       | 3-character EventType    | ABC                    | data.resourceId()                                 | 1766000000  |
-      | 128-character resource   | PAYIN_NORMAL_SUCCEEDED | (data.resourceId() + data.repeat("x", 128)).substring(0, 128) | 1766000000 |
+      | 128-character resource   | PAYIN_NORMAL_SUCCEEDED | data.resourceIdOfLength(128) | 1766000000 |
       | 9-digit Date             | PAYIN_NORMAL_SUCCEEDED | data.resourceId()                                 | 999999999   |
       | 11-digit Date            | PAYIN_NORMAL_SUCCEEDED | data.resourceId()                                 | 17660000000 |
 
