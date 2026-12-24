@@ -1,0 +1,54 @@
+import { defineConfig } from '@playwright/test';
+import { LANE } from '../support/ports';
+
+// The checkout front-end in a real browser, on the real chain: Angular -> /api -> payments-api -> WireMock -> Prism.
+// Separate from the main configuration: it needs the packages of apps/checkout-web (npm ci --prefix apps/checkout-web).
+const lanePorts = { PRISM_PORT: String(LANE.prism), WIREMOCK_PORT: String(LANE.wiremock) };
+const api = `http://127.0.0.1:${LANE.api}`;
+const front = `http://127.0.0.1:${LANE.front}`;
+
+export default defineConfig({
+  testDir: '.',
+  outputDir: '../../test-results/front',
+  workers: 1, // the tests share the WireMock instance
+  reporter: [['list'], ['html', { open: 'never', outputFolder: '../../playwright-report/front' }]],
+  use: { baseURL: front, locale: 'fr-FR', trace: 'retain-on-failure' },
+  projects: [
+    { name: 'desktop', use: { browserName: 'chromium', viewport: { width: 1280, height: 800 } } },
+    { name: 'mobile', use: { browserName: 'chromium', viewport: { width: 360, height: 740 }, colorScheme: 'dark' } },
+  ],
+  webServer: [
+    { command: 'npm run mock', cwd: '../..', port: LANE.prism, reuseExistingServer: true, env: lanePorts },
+    {
+      command: 'npm run wiremock',
+      cwd: '../..',
+      url: `http://127.0.0.1:${LANE.wiremock}/__admin/mappings`,
+      reuseExistingServer: true,
+      timeout: 90_000,
+      env: lanePorts,
+    },
+    {
+      command: 'node --import tsx services/payments-api/src/main/server.ts',
+      cwd: '../..',
+      url: `${api}/health`,
+      reuseExistingServer: true,
+      env: {
+        PORT: String(LANE.api),
+        LOG: 'off',
+        MANGOPAY_BASE_URL: `http://127.0.0.1:${LANE.wiremock}`,
+        PROVIDER_TIMEOUT_MS: '800',
+        PROVIDER_BACKOFF_MS: '50',
+        IDEMPOTENCY_WAIT_MS: '300', // a second identical call gets 409 while a slow one runs
+        PERSISTENCE: 'memory',
+      },
+    },
+    {
+      command: `npm start -- --port ${LANE.front}`,
+      cwd: '../../apps/checkout-web',
+      url: front,
+      reuseExistingServer: true,
+      timeout: 120_000,
+      env: { PAYMENTS_API_URL: api, NG_CLI_ANALYTICS: 'false' },
+    },
+  ],
+});

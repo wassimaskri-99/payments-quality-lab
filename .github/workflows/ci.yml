@@ -114,6 +114,33 @@ jobs:
           name: mutation-report
           path: reports/mutation
 
+  # Checkout front-end: unit tests, production build, then a real browser on the real chain (accessibility included).
+  front:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/checkout-web/package-lock.json
+      - uses: actions/setup-java@v4  # WireMock
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm ci --prefix apps/checkout-web
+      - run: npm run build --prefix apps/checkout-web
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:front
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: front-report
+          path: playwright-report/front
+
   # Deliverability: the images build, start healthy as a non-root user, pass the smoke tests against the
   # compose stack and stop cleanly. Images pinned to exact versions (docker-compose.yml, Dockerfiles).
   images:
