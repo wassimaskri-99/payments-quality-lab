@@ -29,9 +29,23 @@ describe('checkDraft', () => {
     });
   });
 
-  it.each(['zoe', 'zoe@', '@example.com', 'zoe@example', 'zoe l@example.com'])('refuses the email "%s"', email => {
+  it.each([
+    'zoe',
+    'zoe@',
+    '@example.com',
+    'zoe@example',
+    'zoe l@example.com',
+    'a@@b.co',
+    'a@b..co',
+    '.a@b.co',
+    'zoé@example.com',
+  ])('refuses the email "%s"', email => {
     expect(problemsOf({ email })).toEqual({ email: 'invalid' });
   });
+});
+
+it.each(['alex.smith+shop@example.co.uk', "o'connor@example.com", 'a@b.co'])('accepts the email "%s"', email => {
+  expect(problemsOf({ email })).toEqual({});
 });
 
 describe('sameDraft', () => {

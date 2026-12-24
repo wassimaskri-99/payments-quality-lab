@@ -16,7 +16,7 @@ const FIELD: Readonly<Record<PayerField, Readonly<Record<FieldProblem, string>>>
   email: {
     missing: 'Indiquez votre adresse e-mail.',
     tooLong: "L'adresse e-mail ne peut pas dépasser 254 caractères.",
-    invalid: 'Cette adresse est incomplète. Exemple : nom@exemple.fr',
+    invalid: "Cette adresse n'est pas valide. Exemple : nom@exemple.fr",
   },
 };
 

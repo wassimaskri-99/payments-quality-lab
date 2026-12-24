@@ -9,6 +9,8 @@ const KIND_OF_CODE: Readonly<Record<string, FailureKind>> = {
   NOT_FOUND: 'notFound',
   IDEMPOTENCY_KEY_REUSED: 'keyReused',
   IDEMPOTENCY_REQUEST_IN_PROGRESS: 'busy',
+  // even with a 201: the payer may exist, and only the same request again can tell
+  UNREADABLE_ANSWER: 'unavailable',
 };
 
 /** Adapter: payments-api through checkout-client, whose calls are verified against the API by Pact. */

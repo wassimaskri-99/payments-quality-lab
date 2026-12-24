@@ -13,7 +13,10 @@ export type DraftCheck =
 
 const MAX_NAME = 100;
 const MAX_EMAIL = 254;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// the format "email" of the contract, as the API checks it: words separated by single dots, then a domain name
+const WORD = "[a-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const LABEL = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
+const EMAIL = new RegExp(`^${WORD}(?:\\.${WORD})*@(?:${LABEL}\\.)+${LABEL}$`, 'i');
 
 function nameProblem(value: string): FieldProblem | undefined {
   if (value === '') return 'missing';

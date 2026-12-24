@@ -96,6 +96,10 @@ input[aria-invalid] {
   outline-offset: 2px;
 }
 
+main:focus {
+  outline: none;
+}
+
 button {
   min-height: 2.875rem;
   padding: 0.5rem 1.25rem;

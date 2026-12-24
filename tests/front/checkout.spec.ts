@@ -52,6 +52,7 @@ test('registers a payer, and finds it again after a reload', async ({ page, chec
   await expect(checkout.heading(REGISTERED)).toBeVisible();
   await expect(page).toHaveURL(/\/payeurs\/usr_[a-z0-9]{12}$/);
   await expect(page.getByText(payer.email)).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused(); // a screen reader reads the new page
   await checkout.expectAccessible();
 
   await page.reload();
@@ -66,7 +67,7 @@ test('talks to the API only when it has to: nothing on opening, nothing for a fo
   await checkout.fill({ firstName: '', lastName: 'Smith', email: 'alex@' });
   await checkout.submit();
   await expect(page.getByText('Indiquez votre prénom.')).toBeVisible();
-  await expect(page.getByText('Cette adresse est incomplète.')).toBeVisible();
+  await expect(page.getByText("Cette adresse n'est pas valide.")).toBeVisible();
   await expect(page.getByLabel('Prénom')).toBeFocused();
   await checkout.expectAccessible();
   expect(checkout.calls).toEqual([]);
@@ -81,6 +82,7 @@ test('a double click sends one request', async ({ page, checkout }) => {
   await faults.slow(300);
   await checkout.fill(aPayer());
   await page.getByRole('button', { name: 'Continuer' }).dblclick();
+  await expect(page.getByLabel('Prénom')).not.toBeEditable(); // what is sent is what is shown
   await expect(checkout.heading(REGISTERED)).toBeVisible();
   expect(checkout.calls.filter(call => call.startsWith('POST'))).toHaveLength(1);
 });

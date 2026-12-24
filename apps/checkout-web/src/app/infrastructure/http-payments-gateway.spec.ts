@@ -53,6 +53,11 @@ describe('HttpPaymentsGateway', () => {
     await expect(gateway.find('usr_0123456789ab')).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
+  it('a success that cannot be read is "unavailable": the payer may exist, so the same request must be sent again', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 201 }));
+    await expect(gateway.register(draft, 'a-key')).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
   it('no answer at all is "unreachable"', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(gateway.find('usr_0123456789ab')).rejects.toMatchObject({ kind: 'unreachable' });
