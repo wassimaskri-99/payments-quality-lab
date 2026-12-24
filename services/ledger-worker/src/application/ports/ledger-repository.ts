@@ -10,6 +10,11 @@ export interface ProcessedEvent {
   readonly offset: string;
 }
 
+/** What the ledger tells of an event: with the amount it booked, when it booked one. */
+export interface RecordedEvent extends ProcessedEvent {
+  readonly amount?: { readonly value: number; readonly currency: string };
+}
+
 /**
  * `duplicate`: this eventId is already stored, nothing written. `already-credited`: the event is stored, but another
  * event had already credited the same pay-in, so no entry is written.
@@ -24,7 +29,7 @@ export interface LedgerRepository {
    */
   record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome>;
   /** The latest events (MAX_LISTED at most), oldest first. */
-  list(resourceId?: string): Promise<readonly ProcessedEvent[]>;
+  list(resourceId?: string): Promise<readonly RecordedEvent[]>;
 }
 
 export const MAX_LISTED = 1000;

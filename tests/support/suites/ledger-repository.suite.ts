@@ -36,6 +36,12 @@ export function ledgerRepositorySuite(
       expect(await entriesOf(event.eventId)).toEqual([]);
     });
 
+    test('an event that made a credit is listed with its amount', async () => {
+      const event = aProcessedEvent();
+      await ledger().record(event, aCredit(event.eventId));
+      expect(await ledger().list(event.resourceId)).toEqual([{ ...event, amount: { value: 2500, currency: 'EUR' } }]);
+    });
+
     test('an event with a credit is stored with its entry', async () => {
       const event = aProcessedEvent();
       const credit = aCredit(event.eventId);
@@ -60,8 +66,8 @@ export function ledgerRepositorySuite(
         ledger().record(b, { ...credit, eventId: b.eventId }),
       ]);
       expect([...outcomes].sort()).toEqual(['already-credited', 'recorded']);
-      expect(await ledger().list(a.resourceId)).toEqual([a]);
-      expect(await ledger().list(b.resourceId)).toEqual([b]);
+      expect(await ledger().list(a.resourceId)).toMatchObject([a]);
+      expect(await ledger().list(b.resourceId)).toMatchObject([b]);
       expect([...(await entriesOf(a.eventId)), ...(await entriesOf(b.eventId))]).toHaveLength(1);
       // read again by Kafka: duplicates, still one credit
       expect(await ledger().record(b, { ...credit, eventId: b.eventId })).toBe('duplicate');

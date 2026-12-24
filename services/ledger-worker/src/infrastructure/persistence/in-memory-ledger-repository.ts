@@ -2,6 +2,7 @@ import {
   type LedgerRepository,
   MAX_LISTED,
   type ProcessedEvent,
+  type RecordedEvent,
   type RecordOutcome,
 } from '../../application/ports/ledger-repository.js';
 import type { LedgerEntry } from '../../domain/ledger.js';
@@ -23,8 +24,13 @@ export class InMemoryLedgerRepository implements LedgerRepository {
     return this.entries.some(e => e.payinId === payinId && e.direction === 'credit');
   }
 
-  list(resourceId?: string): Promise<readonly ProcessedEvent[]> {
+  list(resourceId?: string): Promise<readonly RecordedEvent[]> {
     const events = [...this.events.values()].filter(e => resourceId === undefined || e.resourceId === resourceId);
-    return Promise.resolve(events.slice(-MAX_LISTED));
+    return Promise.resolve(events.slice(-MAX_LISTED).map(event => this.withAmount(event)));
+  }
+
+  private withAmount(event: ProcessedEvent): RecordedEvent {
+    const entry = this.entries.find(e => e.eventId === event.eventId);
+    return entry ? { ...event, amount: { value: entry.amountCents, currency: entry.currency } } : event;
   }
 }

@@ -4,6 +4,7 @@ import {
   type LedgerRepository,
   MAX_LISTED,
   type ProcessedEvent,
+  type RecordedEvent,
   type RecordOutcome,
 } from '../../../application/ports/ledger-repository.js';
 import type { LedgerEntry } from '../../../domain/ledger.js';
@@ -19,6 +20,8 @@ interface ProcessedEventRow {
   readonly occurred_at: Date;
   readonly partition: number;
   readonly offset: string; // bigint
+  readonly amount_cents: string | null; // bigint, at most 1 000 000
+  readonly currency: string | null;
 }
 
 // One statement, so event and entry are written together or not at all. Nothing for a duplicate. A second credit of the
@@ -37,10 +40,10 @@ const RECORD = `
   )
   SELECT (SELECT count(*)::int FROM recorded) AS events, (SELECT count(*)::int FROM entry) AS entries`;
 const LIST = `
-  SELECT event_id, type, resource_id, occurred_at, partition, "offset" FROM (
+  SELECT event_id, type, resource_id, occurred_at, partition, "offset", amount_cents, currency FROM (
     SELECT * FROM app.processed_events WHERE $1::text IS NULL OR resource_id = $1
     ORDER BY processed_at DESC LIMIT ${MAX_LISTED}
-  ) AS latest ORDER BY processed_at`;
+  ) AS latest LEFT JOIN app.ledger_entries USING (event_id) ORDER BY processed_at`;
 
 // SQLSTATE classes that no retry can fix: 22 data exception, 23 constraint violation
 const PERMANENT = /^(22|23)/;
@@ -59,13 +62,16 @@ function ledgerError(error: unknown): Error {
     : new Error(`ledger storage unavailable (${code})`);
 }
 
-const toProcessedEvent = (row: ProcessedEventRow): ProcessedEvent => ({
+const toRecordedEvent = (row: ProcessedEventRow): RecordedEvent => ({
   eventId: row.event_id,
   type: row.type,
   resourceId: row.resource_id,
   occurredAt: row.occurred_at,
   partition: row.partition,
   offset: row.offset,
+  ...(row.amount_cents === null || row.currency === null
+    ? {}
+    : { amount: { value: Number(row.amount_cents), currency: row.currency } }),
 });
 
 export class PostgresLedgerRepository implements LedgerRepository {
@@ -93,8 +99,8 @@ export class PostgresLedgerRepository implements LedgerRepository {
     return entry && written.entries === 0 ? 'already-credited' : 'recorded';
   }
 
-  async list(resourceId?: string): Promise<readonly ProcessedEvent[]> {
-    return (await this.query<ProcessedEventRow>(LIST, [resourceId])).map(toProcessedEvent);
+  async list(resourceId?: string): Promise<readonly RecordedEvent[]> {
+    return (await this.query<ProcessedEventRow>(LIST, [resourceId])).map(toRecordedEvent);
   }
 
   close(): Promise<void> {
