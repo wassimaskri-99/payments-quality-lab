@@ -68,10 +68,13 @@ export function databaseConfig(env: Env, longestBatchMs: number): DatabaseConfig
   };
 }
 
-/** Longest time one use case can spend calling Mangopay: token, then the call, each with all its retries. */
+/** Token, the call itself, then the lookup of its original answer after a 409 (mangopay-client.ts). */
+const CALLS_PER_USE_CASE = 3;
+
+/** Longest time one use case can spend calling Mangopay: every call with all its retries. */
 export function providerBudgetMs(p: ProviderTimings): number {
   const backoffs = p.backoffMs * (2 ** (p.maxAttempts - 1) - 1);
-  return 2 * (p.maxAttempts * p.timeoutMs + backoffs);
+  return CALLS_PER_USE_CASE * (p.maxAttempts * p.timeoutMs + backoffs);
 }
 
 /** The lease must outlive the slowest provider call, or two calls could run for the same key. */

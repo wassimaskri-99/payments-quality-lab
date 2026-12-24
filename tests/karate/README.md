@@ -71,7 +71,7 @@ les tests ne garde que les en-têtes.
 | `payments/client-journey.feature` | smoke, regression | parcours d'un vrai client : faute de frappe, double clic, retour, notifications du paiement et leur renvoi |
 | `payments/kafka-down.feature` | kafka-down, exclusive | Kafka en panne : 503 puis renvoi publié (memory), 200 puis doublon (postgres), `/ready` dans les deux modes |
 | `resilience/provider-faults.feature` | resilience | 503 ×2 puis OK, 503 permanent → 502 + `Provider-Attempts`, 400 sans retry, 429 retenté, lenteur → 504 borné, coupure réseau, échec non mis en cache |
-| `resilience/idempotency-provider.feature` | resilience | côté Mangopay : 1 seul appel pour un replay ou 5 appels simultanés, 0 appel pour 422 / 400, clé et `X-Request-Id` transmis, double clic pendant un appel lent → 409 + `Retry-After`, autre corps → 422 immédiat |
+| `resilience/idempotency-provider.feature` | resilience | côté Mangopay : 1 seul appel pour un replay ou 5 appels simultanés, 0 appel pour 422 / 400, clé acceptée par Mangopay et `X-Request-Id` transmis, payeur créé avant un timeout retrouvé après le 409, double clic pendant un appel lent → 409 + `Retry-After`, autre corps → 422 immédiat |
 | `events/ledger.feature` | kafka | 1 notification = 1 écriture conforme au schéma `Entry`, retry Mangopay sans écriture en plus, ordre et partition par pay-in, Kafka coupé puis rétabli → 1 écriture, ressource inconnue, 400, schéma `Stats` |
 
 Ce qui reste volontairement à Playwright : corps de plus de 1 MiB (la connexion est coupée pendant l'envoi),

@@ -5,7 +5,7 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
   # Same helpers as tests/support/wiremock.ts, so Playwright and Karate inject the same faults.
   Background:
     * url wiremockUrl
-    * def usersPath = '/v2.01/[^/]+/users/natural'
+    * def usersPath = '/v2.01/[^/]+/sca/users/natural'
     # body of an error as documented by Mangopay (docs.mangopay.com/api-reference/overview/rate-limiting)
     * def failure =
       """
@@ -68,6 +68,14 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
   @slow
   Scenario: every call answers after a delay (argument: ms)
     * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { proxyBaseUrl: '#(prismUrl)', fixedDelayMilliseconds: '#(ms)' } } }
+
+  @processedOnce
+  Scenario: Mangopay creates the user, answers after ms; the same key then gets 409 and its answer is at /responses/{key} (arguments: ms, user)
+    * def step = function(state, response){ karate.call('classpath:common/wiremock.feature@post', { mapping: { priority: 1, scenarioName: 'processed-once', requiredScenarioState: state, newScenarioState: 'processed', request: onUsers, response: response } }) }
+    * step('Started', { status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody: user, fixedDelayMilliseconds: ms })
+    * step('processed', { status: 409 })
+    * def original = { status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody: { StatusCode: '200', Resource: '#(user)' } }
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: { method: 'GET', urlPathPattern: '/v2.01/[^/]+/responses/[^/]+' }, response: '#(original)' } }
 
   @connectionReset
   Scenario: the connection is dropped without any HTTP answer

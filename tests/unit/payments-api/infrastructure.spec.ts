@@ -3,7 +3,12 @@ import { ProviderFailure } from '@payments-api/application/ports/payment-provide
 import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
 import { LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
 import { sleep, systemClock } from '@payments-api/infrastructure/system/system';
-import { fromNaturalUserDto, toCreateNaturalUserDto } from '@payments-api/infrastructure/mangopay/mangopay.mapper';
+import { providerIdempotencyKey } from '@payments-api/infrastructure/mangopay/idempotency-key';
+import {
+  fromApiResponseDto,
+  fromNaturalUserDto,
+  toCreateNaturalUserDto,
+} from '@payments-api/infrastructure/mangopay/mangopay.mapper';
 import { fromMessage, headersOf, toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import {
   KafkaTransport,
@@ -36,6 +41,33 @@ test.describe('infrastructure mappers and stores (unit)', () => {
     expect(fromNaturalUserDto({ Id: 'user_m_1' })).toEqual({ providerUserId: 'user_m_1' });
     for (const body of [null, {}, { Id: '' }, { Id: 42 }]) {
       expect(() => fromNaturalUserDto(body)).toThrow(ProviderFailure);
+    }
+  });
+
+  test('the key sent to Mangopay is a UUID: same request, same key; other body, operation or client key, another one', () => {
+    const key = (operation = '/users', clientKey = 'client_key'.padEnd(64, '_'), body: object = { a: 1 }) =>
+      providerIdempotencyKey(operation, clientKey, body);
+    expect(key()).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(key()).toBe(key());
+    const others = [key('/payins'), key('/users', 'another_client_key'), key('/users', undefined, { a: 2 })];
+    expect(new Set([key(), ...others]).size).toBe(4);
+  });
+
+  test('the original answer of a request: its body after a success, otherwise the failure it stood for', () => {
+    expect(fromApiResponseDto({ StatusCode: '200', Resource: { Id: 'user_m_1' } }, 2)).toEqual({ Id: 'user_m_1' });
+    const failureOf = (body: unknown) => {
+      try {
+        return fromApiResponseDto(body, 2);
+      } catch (e) {
+        return e instanceof ProviderFailure && [e.kind, e.attempts, e.status];
+      }
+    };
+    expect(failureOf({ StatusCode: '400' })).toEqual(['REJECTED', 2, 400]);
+    expect(failureOf({ StatusCode: '429' })).toEqual(['UNAVAILABLE', 2, 429]);
+    expect(failureOf({ StatusCode: '500' })).toEqual(['UNAVAILABLE', 2, 500]);
+    expect(failureOf({ StatusCode: '300' })).toEqual(['UNAVAILABLE', 2, 300]);
+    for (const unreadable of [null, {}, { StatusCode: 'x' }]) {
+      expect(failureOf(unreadable)).toEqual(['UNAVAILABLE', 2, undefined]);
     }
   });
 

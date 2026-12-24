@@ -20,11 +20,11 @@ and the stored response.
 | The work fails | the reservation is deleted, the same key can be sent again |
 | The process dies, or the database is lost, during the work | the key is locked until the end of the lease, then the next identical request takes it over |
 
-The lease cannot be configured shorter than the slowest possible provider call (token + call, every retry), otherwise
+The lease cannot be configured shorter than the slowest possible provider call (token, call, lookup of the original answer: every retry), otherwise
 two calls could run for one key. Rows live 24 h (`IDEMPOTENCY_TTL_HOURS`), then are purged.
 
-After a takeover Mangopay may be called a second time. It receives the same `Idempotency-Key`, so it returns the same
-user, and `UNIQUE (provider_user_id)` makes `PayerRepository.save` return the payer already stored.
+After a takeover Mangopay may be called a second time. It receives the same `Idempotency-Key`, so it answers `409` and
+we read the user it had created ([ADR 0012](0012-mangopay-idempotency.md)), and `UNIQUE (provider_user_id)` makes `PayerRepository.save` return the payer already stored.
 
 **Alternatives rejected.** A transaction open during the Mangopay call: one pool connection per slow call, the pool is
 empty after 10. Advisory locks: they need an open connection too. Redis: one more system to run and back up, while the

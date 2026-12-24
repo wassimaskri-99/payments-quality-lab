@@ -8,14 +8,24 @@ Feature: Resilience — what really reaches Mangopay (idempotency and correlatio
     * call read('classpath:common/wiremock.feature@reset')
     * def callsToMangopay = function(){ return karate.call('classpath:common/wiremock.feature@userCalls') }
 
-  Scenario: a replayed call (same key, same body) reaches Mangopay once, with the client's key
+  Scenario: a replayed call (same key, same body) reaches Mangopay once, with a key Mangopay accepts
     * def key = data.key()
     * def payer = data.payer()
     * call read('classpath:common/create-payer.feature') { key: '#(key)', payer: '#(payer)' }
     * call read('classpath:common/create-payer.feature') { key: '#(key)', payer: '#(payer)' }
     * def mangopay = callsToMangopay()
     * match mangopay.calls == '#[1]'
-    * match mangopay.keys == [ '#(key)' ]
+    # derived from the client's key (docs/adr/0012-mangopay-idempotency.md): Mangopay takes 16 to 36 letters, digits, dashes
+    * match mangopay.keys == [ '#regex [A-Za-z0-9-]{16,36}' ]
+
+  Scenario: created at Mangopay but answered too late — the retry gets 409 and the API finds the user already created
+    * def user = { Id: '#(data.providerId("user"))' }
+    * call read('classpath:common/wiremock.feature@processedOnce') { ms: '#(providerTimeoutMs * 2)', user: '#(user)' }
+    * def res = call read('classpath:common/create-payer.feature')
+    * match res.created.providerUserId == user.Id
+    * def mangopay = callsToMangopay()
+    * match mangopay.calls == '#[2]'
+    * match mangopay.keys == '#[1]'
 
   Scenario: a refused call (422 key reused, 400 invalid body, 400 missing key) never reaches Mangopay
     * def key = data.key()

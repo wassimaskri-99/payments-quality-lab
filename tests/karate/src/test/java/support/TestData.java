@@ -36,9 +36,8 @@ public final class TestData {
     }
 
     /**
-     * A valid, unique Idempotency-Key. A UUID, as Mangopay recommends: the API accepts 16 to 64 characters but
-     * forwards the key to Mangopay, which takes 16 to 36 letters, digits or dashes
-     * (docs.mangopay.com/api-reference/overview/idempotency).
+     * A valid, unique Idempotency-Key. A UUID, as Mangopay recommends: the API accepts 16 to 64 letters, digits,
+     * "-" or "_" ({@link #keyOfLength} for the limits).
      */
     public String key() {
         return uuid();

@@ -8,7 +8,7 @@ import { adminSettings, appSettings, poolSettings, sql } from '@support/database
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
-import { resetWireMock, stub, USERS_PATH, WIREMOCK } from '@support/wiremock';
+import { faults, resetWireMock, WIREMOCK } from '@support/wiremock';
 
 const payload = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada.lovelace@example.com' };
 
@@ -123,15 +123,10 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
   });
 
   test('crash after the payer is stored, before the response is: the retry finds the same payer', async () => {
-    // Mangopay gives the same user back for the same Idempotency-Key
-    await stub({
-      priority: 1,
-      request: { method: 'POST', urlPathPattern: USERS_PATH },
-      response: {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-        jsonBody: { Id: 'user_m_01JCRASHCRASHCRASHCRASH000', ...mangopayUser },
-      },
+    // Mangopay creates the user once: the same request then gets 409, and its first answer can be looked up
+    await faults.processedOnce(0, {
+      StatusCode: '200',
+      Resource: { Id: 'user_m_01JCRASHCRASHCRASHCRASH000', ...mangopayUser },
     });
     await admin.query(`CREATE FUNCTION app.crash() RETURNS trigger LANGUAGE plpgsql AS
       $$ BEGIN RAISE EXCEPTION 'connection lost' USING ERRCODE = '57P01'; END $$`);

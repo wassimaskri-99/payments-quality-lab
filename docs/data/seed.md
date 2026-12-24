@@ -32,13 +32,9 @@ Le bloc `payin` des événements est celui du contrat ; l'API ne l'écrit pas en
 - Page de paiement, session de 15 minutes, `101109` : <https://docs.mangopay.com/api-reference/web-card-payins/create-web-card-payin>
 - Format des ids et champs d'un payeur : <https://docs.mangopay.com/api-reference/users/create-natural-user>
 
-## Écarts connus entre payments-api et Mangopay
+## Écart connu entre le contrat et Mangopay
 
-Le mock ne les reproduit pas : ils demandent une décision (ADR 0002) avant de passer en sandbox.
-
-| Documentation Mangopay | payments-api aujourd'hui | Effet |
-|---|---|---|
-| Une `Idempotency-Key` déjà vue depuis moins de 24 h donne **409**, même si le premier appel a échoué ; le résultat se relit avec `GET /responses/{key}` ([source](https://docs.mangopay.com/api-reference/overview/idempotency)) | renvoie le même appel avec la même clé après un timeout, un 429 ou un 5xx, et traite 409 comme un refus | un payeur créé chez Mangopay mais 502 `PROVIDER_REJECTED` chez nous |
-| Clé de 16 à 36 lettres, chiffres ou tirets (même page) | accepte 16 à 64 caractères et `_`, et transmet la clé telle quelle | une clé valide chez nous peut être refusée |
-| `POST /users/natural` arrêté le 15 décembre 2025, remplacé par `POST /sca/users/natural` ([source](https://docs.mangopay.com/api-reference/users/create-natural-user)) | appelle `/users/natural` | création de payeur impossible en sandbox |
-| `ReturnURL` : 220 caractères au plus | `returnUrl` du contrat : 2048 | à aligner dans PQL-07 |
+`ReturnURL` a 220 caractères au plus chez Mangopay
+([source](https://docs.mangopay.com/api-reference/web-card-payins/create-web-card-payin)), et `returnUrl` 2048 dans notre
+contrat : à décider dans PQL-07. L'idempotence et la création des payeurs suivent la documentation depuis
+[l'ADR 0012](../adr/0012-mangopay-idempotency.md).
