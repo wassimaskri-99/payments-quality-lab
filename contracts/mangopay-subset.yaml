@@ -129,7 +129,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CardWebPayIn'
+                $ref: '#/components/schemas/CreatedCardWebPayIn'
               example:
                 Id: payin_m_01JMOCK0000000000000000001
                 Status: CREATED
@@ -138,7 +138,7 @@ paths:
                 DebitedFunds: { Currency: EUR, Amount: 2500 }
                 Fees: { Currency: EUR, Amount: 0 }
                 ReturnURL: http://localhost:5173/payins/return
-                RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                RedirectURL: http://127.0.0.1:4010/secure-mode/0123456789abcdef
                 ExecutionType: WEB
                 PaymentType: CARD
                 Type: PAYIN
@@ -329,14 +329,24 @@ components:
         Culture: { type: string, enum: [CS, DA, DE, EL, EN, ES, FI, FR, HU, IT, NL, 'NO', PL, PT, SK, SV] }
         SecureMode: { type: string, enum: [DEFAULT, FORCE, NO_CHOICE] }
         Tag: { type: string, maxLength: 255 }
+    # its own schema: the mock answers random values, and a new pay-in is always CREATED with a page to go to
+    CreatedCardWebPayIn:
+      type: object
+      required: [Id, Status, RedirectURL, DebitedFunds, CreationDate]
+      properties:
+        Id: { type: string, pattern: '^payin_m_[0-9A-Z]{26}$' }
+        Status: { type: string, enum: [CREATED] }
+        RedirectURL: { type: string, pattern: '^http://127\.0\.0\.1:4010/secure-mode/[a-z0-9]{16}$' }
+        DebitedFunds: { $ref: '#/components/schemas/Money' }
+        CreationDate: { type: integer }
     CardWebPayIn:
       type: object
       required: [Id, Status, AuthorId, CreditedWalletId, DebitedFunds, Fees, ReturnURL, RedirectURL, ExecutionType, PaymentType, Type, Nature, CreationDate]
       properties:
         Id: { type: string }
         Status: { type: string, enum: [CREATED, SUCCEEDED, FAILED] }
-        ResultCode: { type: string }
-        ResultMessage: { type: string }
+        ResultCode: { type: string, nullable: true }
+        ResultMessage: { type: string, nullable: true }
         AuthorId: { type: string }
         CreditedWalletId: { type: string }
         DebitedFunds: { $ref: '#/components/schemas/Money' }

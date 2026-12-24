@@ -94,8 +94,7 @@ components:
         partition: { type: integer, minimum: 0 }
         offset: { type: string, pattern: '^[0-9]+$' }
         amount:
-          x-planned-in: PQL-07
-          description: Amount booked by a pay-in event, in integer cents
+          description: Amount this event credited, in integer cents. Only on the event that made the credit
           type: object
           additionalProperties: false
           required: [value, currency]
