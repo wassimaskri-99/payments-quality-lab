@@ -10,7 +10,7 @@ ni statut fiable, ni montant, et n'importe qui peut appeler l'URL.
 
 - **Card Web PayIn** (`POST /v2.01/{ClientId}/payins/card/web`) : Mangopay renvoie un `RedirectURL` (page sécurisée,
   simulée par le mock) et renvoie le payeur vers `ReturnURL`. Aucun champ carte ni CVV dans le contrat.
-- **Wallet plateforme** unique, configuré par `MANGOPAY_PLATFORM_WALLET_ID` (lu en vague 2, quand le pay-in est câblé).
+- **Wallet plateforme** unique, configuré par `MANGOPAY_PLATFORM_WALLET_ID`.
   `POST /users` ne change pas.
 - **Statut relu chez Mangopay** : sur `PAYIN_NORMAL_SUCCEEDED|FAILED`, payments-api appelle
   `GET /v2.01/{ClientId}/payins/{PayInId}` et applique la transition du domaine avec le statut lu. Le webhook est un
@@ -24,3 +24,22 @@ une pré-autorisation de carte côté client (CardRegistration), hors périmètr
 **Consequences.** Un appel Mangopay de plus par notification (résilience PQL-03 obligatoire). En mode mock, le statut
 relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Prism). Contrats :
 `contracts/payments-api.yaml` (`/payins`), `contracts/mangopay-subset.yaml`, bloc `payin` de l'événement.
+
+## Mise en œuvre (PQL-07)
+
+- La relecture se fait **avant** la transaction : aucune connexion à la base n'est tenue pendant un appel HTTP.
+- Mangopay ne confirme pas (encore `CREATED`, autre statut, autre montant) ou ne répond pas : `502` / `504`, rien n'est
+  enregistré, et Mangopay renvoie la notification. Une notification forgée ne change donc rien.
+- Pay-in inconnu de notre base : l'événement part sans bloc `payin`, comme avant ; aucun appel à Mangopay.
+- Un résultat est final. Une seconde notification de résultat garde le premier statut enregistré.
+- `returnUrl` : `http(s)`, 220 caractères au plus (limite de Mangopay).
+
+**Limites connues.**
+
+- Si l'API s'arrête entre la réponse de Mangopay et l'écriture du pay-in, et que le client ne réessaie jamais avec la même
+  clé, sa notification arrive comme celle d'un pay-in inconnu : le crédit manque au ledger. Il faut une réconciliation
+  périodique (pas faite).
+- Une relecture lente peut dépasser les 2 s de Mangopay : la notification est renvoyée et traitée comme un doublon.
+- `returnUrl` n'est pas comparée à une liste d'origines autorisées : à faire avant d'ouvrir l'API à d'autres que notre front.
+- `GET /payins/{id}` n'est pas authentifié, comme `GET /users/{id}`.
+- `deploy.yml` ne transmet pas `MANGOPAY_PLATFORM_WALLET_ID` : en sandbox, `POST /payins` répond `502`.

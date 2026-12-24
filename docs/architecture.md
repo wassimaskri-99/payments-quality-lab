@@ -4,14 +4,14 @@ Three services that only talk over HTTP or Kafka, never by import:
 
 | Service | Role | Talks to |
 | --- | --- | --- |
-| `services/payments-api` | public REST API (payers, Mangopay webhook) | Mangopay (HTTP), Kafka (produce), PostgreSQL (database `payments`) |
+| `services/payments-api` | public REST API (payers, card pay-ins, Mangopay webhook) | Mangopay (HTTP), Kafka (produce), PostgreSQL (database `payments`) |
 | `services/ledger-worker` | builds the ledger from payment events | Kafka (consume, DLQ produce), PostgreSQL (database `ledger`) |
 | `services/checkout-client` | TypeScript client used by a front-end (Pact consumer) | payments-api (HTTP) |
 | `apps/checkout-web` | checkout front-end in the browser (Angular) | payments-api, through checkout-client and `/api` on its own origin |
 
 Contracts are the single source of truth, in `contracts/`:
 `payments-api.yaml` (OpenAPI: the API validates requests with these schemas at runtime),
-`mangopay-subset.yaml` (the provider mock), `events/payment-event.schema.json` (Kafka events),
+`mangopay-subset.yaml` (the provider mock; `mocks/mangopay` adds what Prism cannot do for the front-end: memory, payment page, notifications), `events/payment-event.schema.json` (Kafka events),
 `ledger-view.yaml` (read API of the worker, used by end-to-end tests). `npm run lint:contracts` checks them all.
 Operations marked `x-planned-in` are contract-first: written and validated before the code that serves them.
 
@@ -32,7 +32,7 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 | Layer | Files | Role |
 | --- | --- | --- |
 | domain | `payer/payer.ts`, `payer/value-objects.ts` (`PayerId`, `Email`, `PersonName`), `payin/` (`Payin` and its allowed transitions, `PayinId`, `Money` in cents), `payment-event/payment-event.ts`, `shared/domain-error.ts` | a value that exists is valid; `eventIdOf()` makes duplicates detectable |
-| application | `use-cases/create-payer.ts`, `get-payer.ts`, `receive-provider-notification.ts`, `relay-outbox.ts`; `ports/` (`PaymentProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
+| application | `use-cases/create-payer.ts`, `get-payer.ts`, `create-payin.ts`, `get-payin.ts` (`once-per-key.ts`: idempotency shared by both creations), `receive-provider-notification.ts`, `relay-outbox.ts`; `ports/` (`PaymentProvider`, `PayinProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
 | infrastructure | `mangopay/` (`MangopayClient`: token + retries + correlation header, shared by every Mangopay adapter; gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message, readiness, relay loop, direct publication in memory mode), `logging/` (email masking), `persistence/` (memory; `postgres/`: pool, transactions, row mappers, error translation), `idempotency/` (the lease algorithm over a small record store), `metrics/` (no-op until wave 2), `system/` | the outside world behind the ports |
 | interface | `http/routes/*`, `http/correlation.ts` (X-Request-Id), `http/presenters/error.presenter.ts` (the only `code -> HTTP status` table), `http/openapi-contract.ts` | request validation from `contracts/payments-api.yaml` |
 | main | `config.ts` + `persistence-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay with PostgreSQL, purges), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
@@ -67,6 +67,19 @@ one credit per pay-in. With `PERSISTENCE=memory` there is no outbox: the webhook
 answers `503`. Failure by failure: [ADR 0008](adr/0008-webhook-outbox.md). The worker does not commit the offset of an event its database could not store:
 Kafka gives it again. An event the database can never accept goes to the DLQ.
 
+## A card payment
+
+```
+front -> POST /payins -> Mangopay creates it (CREATED) -> front -> page of Mangopay (card) -> back to returnUrl
+                                                                        |
+front -> GET /payins/{id} until the result          Mangopay -> GET /hooks/mangopay (says only "look at it")
+                                                                        |
+                              API reads the pay-in at Mangopay -> [receipt + status + event] one transaction -> 200
+```
+
+Neither the return address nor the notification is believed: only what Mangopay answers to the API
+([ADR 0006](adr/0006-card-web-payin.md)).
+
 ## Enforced, not just written
 
 - `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): domain depends on nothing, application only on domain, adapters never call controllers, controllers never touch adapters, nothing imports `main/`, the pages of the front-end never call the API themselves, Fastify only in interface/main, kafkajs only in infrastructure, pg only in `infrastructure/persistence/postgres`, services never import each other, no cycles.
@@ -83,7 +96,7 @@ Kafka gives it again. An event the database can never accept goes to the DLQ.
 | Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |
 | Consumer contract | `tests/contract` | Pact: checkout-client ↔ payments-api |
-| Front-end | `apps/checkout-web/src/**/*.spec.ts`, `tests/front` | rules and use cases with a fake gateway; browser → API → WireMock: retries, double click, lost answer, accessibility (axe) |
+| Front-end | `apps/checkout-web/src/**/*.spec.ts`, `tests/front` | rules and use cases with a fake gateway; browser → API → WireMock: retries, double click, lost answer, payment and its results, accessibility (axe) |
 | Events | `tests/integration/events`, `tests/e2e` | webhook → event (always), Kafka end to end (when `KAFKA_BROKERS` is set) |
 
 Decisions are recorded in `docs/adr/`.

@@ -64,14 +64,16 @@ les tests ne garde que les en-têtes.
 | `payments/correlation.feature` | smoke, regression | `X-Request-Id` généré, renvoyé tel quel, remplacé s'il est invalide, présent sur 400 / 404 / 422 |
 | `payments/users-create.feature` | smoke, regression | création conforme au schéma `User`, relecture identique, pas de dédup par contenu, bornes 100 / 254 conservées, accents et arabe |
 | `payments/users-read.feature` | regression | 404 `NOT_FOUND` pour id inconnu, mal formé, majuscules, trop court, autre ressource ; message sans donnée personnelle |
-| `payments/users-validation.feature` | regression | 14 corps invalides, bornes refusées (101, 255) et acceptées (1, 100, 254), NUL, demi-emoji, message sans email |
+| `payments/users-validation.feature` | regression | 15 corps invalides, bornes refusées (101, 255) et acceptées (1, 100, 254), NUL, demi-emoji, message sans email |
 | `payments/users-unreadable-body.feature` | regression | JSON cassé, vide, virgule finale, form-urlencoded, text/plain → 400 jamais 500 |
 | `payments/users-idempotency.feature` | smoke, regression | replay identique, 422 puis replay intact, 5 appels simultanés → 1 payeur, clé absente, clé 15 / 65 / caractères interdits, clé 16 / 64 acceptée |
 | `payments/webhook.feature` | smoke, regression | accepté puis `duplicate`, < 2 s, 5 envois simultanés → 1 accepté, ordre inversé accepté, 7 autres types d'événement Mangopay acceptés, autre type / autre date ≠ doublon, bornes acceptées, 11 requêtes invalides, POST refusé |
-| `payments/client-journey.feature` | smoke, regression | parcours d'un vrai client : faute de frappe, double clic, retour, notifications du paiement et leur renvoi |
+| `payments/client-journey.feature` | smoke, regression | parcours d'un vrai client : faute de frappe, double clic, retour, paiement commencé une seule fois, notifications et leur renvoi |
+| `payments/payins.feature` | smoke, regression | paiement commencé et relu conforme au schéma `Payin`, replay, 422 autre montant, 5 appels simultanés → 1 paiement, payeur inconnu, 10 corps invalides, 404 |
 | `payments/kafka-down.feature` | kafka-down, exclusive | Kafka en panne : 503 puis renvoi publié (memory), 200 puis doublon (postgres), `/ready` dans les deux modes |
 | `resilience/provider-faults.feature` | resilience | 503 ×2 puis OK, 503 permanent → 502 + `Provider-Attempts`, 400 sans retry, 429 retenté, lenteur → 504 borné, coupure réseau, échec non mis en cache |
 | `resilience/idempotency-provider.feature` | resilience | côté Mangopay : 1 seul appel pour un replay ou 5 appels simultanés, 0 appel pour 422 / 400, clé acceptée par Mangopay et `X-Request-Id` transmis, payeur créé avant un timeout retrouvé après le 409, double clic pendant un appel lent → 409 + `Retry-After`, autre corps → 422 immédiat |
+| `resilience/card-payin.feature` | resilience | résultat relu chez Mangopay : réussi, échoué avec son code, notification forgée refusée puis la vraie acceptée, résultat définitif |
 | `events/ledger.feature` | kafka | 1 notification = 1 écriture conforme au schéma `Entry`, retry Mangopay sans écriture en plus, ordre et partition par pay-in, Kafka coupé puis rétabli → 1 écriture, ressource inconnue, 400, schéma `Stats` |
 
 Ce qui reste volontairement à Playwright : corps de plus de 1 MiB (la connexion est coupée pendant l'envoi),

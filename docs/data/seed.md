@@ -5,7 +5,7 @@ leurs notifications, et les écritures du ledger. À lancer après les migration
 `ENV_NAME` vaut `preprod` ou `prod`, ou si la base n'est pas sur cette machine). Relancer ne change rien : ids et dates
 sont fixes. Les noms sont inventés et les adresses sont en `example.com`.
 
-La table `payins` n'est pas encore servie par l'API (PQL-07) : ces lignes montrent le modèle, et servent aux requêtes SQL.
+`GET /payins/{id}` les lit. Mangopay ne les connaît pas : une notification sur le pay-in 12 est refusée (`502`).
 
 | Pay-in | Ce que fait le client | Résultat | `ResultCode` |
 |---|---|---|---|
@@ -23,7 +23,7 @@ La table `payins` n'est pas encore servie par l'API (PQL-07) : ces lignes montre
 Vérifié par `tests/persistence/seed.spec.ts` : les crédits du ledger sont égaux aux pay-ins réussis, devise par devise ;
 les valeurs respectent le domaine et le schéma des événements ; les `eventId` sont ceux que l'API calculerait.
 
-Le bloc `payin` des événements est celui du contrat ; l'API ne l'écrit pas encore (PQL-07).
+Le bloc `payin` des événements est celui du contrat, comme l'API l'écrit.
 
 ## Sources (documentation officielle, lue le 2026-12-24)
 
@@ -31,10 +31,3 @@ Le bloc `payin` des événements est celui du contrat ; l'API ne l'écrit pas en
 - Codes de résultat : <https://docs.mangopay.com/guide/payins-transactions>
 - Page de paiement, session de 15 minutes, `101109` : <https://docs.mangopay.com/api-reference/web-card-payins/create-web-card-payin>
 - Format des ids et champs d'un payeur : <https://docs.mangopay.com/api-reference/users/create-natural-user>
-
-## Écart connu entre le contrat et Mangopay
-
-`ReturnURL` a 220 caractères au plus chez Mangopay
-([source](https://docs.mangopay.com/api-reference/web-card-payins/create-web-card-payin)), et `returnUrl` 2048 dans notre
-contrat : à décider dans PQL-07. L'idempotence et la création des payeurs suivent la documentation depuis
-[l'ADR 0012](../adr/0012-mangopay-idempotency.md).

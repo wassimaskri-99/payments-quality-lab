@@ -114,7 +114,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `BACKUP_DIR` / `BACKUP_UID` / `BACKUP_GID` | docker compose, db scripts | `./backups` / `1000` / `1000` | Where backups go, and their owner |
 | `API_KAFKA_BROKERS` | docker compose | none | Passed to the API container as `KAFKA_BROKERS` |
 | `PQL_PORT_OFFSET` | tests | `0` | Lane of a parallel run, multiple of 1000 up to 10000: moves every test port (see below) |
-| `MANGOPAY_PLATFORM_WALLET_ID` | payments-api | (wave 2) | Wallet credited by pay-ins ([ADR 0006](docs/adr/0006-card-web-payin.md)); read once pay-ins are wired |
+| `MANGOPAY_PLATFORM_WALLET_ID` | payments-api | `wlt_m_platform` in mock mode, none in sandbox | Wallet credited by pay-ins ([ADR 0006](docs/adr/0006-card-web-payin.md)). Not set in sandbox: `POST /payins` answers 502, the rest works |
 
 ## Two provider modes
 
@@ -139,11 +139,11 @@ without test hooks and without WireMock. Postman and Karate keep targeting :3000
 Each worktree runs its own copy of the stack. `PQL_PORT_OFFSET` moves every port; all lanes share one Kafka broker,
 so lane *n* also gets the topic prefix `laneN.` (topic `laneN.payments.events`, group `laneN.ledger-worker`).
 
-| Lane | `PQL_PORT_OFFSET` | API | worker | Prism | WireMock | front |
-| --- | --- | --- | --- | --- | --- | --- |
-| 0 | `0` (default) | 3300 | 3400 | 4010 | 4020 | 5173 |
-| 1 | `1000` | 4300 | 4400 | 5010 | 5020 | 6173 |
-| *n* | `n × 1000` (n ≤ 10) | 3300 + offset | 3400 + offset | 4010 + offset | 4020 + offset | 5173 + offset |
+| Lane | `PQL_PORT_OFFSET` | API | worker | Prism | WireMock | Mangopay mock | front |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | `0` (default) | 3300 | 3400 | 4010 | 4020 | 4030 | 5173 |
+| 1 | `1000` | 4300 | 4400 | 5010 | 5020 | 5030 | 6173 |
+| *n* | `n × 1000` (n ≤ 10) | 3300 + offset | 3400 + offset | 4010 + offset | 4020 + offset | 4030 + offset | 5173 + offset |
 
 ```bash
 PQL_PORT_OFFSET=1000 KAFKA_BROKERS=localhost:9092 npx playwright test   # lane 1, next to lane 0
@@ -184,11 +184,12 @@ database of docker compose. Each test worker gets its own database.
 
 ## Checkout front-end
 
-`apps/checkout-web` (Angular 22) registers a payer and reads it back. Details: [its README](apps/checkout-web/README.md).
+`apps/checkout-web` (Angular 22) registers a payer, starts a card payment and shows its result. Details: [its README](apps/checkout-web/README.md).
 
 ```bash
-npm run front        # Prism + API on :3300 + front-end on http://127.0.0.1:5173 (Ctrl+C stops everything)
+npm run front        # Mangopay mock + API on :3300 + front-end on http://127.0.0.1:5173 (Ctrl+C stops everything)
 PAYMENTS_API_URL=http://127.0.0.1:3000 npm run front    # only the front-end, on an API already running
+# (with the mock of docker compose, the payment page does not exist: Prism only knows the contract)
 npm run test:front   # unit tests, then a browser on the real chain (once: npx playwright install chromium)
 ```
 
