@@ -22,6 +22,7 @@ Feature: Payers — input validation of POST /users (always 400 VALIDATION_ERROR
       | empty object             | {}                                                                      |
       | empty firstName          | { firstName: '', lastName: 'Lovelace', email: 'ada@example.com' }       |
       | blank firstName          | { firstName: '   ', lastName: 'Lovelace', email: 'ada@example.com' }    |
+      | number as firstName      | { firstName: 42, lastName: 'Lovelace', email: 'ada@example.com' }       |
       | empty lastName           | { firstName: 'Ada', lastName: '', email: 'ada@example.com' }            |
       | null firstName           | { firstName: null, lastName: 'Lovelace', email: 'ada@example.com' }     |
       | unknown field            | { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com', iban: 'FR76' } |
