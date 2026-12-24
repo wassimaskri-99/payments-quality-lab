@@ -60,6 +60,15 @@ jobs:
           npm run test:postman -- --env-var baseUrl=http://127.0.0.1:3000 --env-var persistence=memory
           echo "--- Karate (same running API) ---"
           mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000 -Dpersistence=memory
+      # each mode starts and stops its own services (scripts/karate.sh), in lane 1: the previous step still uses 4010
+      - name: Karate - Mangopay faults (WireMock), then webhook -> Kafka -> ledger
+        run: |
+          npm run test:karate:resilience
+          npm run test:karate:kafka
+        env:
+          PQL_PORT_OFFSET: '1000'
+          KAFKA_BROKERS: localhost:9092
+          KAFKAJS_NO_PARTITIONER_WARNING: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -74,7 +83,7 @@ jobs:
         if: always()
         with:
           name: karate-report
-          path: tests/karate/target/karate-reports
+          path: tests/karate/target/karate-reports*
       - uses: actions/upload-artifact@v4
         if: always()
         with:

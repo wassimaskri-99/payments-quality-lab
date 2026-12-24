@@ -58,7 +58,9 @@ curl -fsS "$api_url/ready" >/dev/null && echo "ok   payments-api /ready (503 bef
 curl -fsS "$worker_url/health" >/dev/null && echo "ok   ledger-worker /health"
 TARGET_URL=$api_url npx playwright test --project=smoke
 npm run --silent test:postman -- --env-var "baseUrl=$api_url" --env-var persistence=postgres
-npm run --silent test:karate -- "-DbaseUrl=$api_url" -Dpersistence=postgres
+# everything but the Mangopay faults (no WireMock here), Kafka -> ledger included
+mvn -B -q -f tests/karate/pom.xml test -Dtest=PaymentsApiTest "-DbaseUrl=$api_url" "-DledgerUrl=$worker_url" \
+  -Dpersistence=postgres "-Dtags=~@resilience"
 
 # a row refused by PostgreSQL never reaches the server log
 dc exec -T postgres psql -U postgres -d payments >/dev/null 2>&1 \
