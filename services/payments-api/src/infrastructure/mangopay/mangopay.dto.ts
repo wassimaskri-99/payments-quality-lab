@@ -30,3 +30,29 @@ export interface MangopayNaturalUserDto {
   readonly CreationDate: number;
   readonly Tag?: string;
 }
+
+export interface MangopayMoneyDto {
+  readonly Currency: string;
+  /** Integer cents, like ours. */
+  readonly Amount: number;
+}
+
+export interface MangopayCreateCardWebPayInDto {
+  readonly AuthorId: string;
+  readonly CreditedWalletId: string;
+  readonly DebitedFunds: MangopayMoneyDto;
+  readonly Fees: MangopayMoneyDto;
+  readonly ReturnURL: string;
+  readonly CardType: 'CB_VISA_MASTERCARD';
+  readonly Culture: 'FR';
+  readonly SecureMode: 'DEFAULT';
+  readonly Tag?: string;
+}
+
+export interface MangopayCardWebPayInDto {
+  readonly Id: string;
+  readonly Status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
+  readonly ResultCode?: string | null;
+  readonly RedirectURL?: string;
+  readonly DebitedFunds: MangopayMoneyDto;
+}

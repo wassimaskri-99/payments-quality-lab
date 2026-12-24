@@ -1,26 +1,77 @@
-import { paymentEventFrom } from '../../domain/payment-event/payment-event.js';
+import { type Payin, type PayinOutcome, settlePayin } from '../../domain/payin/payin.js';
+import type { PayinId } from '../../domain/payin/value-objects.js';
+import {
+  announcedResult,
+  type PaymentEvent,
+  paymentEventFrom,
+  withPayin,
+} from '../../domain/payment-event/payment-event.js';
+import { ApplicationError } from '../application-error.js';
 import type { NotificationOutcome, ProviderNotificationCommand } from '../dto/notification.dto.js';
 import type { RequestContext } from '../dto/request-context.js';
+import type { PayinProvider } from '../ports/payment-provider.js';
+import type { PayinRepository } from '../ports/payin-repository.js';
 import type { Clock } from '../ports/system.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
+import { fromProvider } from './provider-call.js';
 
 /**
- * Use case: accept a Mangopay notification once, and leave its event in the outbox.
+ * Use case: accept a Mangopay notification once, apply the result of the pay-in, and leave its event in the outbox.
  * Mangopay retries until it gets a 200 within 2 s, so duplicates (also concurrent ones) are expected.
- * Receipt and event are stored together or not at all: a retry after a failure is never lost as a duplicate.
+ * Receipt, status and event are stored together or not at all: a retry after a failure is never lost as a duplicate.
+ * Anybody can call the webhook: a result is only believed when Mangopay itself confirms it (docs/adr/0006).
  */
 export class ReceiveProviderNotification {
   constructor(
     private readonly unitOfWork: UnitOfWork,
+    private readonly provider: Pick<PayinProvider, 'readPayinOutcome'>,
     private readonly clock: Clock,
   ) {}
 
   async execute(cmd: ProviderNotificationCommand, ctx: RequestContext): Promise<NotificationOutcome> {
     const event = paymentEventFrom(cmd, this.clock.now());
-    return this.unitOfWork.run(async ({ receipts, outbox }) => {
+    const payin = await this.unitOfWork.run(({ payins }) => payins.findByProviderPayinId(event.resourceId));
+    const outcome = payin && (await this.confirmedOutcome(event, payin, ctx)); // network: outside the unit of work
+    return this.unitOfWork.run(async ({ payins, receipts, outbox }) => {
       if (!(await receipts.firstReceipt(event))) return 'duplicate';
-      await outbox.add(event, ctx);
+      if (!payin) {
+        await outbox.add(event, ctx);
+        return 'published';
+      }
+      const current = await settled(payins, payin.id, outcome, event.receivedAt, ctx);
+      const requestId = (await payins.creationRequestId(payin.id)) ?? ctx.requestId;
+      await outbox.add(withPayin(event, current), { requestId });
       return 'published';
     });
   }
+
+  /** What Mangopay says of a pay-in that is announced as ended and that we still think running. */
+  private async confirmedOutcome(
+    event: PaymentEvent,
+    payin: Payin,
+    ctx: RequestContext,
+  ): Promise<PayinOutcome | undefined> {
+    const announced = announcedResult(event);
+    if (!announced || payin.status !== 'CREATED') return undefined;
+    const outcome = await fromProvider(this.provider.readPayinOutcome(payin.providerPayinId, payin.amount, ctx));
+    if (outcome?.status === announced) return outcome;
+    // forged, or Mangopay is late on itself: not accepted, so a true notification comes again
+    throw new ApplicationError('PROVIDER_UNAVAILABLE', 'The provider does not confirm this result yet');
+  }
+}
+
+/** The pay-in with its result. Another notification may have settled it first: then what is stored wins. */
+async function settled(
+  payins: PayinRepository,
+  id: PayinId,
+  outcome: PayinOutcome | undefined,
+  at: Date,
+  ctx: RequestContext,
+): Promise<Payin> {
+  const stored = await payins.findById(id);
+  if (!stored) throw new Error('Pay-in found, then lost'); // pay-ins are never deleted
+  if (!outcome || stored.status !== 'CREATED') return stored;
+  const ended = settlePayin(stored, outcome, at);
+  if (await payins.changeStatus(ended, 'CREATED', ctx)) return ended;
+  return (await payins.findById(id)) ?? stored;
 }

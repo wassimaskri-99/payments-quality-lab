@@ -23,6 +23,7 @@ const CHANGE_STATUS = `
   INSERT INTO app.payin_status_history (payin_id, from_status, to_status, request_id, occurred_at)
   SELECT id, $2, $3, $6, $5 FROM changed`;
 const BY_ID = `SELECT ${PAYIN_COLUMNS} FROM app.payins WHERE id = $1`;
+const CREATED_BY = 'SELECT request_id FROM app.payin_status_history WHERE payin_id = $1 AND from_status IS NULL';
 const BY_PROVIDER_PAYIN = `SELECT ${PAYIN_COLUMNS} FROM app.payins WHERE provider_payin_id = $1`;
 
 export class PostgresPayinRepository implements PayinRepository {
@@ -38,6 +39,11 @@ export class PostgresPayinRepository implements PayinRepository {
 
   findById(id: PayinId): Promise<Payin | undefined> {
     return this.findOne(BY_ID, id);
+  }
+
+  async creationRequestId(id: PayinId): Promise<string | undefined> {
+    const [row] = await this.db.query<{ request_id: string }>(CREATED_BY, [id]);
+    return row?.request_id;
   }
 
   findByProviderPayinId(providerPayinId: string): Promise<Payin | undefined> {

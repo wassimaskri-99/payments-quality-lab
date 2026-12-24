@@ -9,6 +9,7 @@ export interface PaymentEventMessage {
   readonly occurredAt: string;
   readonly receivedAt: string;
   readonly source: 'mangopay-webhook';
+  readonly payin?: NonNullable<PaymentEvent['payin']>;
 }
 
 export const toMessage = (e: PaymentEvent): PaymentEventMessage => ({
@@ -18,6 +19,7 @@ export const toMessage = (e: PaymentEvent): PaymentEventMessage => ({
   occurredAt: e.occurredAt.toISOString(),
   receivedAt: e.receivedAt.toISOString(),
   source: e.source,
+  ...(e.payin === undefined ? {} : { payin: e.payin }),
 });
 
 export const fromMessage = (m: PaymentEventMessage): PaymentEvent => ({

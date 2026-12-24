@@ -27,7 +27,7 @@ export interface Storage {
   close(): Promise<void>;
 }
 
-const CREATED = 201; // the only response POST /users keeps for a replay
+const CREATED = 201; // the only response POST /users and POST /payins keep for a replay
 
 /** Picks the storage adapters: PostgreSQL when a database is configured, otherwise this process's memory. */
 export function createStorage(

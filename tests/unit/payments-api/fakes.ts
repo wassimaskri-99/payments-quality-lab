@@ -1,5 +1,5 @@
 import type { RequestContext } from '@payments-api/application/dto/request-context';
-import { LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
+import { type Codec, LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
 import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
 import { payerResponseCodec } from '@payments-api/infrastructure/idempotency/payer-response.codec';
 import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
@@ -11,20 +11,29 @@ import type {
   Metrics,
 } from '@payments-api/application/ports/metrics';
 import type { PendingEvents, RelayedBatch } from '@payments-api/application/ports/outbox';
-import { type PaymentProvider, ProviderFailure } from '@payments-api/application/ports/payment-provider';
+import {
+  type CardPayinRequest,
+  type PayinProvider,
+  type PaymentProvider,
+  ProviderFailure,
+} from '@payments-api/application/ports/payment-provider';
 import type { Clock, IdGenerator } from '@payments-api/application/ports/system';
 import type { PayerIdentity } from '@payments-api/domain/payer/payer';
 import { PayerId } from '@payments-api/domain/payer/value-objects';
+import type { PayinOutcome } from '@payments-api/domain/payin/payin';
+import { PayinId } from '@payments-api/domain/payin/value-objects';
 import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 
 // Hand-written test doubles for the ports: use cases are tested without HTTP, Mangopay or Kafka.
 export const fixedClock = (iso = '2026-12-17T15:00:00.000Z'): Clock => ({ now: () => new Date(iso) });
 
 /** The real idempotency algorithm on in-memory records; waiting only yields to the other promises. */
-export const inMemoryIdempotency = () =>
-  new LeasedIdempotencyStore({
+export const inMemoryIdempotency = () => inMemoryIdempotencyFor(payerResponseCodec);
+
+export const inMemoryIdempotencyFor = <T>(codec: Codec<T>) =>
+  new LeasedIdempotencyStore<T>({
     records: new InMemoryIdempotencyRecords(),
-    codec: payerResponseCodec,
+    codec,
     clock: fixedClock(),
     sleep: () => new Promise(resolve => setImmediate(resolve)),
     policy: { leaseMs: 30_000, ttlMs: 86_400_000, waitMs: 5_000 },
@@ -32,7 +41,8 @@ export const inMemoryIdempotency = () =>
 
 export const sequentialIds = (): IdGenerator => {
   let n = 0;
-  return { newPayerId: () => PayerId.parse(`usr_${String(++n).padStart(12, '0')}`) };
+  const next = () => String(++n).padStart(12, '0');
+  return { newPayerId: () => PayerId.parse(`usr_${next()}`), newPayinId: () => PayinId.parse(`pay_${next()}`) };
 };
 
 /** A request context with a fixed, recognisable id. */
@@ -48,6 +58,26 @@ export class FakeProvider implements PaymentProvider {
     if (this.delayMs) await new Promise(r => setTimeout(r, this.delayMs));
     if (this.failWith) throw this.failWith;
     return { providerUserId: `user_m_${this.calls.length}` };
+  }
+}
+
+/** Mangopay for the pay-ins: the test decides how each one ends. */
+export class FakePayinProvider implements PayinProvider {
+  readonly created: { request: CardPayinRequest; key: string; requestId: string }[] = [];
+  readonly read: string[] = [];
+  outcome: PayinOutcome | undefined;
+  failWith: ProviderFailure | undefined;
+
+  createCardPayin(request: CardPayinRequest, key: string, ctx: RequestContext) {
+    if (this.failWith) return Promise.reject(this.failWith);
+    this.created.push({ request, key, requestId: ctx.requestId });
+    const providerPayinId = `payin_m_${this.created.length}`;
+    return Promise.resolve({ providerPayinId, redirectUrl: `https://pay.example.com/${providerPayinId}` });
+  }
+
+  readPayinOutcome(providerPayinId: string) {
+    this.read.push(providerPayinId);
+    return this.failWith ? Promise.reject(this.failWith) : Promise.resolve(this.outcome);
   }
 }
 

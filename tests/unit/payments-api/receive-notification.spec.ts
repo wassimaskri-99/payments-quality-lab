@@ -5,7 +5,7 @@ import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outb
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
 import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
 import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
-import { FakePublisher, context, fixedClock } from './fakes';
+import { FakePayinProvider, FakePublisher, context, fixedClock } from './fakes';
 
 const cmd = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };
 
@@ -17,7 +17,7 @@ function setup(publisher: PaymentEventPublisher = new FakePublisher()) {
     payins: new Map(),
     payers: new InMemoryPayerRepository(),
   });
-  return new ReceiveProviderNotification(unitOfWork, fixedClock());
+  return new ReceiveProviderNotification(unitOfWork, new FakePayinProvider(), fixedClock());
 }
 
 test.describe('ReceiveProviderNotification use case (unit, in-memory storage)', () => {

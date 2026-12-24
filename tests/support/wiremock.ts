@@ -5,6 +5,7 @@ import { LANE } from './ports';
 export const WIREMOCK = process.env.WIREMOCK_URL ?? `http://127.0.0.1:${LANE.wiremock}`;
 export const PRISM = process.env.PRISM_URL ?? `http://127.0.0.1:${LANE.prism}`;
 export const USERS_PATH = '/v2.01/[^/]+/sca/users/natural';
+export const PAYINS_PATH = '/v2.01/[^/]+/payins/card/web';
 const RESPONSES_PATH = '/v2.01/[^/]+/responses/[^/]+';
 
 async function admin(path: string, init?: RequestInit) {
@@ -31,12 +32,34 @@ export async function stub(mapping: object) {
 }
 
 interface ProviderCall {
+  readonly body: string;
   readonly url: string;
   readonly headers: Record<string, string>;
 }
 
 /** Requests that reached the Mangopay "create natural user" endpoint, oldest first. */
 export const userCalls = () => callsTo('POST', USERS_PATH);
+
+/** Requests that asked Mangopay for a card pay-in, oldest first. */
+export const payinCalls = () => callsTo('POST', PAYINS_PATH);
+
+/** Requests that asked Mangopay for the state of this pay-in. */
+export const payinReads = (providerPayinId: string) => callsTo('GET', `/v2.01/[^/]+/payins/${providerPayinId}`);
+
+/** Mangopay now says this of the pay-in (GET /payins/{id}). */
+export const payinIs = (
+  { providerPayinId, amount }: { providerPayinId: string; amount: { value: number; currency: string } },
+  state: { Status: string; ResultCode?: string },
+) =>
+  stub({
+    priority: 1,
+    request: { method: 'GET', urlPathPattern: `/v2.01/[^/]+/payins/${providerPayinId}` },
+    response: {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+      jsonBody: { Id: providerPayinId, DebitedFunds: { Currency: amount.currency, Amount: amount.value }, ...state },
+    },
+  });
 
 /** Requests that asked Mangopay for the original answer of an Idempotency-Key, oldest first. */
 export const lookupCalls = () => callsTo('GET', RESPONSES_PATH);
@@ -53,8 +76,9 @@ async function callsTo(method: string, urlPathPattern: string): Promise<Provider
 const onUsers = (extra: object = {}) => ({ method: 'POST', urlPathPattern: USERS_PATH, ...extra });
 
 export const faults = {
-  /** Every call to create a user fails with this status. */
-  always: (status: number) => stub({ priority: 1, request: onUsers(), response: { status } }),
+  /** Every call to create a user (or to another path) fails with this status. */
+  always: (status: number, urlPathPattern = USERS_PATH) =>
+    stub({ priority: 1, request: { method: 'POST', urlPathPattern }, response: { status } }),
 
   /** The first `n` calls fail with `status`, then calls go through to Prism. */
   failThenRecover: async (n: number, status = 503) => {

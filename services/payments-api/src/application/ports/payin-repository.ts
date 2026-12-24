@@ -11,6 +11,8 @@ export interface PayinRepository {
    */
   create(payin: Payin, ctx: RequestContext): Promise<Payin>;
   findById(id: PayinId): Promise<Payin | undefined>;
+  /** X-Request-Id of the request that created this pay-in: its events carry it (docs/adr/0007-correlation-id.md). */
+  creationRequestId(id: PayinId): Promise<string | undefined>;
   findByProviderPayinId(providerPayinId: string): Promise<Payin | undefined>;
   /**
    * Stores the status of `payin` and a line of history, only if the stored status is still `from`.

@@ -9,6 +9,12 @@ import {
   fromNaturalUserDto,
   toCreateNaturalUserDto,
 } from '@payments-api/infrastructure/mangopay/mangopay.mapper';
+import {
+  fromCreatedPayInDto,
+  toCreateCardWebPayInDto,
+  toPayinOutcome,
+} from '@payments-api/infrastructure/mangopay/mangopay-payin.mapper';
+import { Money, ReturnUrl } from '@payments-api/domain/payin/value-objects';
 import { fromMessage, headersOf, toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import {
   KafkaTransport,
@@ -68,6 +74,56 @@ test.describe('infrastructure mappers and stores (unit)', () => {
     expect(failureOf({ StatusCode: '300' })).toEqual(['UNAVAILABLE', 2, 300]);
     for (const unreadable of [null, {}, { StatusCode: 'x' }]) {
       expect(failureOf(unreadable)).toEqual(['UNAVAILABLE', 2, undefined]);
+    }
+  });
+
+  test('a pay-in maps to the Card Web PayIn of Mangopay: our wallet, no fee, no card data', () => {
+    const request = {
+      providerUserId: 'user_m_1',
+      amount: Money.create(2500, 'EUR'),
+      returnUrl: ReturnUrl.parse('https://shop.example.com/return'),
+    };
+    expect(toCreateCardWebPayInDto(request, 'wlt_m_1')).toEqual({
+      AuthorId: 'user_m_1',
+      CreditedWalletId: 'wlt_m_1',
+      DebitedFunds: { Currency: 'EUR', Amount: 2500 },
+      Fees: { Currency: 'EUR', Amount: 0 },
+      ReturnURL: 'https://shop.example.com/return',
+      CardType: 'CB_VISA_MASTERCARD',
+      Culture: 'FR',
+      SecureMode: 'DEFAULT',
+      Tag: 'payments-quality-lab',
+    });
+  });
+
+  test('a new pay-in without an Id or a web page to go to is a provider failure', () => {
+    const page = 'https://pay.example.com/1';
+    expect(fromCreatedPayInDto({ Id: 'p', RedirectURL: page })).toEqual({ providerPayinId: 'p', redirectUrl: page });
+    for (const body of [
+      null,
+      {},
+      { Id: 'p' },
+      { Id: '', RedirectURL: page },
+      { Id: 'p', RedirectURL: 'javascript:1' },
+    ]) {
+      expect(() => fromCreatedPayInDto(body)).toThrow(ProviderFailure);
+    }
+  });
+
+  test('the outcome of a pay-in is only read from an answer about this pay-in and this amount', () => {
+    const answer = { Id: 'p', Status: 'SUCCEEDED', DebitedFunds: { Currency: 'EUR', Amount: 2500 } };
+    const outcome = (changes: object) => toPayinOutcome({ ...answer, ...changes }, 'p', Money.create(2500, 'EUR'));
+    expect(outcome({})).toEqual({ status: 'SUCCEEDED' });
+    expect(outcome({ Status: 'CREATED' })).toBeUndefined();
+    expect(outcome({ Status: 'FAILED', ResultCode: '101101' })).toEqual({ status: 'FAILED', failureCode: '101101' });
+    expect(outcome({ Status: 'FAILED', ResultCode: 'odd' })).toEqual({ status: 'FAILED' });
+    for (const other of [
+      { Id: 'q' },
+      { DebitedFunds: { Currency: 'EUR', Amount: 1 } },
+      { DebitedFunds: { Currency: 'USD', Amount: 2500 } },
+      { DebitedFunds: undefined },
+    ]) {
+      expect(() => outcome(other)).toThrow(ProviderFailure);
     }
   });
 

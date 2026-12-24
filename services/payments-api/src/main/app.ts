@@ -5,6 +5,7 @@ import { registerCorrelation, requestIdFrom } from '../interface/http/correlatio
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
+import { payinsRoutes } from '../interface/http/routes/payins.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
 import { testHookRoutes } from '../interface/http/routes/test-hooks.routes.js';
 import { webhookRoutes } from '../interface/http/routes/webhooks.routes.js';
@@ -25,7 +26,8 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     requestIdLogLabel: 'requestId',
     // Reject unknown fields instead of silently dropping them (Fastify's default is removeAdditional: true).
     // `example` is an OpenAPI keyword of the contract, not a validation rule: declared so ajv strict mode accepts it
-    ajv: { customOptions: { removeAdditional: false, keywords: ['example'] } },
+    // A value of the wrong type is refused, not converted: "2500" is not an amount
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: false, keywords: ['example'] } },
   });
   const c = buildContainer(cfg, (problem, reason) => app.log.warn({ reason }, problem));
   const stopBackgroundWork = startBackgroundWork(c, cfg, app.log);
@@ -41,6 +43,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     storageReady: () => c.storage.isReady(),
   });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
+  payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin });
   webhookRoutes(app, { receive: c.receiveNotification });
   if (cfg.testHooks)
     testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });

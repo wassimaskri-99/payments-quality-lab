@@ -83,16 +83,19 @@ export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage:
   });
 
   test.describe(`PayinRepository contract — ${adapter}`, () => {
-    const aStoredPayin = async () => {
+    const aStoredPayin = async (creation = aContext()) => {
       const payin = aPayin((await storage().payers.save(aPayer())).id);
-      await inUnit(payins => payins.create(payin, aContext()));
+      await inUnit(payins => payins.create(payin, creation));
       return payin;
     };
     const later = new Date('2026-12-18T10:05:00.000Z');
 
     test('a stored pay-in is read back identical, by its id and by the id of Mangopay', async () => {
-      const payin = await aStoredPayin();
+      const creation = aContext();
+      const payin = await aStoredPayin(creation);
       expect(await inUnit(payins => payins.findById(payin.id))).toEqual(payin);
+      expect(await inUnit(payins => payins.creationRequestId(payin.id))).toBe(creation.requestId);
+      expect(await inUnit(payins => payins.creationRequestId(aPayin(payin.payerId).id))).toBeUndefined();
       expect(await inUnit(payins => payins.findByProviderPayinId(payin.providerPayinId))).toEqual(payin);
       expect(await inUnit(payins => payins.findByProviderPayinId('unknown'))).toBeUndefined();
     });

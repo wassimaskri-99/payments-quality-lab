@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { Payin, PayinStatus } from '../payin/payin.js';
+import type { Money, PayinId } from '../payin/value-objects.js';
 import { DomainError } from '../shared/domain-error.js';
 import { isStorable } from '../shared/storable-text.js';
 
@@ -17,7 +19,21 @@ export interface PaymentEvent {
   readonly occurredAt: Date;
   readonly receivedAt: Date;
   readonly source: 'mangopay-webhook';
+  /** Only for a pay-in of ours: what we know, never what the notification says. */
+  readonly payin?: { readonly payinId: PayinId; readonly status: PayinStatus; readonly amount: Money };
 }
+
+/** The result a notification announces for a pay-in; undefined = it announces none. */
+const ANNOUNCED: Readonly<Record<string, Exclude<PayinStatus, 'CREATED'>>> = {
+  PAYIN_NORMAL_SUCCEEDED: 'SUCCEEDED',
+  PAYIN_NORMAL_FAILED: 'FAILED',
+};
+export const announcedResult = (event: PaymentEvent) => ANNOUNCED[event.type];
+
+export const withPayin = (event: PaymentEvent, { id, status, amount }: Payin): PaymentEvent => ({
+  ...event,
+  payin: { payinId: id, status, amount },
+});
 
 const EVENT_TYPE = /^[A-Z][A-Z0-9_]{2,63}$/;
 
