@@ -1,5 +1,6 @@
 import type { Payer } from '../domain/payer';
 import type { PayerDraft } from '../domain/payer-draft';
+import type { Payment } from '../domain/payment';
 
 /**
  * Why a call did not give a result, in terms of what the person can do:
@@ -28,9 +29,19 @@ export class PaymentsFailure extends Error {
   }
 }
 
+/** A card payment to start. Its key follows the same rule as for a payer. */
+export interface PaymentOrder {
+  readonly payerId: string;
+  readonly amountInCents: number;
+  /** Where Mangopay sends the person back. */
+  readonly returnUrl: string;
+}
+
 /** Port to payments-api. */
 export interface PaymentsGateway {
   /** Creates the payer once for one key: the same key must be sent when the same request is tried again. */
   register(draft: PayerDraft, idempotencyKey: string): Promise<Payer>;
   find(payerId: string): Promise<Payer>;
+  startPayment(order: PaymentOrder, idempotencyKey: string): Promise<Payment>;
+  findPayment(paymentId: string): Promise<Payment>;
 }

@@ -85,6 +85,17 @@ input[aria-invalid] {
   border-color: var(--alert);
 }
 
+h2 {
+  margin: 2rem 0 1rem;
+  font-size: 1.25rem;
+}
+
+.hint {
+  margin: 0.375rem 0 0;
+  color: var(--quiet);
+  font-size: 0.9375rem;
+}
+
 .problem {
   margin: 0.375rem 0 0;
   color: var(--alert);

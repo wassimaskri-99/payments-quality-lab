@@ -2,11 +2,12 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, signal } fro
 import { RouterLink } from '@angular/router';
 import { FindPayer, type PayerLookup } from '../application/find-payer';
 import { FailureNotice } from './failure-notice';
+import { PayForm } from './pay-form';
 
 @Component({
   selector: 'app-payer-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, FailureNotice],
+  imports: [RouterLink, FailureNotice, PayForm],
   templateUrl: './payer-page.html',
 })
 export class PayerPage {

@@ -1,0 +1,47 @@
+@let result = view();
+<div role="status">
+  @if (result?.kind === 'found') { @switch (result.payment.status) { @case ('SUCCEEDED') {
+  <h1>Paiement réussi</h1>
+  <p class="lead">Merci, votre paiement est confirmé.</p>
+  } @case ('FAILED') {
+  <h1>Le paiement n'a pas abouti</h1>
+  <p class="lead">{{ declineReason(result.payment.failureCode) }} Aucun paiement n'a été enregistré.</p>
+  } @default {
+  <h1>Paiement en attente</h1>
+  @if (result.waiting) {
+  <p class="lead">Nous attendons la confirmation de Mangopay. Cela prend quelques secondes.</p>
+  } @else {
+  <p class="lead">
+    La confirmation n'est pas encore arrivée. Ne payez pas une seconde fois : vérifiez dans un instant.
+  </p>
+  } } } } @else {
+  <h1>Votre paiement</h1>
+  @if (!result) {
+  <p>Chargement de votre paiement…</p>
+  } }
+</div>
+
+@if (result?.kind === 'found') { @let payment = result.payment;
+<dl>
+  <div>
+    <dt>Montant</dt>
+    <dd>{{ payment.amountInCents / 100 | currency: 'EUR' : 'symbol' : '1.2-2' : 'fr' }}</dd>
+  </div>
+  <div>
+    <dt>Numéro de paiement</dt>
+    <dd>
+      <code>{{ payment.id }}</code>
+    </dd>
+  </div>
+</dl>
+@if (payment.status === 'CREATED' && !result.waiting) {
+<p>
+  <button type="button" class="secondary" [disabled]="loading()" (click)="follow(id())">Vérifier de nouveau</button>
+</p>
+}
+<a [routerLink]="['/payeurs', payment.payerId]">
+  {{ payment.status === 'FAILED' ? 'Réessayer le paiement' : 'Revenir à mon dossier' }}
+</a>
+} @else if (result?.kind === 'failed') {
+<app-failure-notice attempt="findPayment" [failure]="result.failure" [busy]="loading()" (retry)="follow(id())" />
+}

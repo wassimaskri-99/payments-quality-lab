@@ -16,7 +16,7 @@
     </dd>
   </div>
 </dl>
-<p class="lead">Le paiement par carte n'est pas encore disponible sur ce site.</p>
+<app-pay-form [payerId]="result.payer.id" />
 } @else if (result?.kind === 'failed') {
 <h1>Votre dossier</h1>
 <app-failure-notice attempt="find" [failure]="result.failure" [busy]="loading()" (retry)="load(id())" />

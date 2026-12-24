@@ -1,9 +1,11 @@
 import { defineConfig } from '@playwright/test';
 import { LANE } from '../support/ports';
 
-// The checkout front-end in a real browser, on the real chain: Angular -> /api -> payments-api -> WireMock -> Prism.
+// The checkout front-end in a real browser, on the real chain: Angular -> /api -> payments-api -> WireMock ->
+// Mangopay mock that remembers pay-ins (mocks/mangopay) -> Prism.
 // Separate from the main configuration: it needs the packages of apps/checkout-web (npm ci --prefix apps/checkout-web).
-const lanePorts = { PRISM_PORT: String(LANE.prism), WIREMOCK_PORT: String(LANE.wiremock) };
+const mangopay = `http://127.0.0.1:${LANE.mangopay}`;
+process.env.PRISM_URL = mangopay; // where the tests send WireMock back to (tests/support/wiremock.ts)
 const api = `http://127.0.0.1:${LANE.api}`;
 const front = `http://127.0.0.1:${LANE.front}`;
 
@@ -18,14 +20,31 @@ export default defineConfig({
     { name: 'mobile', use: { browserName: 'chromium', viewport: { width: 360, height: 740 }, colorScheme: 'dark' } },
   ],
   webServer: [
-    { command: 'npm run mock', cwd: '../..', port: LANE.prism, reuseExistingServer: true, env: lanePorts },
+    {
+      command: 'npm run mock',
+      cwd: '../..',
+      port: LANE.prism,
+      reuseExistingServer: true,
+      env: { PRISM_PORT: String(LANE.prism) },
+    },
+    {
+      command: 'node --import tsx mocks/mangopay/server.ts',
+      cwd: '../..',
+      port: LANE.mangopay,
+      reuseExistingServer: true,
+      env: {
+        MANGOPAY_MOCK_PORT: String(LANE.mangopay),
+        PRISM_PORT: String(LANE.prism),
+        HOOK_URL: `${api}/hooks/mangopay`,
+      },
+    },
     {
       command: 'npm run wiremock',
       cwd: '../..',
       url: `http://127.0.0.1:${LANE.wiremock}/__admin/mappings`,
       reuseExistingServer: true,
       timeout: 90_000,
-      env: lanePorts,
+      env: { PRISM_PORT: String(LANE.mangopay), WIREMOCK_PORT: String(LANE.wiremock) },
     },
     {
       command: 'node --import tsx services/payments-api/src/main/server.ts',

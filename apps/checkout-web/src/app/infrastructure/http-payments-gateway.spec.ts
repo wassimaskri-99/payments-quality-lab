@@ -31,6 +31,7 @@ describe('HttpPaymentsGateway', () => {
     [404, 'NOT_FOUND', 'notFound'],
     [409, 'IDEMPOTENCY_REQUEST_IN_PROGRESS', 'busy'],
     [422, 'IDEMPOTENCY_KEY_REUSED', 'keyReused'],
+    [422, 'PAYER_NOT_FOUND', 'notFound'],
     [500, 'INTERNAL_ERROR', 'unavailable'],
     [502, 'PROVIDER_REJECTED', 'refused'],
     [502, 'PROVIDER_UNAVAILABLE', 'unavailable'],
@@ -39,6 +40,21 @@ describe('HttpPaymentsGateway', () => {
   ])('%i %s is "%s"', async (status, code, kind) => {
     answerWith(status, { code, message: 'x' });
     await expect(gateway.find('usr_0123456789ab')).rejects.toMatchObject({ kind });
+  });
+
+  it('starts a payment in cents of euro, and reads it back with the reason of its failure', async () => {
+    const returnUrl = 'https://shop.example.com/paiements/retour';
+    const order = { payerId: 'usr_0123456789ab', amount: { value: 2500, currency: 'EUR' }, returnUrl };
+    const payin = { ...order, id: 'pay_0123456789ab', status: 'CREATED', redirectUrl: 'https://pay.example.com/1' };
+    const { id, payerId, redirectUrl } = payin;
+    const payment = { id, payerId, amountInCents: 2500, status: 'CREATED', failureCode: undefined, redirectUrl };
+    const fetch = answerWith(201, { ...payin, providerPayinId: 'payin_m_1' });
+    expect(await gateway.startPayment({ payerId, amountInCents: 2500, returnUrl }, 'a-key')).toEqual(payment);
+    const sent = fetch.mock.calls[0];
+    expect([sent?.[0], JSON.parse(String(sent?.[1]?.body))]).toEqual(['/api/payins', order]);
+
+    answerWith(200, { ...payin, status: 'FAILED', failureCode: '101101' });
+    expect(await gateway.findPayment(id)).toEqual({ ...payment, status: 'FAILED', failureCode: '101101' });
   });
 
   it('keeps the reference of the request and the time to wait', async () => {

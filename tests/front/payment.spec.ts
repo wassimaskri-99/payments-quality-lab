@@ -1,0 +1,154 @@
+import { expect, type Page } from '@playwright/test';
+import { faults, payinCalls, PAYINS_PATH, resetWireMock } from '../support/wiremock';
+import { aPayer, REGISTERED, test } from './checkout-page';
+
+const SIMULATOR = 'Simulateur de paiement'; // mocks/mangopay, in the place of the page of Mangopay
+const amount = (page: Page) => page.getByLabel('Montant en euros');
+const payButton = (page: Page) => page.getByRole('button', { name: 'Payer' });
+
+test.beforeEach(async ({ checkout }) => {
+  await checkout.fill(aPayer());
+  await checkout.submit();
+  await expect(checkout.heading(REGISTERED)).toBeVisible();
+  checkout.calls.length = 0;
+});
+
+test('pays: leaves for Mangopay, comes back, waits for the confirmation, then stops asking', async ({
+  page,
+  checkout,
+}) => {
+  await amount(page).fill('1 234,56');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  await expect(page.getByText('1234.56 EUR')).toBeVisible();
+  await payButton(page).click();
+
+  await expect(checkout.heading('Paiement en attente')).toBeVisible(); // back before the notification
+  await checkout.expectAccessible();
+  await expect(checkout.heading('Paiement réussi')).toBeVisible();
+  await expect(page).toHaveURL(/\/paiements\/pay_[a-z0-9]{12}$/);
+  await expect(page.getByText(/1\s234,56\s€/)).toBeVisible();
+  await checkout.expectAccessible();
+
+  const calls = checkout.calls.length;
+  await page.waitForTimeout(2500); // longer than the pause between two reads
+  expect(checkout.calls).toHaveLength(calls);
+  await page.reload();
+  await expect(checkout.heading('Paiement réussi')).toBeVisible();
+});
+
+for (const [choice, reason] of [
+  ['Carte refusée par la banque', 'Votre banque a refusé la carte.'],
+  ['Échec du 3-D Secure', "L'authentification auprès de votre banque a échoué."],
+  ['Annuler', 'Le paiement a été annulé.'],
+  ['Laisser la session finir', 'La page de paiement est restée ouverte trop longtemps.'],
+] as const) {
+  test(`"${choice}": the reason is told, and a second try is a new payment`, async ({ page, checkout }) => {
+    await amount(page).fill('25');
+    await payButton(page).click();
+    await page.getByRole('button', { name: choice }).click();
+    await expect(checkout.heading("Le paiement n'a pas abouti")).toBeVisible();
+    await expect(page.getByText(reason)).toBeVisible();
+    await checkout.expectAccessible();
+
+    await page.getByRole('link', { name: 'Réessayer le paiement' }).click();
+    await amount(page).fill('25');
+    await payButton(page).click();
+    await expect(checkout.heading(SIMULATOR)).toBeVisible();
+    expect(await payinCalls()).toHaveLength(2);
+  });
+}
+
+test('an amount that cannot be accepted: told next to the field, no call', async ({ page, checkout }) => {
+  for (const [typed, message] of [
+    ['', 'Indiquez un montant.'],
+    ['0', 'Le montant minimum est de 0,01 €.'],
+    ['10000,01', 'Le montant ne peut pas dépasser 10 000 €.'],
+    ['25,505', "Ce montant n'est pas valide."],
+  ] as const) {
+    await amount(page).fill(typed);
+    await payButton(page).click();
+    await expect(page.getByText(message)).toBeVisible();
+    await expect(amount(page)).toBeFocused();
+  }
+  await checkout.expectAccessible();
+  expect(checkout.calls).toEqual([]);
+});
+
+test('a double click, then "back" and pay again: one payment', async ({ page, checkout }) => {
+  await amount(page).fill('25');
+  await payButton(page).dblclick();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  await page.goBack();
+  await expect(checkout.heading(REGISTERED)).toBeVisible();
+  await amount(page).fill('25,00');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  expect(await payinCalls()).toHaveLength(1);
+});
+
+test('paid, then "back" to the form and pay again: the payment made is shown, not asked twice', async ({
+  page,
+  checkout,
+}) => {
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  // the person pays, but the way back to the shop is lost
+  expect((await page.request.post(`${page.url()}/pay`, { maxRedirects: 0 })).status()).toBe(303);
+  await page.waitForTimeout(2500); // the mock notifies 1.5 s later
+  await page.goBack();
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await expect(checkout.heading('Paiement réussi')).toBeVisible();
+  expect(await payinCalls()).toHaveLength(1);
+});
+
+test('Mangopay down, then the answer lost: the retries start one payment', async ({ page, checkout }) => {
+  await faults.always(503, PAYINS_PATH);
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await expect(page.getByRole('alert')).toContainText('Vous ne serez pas débité deux fois.');
+  await expect(amount(page)).toHaveValue('25');
+  await checkout.expectAccessible();
+
+  await resetWireMock();
+  await page.route('**/api/payins', async route => {
+    await route.fetch(); // the API has done the work
+    await route.abort();
+  });
+  await checkout.retry();
+  await expect(page.getByRole('alert')).toContainText('Connexion impossible');
+  await page.unroute('**/api/payins');
+  await checkout.retry();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  expect(await payinCalls()).toHaveLength(1);
+});
+
+test('a confirmation that does not come: the page stops asking and warns against a second payment', async ({
+  page,
+  checkout,
+}) => {
+  await page.clock.install();
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  await page.goto('/paiements/retour?transactionId=payin_m_forged'); // back without a result: nothing is believed
+  for (let pause = 1; pause < 10; pause++) {
+    await expect.poll(() => checkout.calls.filter(call => call.startsWith('GET /api/payins/')).length).toBe(pause);
+    await page.clock.runFor(2000);
+  }
+  await expect(page.getByText('Ne payez pas une seconde fois')).toBeVisible();
+  await checkout.expectAccessible();
+  await page.getByRole('button', { name: 'Vérifier de nouveau' }).click();
+  await expect(page.getByText('Cela prend quelques secondes')).toBeVisible();
+});
+
+test('the return page without a payment in this tab, and an unknown payment', async ({ page, checkout }) => {
+  await page.goto('/paiements/retour?transactionId=payin_m_1');
+  await expect(page.getByText('Nous ne retrouvons pas de paiement en cours')).toBeVisible();
+  await checkout.expectAccessible();
+  await page.goto('/paiements/pay_000000000000');
+  await expect(page.getByRole('alert')).toContainText('Paiement introuvable');
+  await checkout.expectAccessible();
+});
