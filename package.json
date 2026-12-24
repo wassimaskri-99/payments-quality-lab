@@ -13,6 +13,7 @@
     "db:migrate:down:ledger": "scripts/db/migrate.sh ledger down",
     "db:backup": "scripts/db/backup.sh all",
     "db:restore": "scripts/db/restore.sh",
+    "db:seed": "scripts/db/seed.sh",
     "db:restore-drill": "scripts/db/restore-drill.sh",
     "lint:dup": "jscpd services --format typescript --min-tokens 50 --threshold 3 --reporters console --silent",
     "lint:contracts": "node scripts/check-contracts.mjs",
