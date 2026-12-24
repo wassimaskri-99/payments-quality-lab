@@ -7,6 +7,7 @@ Three services that only talk over HTTP or Kafka, never by import:
 | `services/payments-api` | public REST API (payers, Mangopay webhook) | Mangopay (HTTP), Kafka (produce), PostgreSQL (database `payments`) |
 | `services/ledger-worker` | builds the ledger from payment events | Kafka (consume, DLQ produce), PostgreSQL (database `ledger`) |
 | `services/checkout-client` | TypeScript client used by a front-end (Pact consumer) | payments-api (HTTP) |
+| `apps/checkout-web` | checkout front-end in the browser (Angular) | payments-api, through checkout-client and `/api` on its own origin |
 
 Contracts are the single source of truth, in `contracts/`:
 `payments-api.yaml` (OpenAPI: the API validates requests with these schemas at runtime),
@@ -68,7 +69,7 @@ Kafka gives it again. An event the database can never accept goes to the DLQ.
 
 ## Enforced, not just written
 
-- `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): domain depends on nothing, application only on domain, adapters never call controllers, controllers never touch adapters, nothing imports `main/`, Fastify only in interface/main, kafkajs only in infrastructure, pg only in `infrastructure/persistence/postgres`, services never import each other, no cycles.
+- `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): domain depends on nothing, application only on domain, adapters never call controllers, controllers never touch adapters, nothing imports `main/`, the pages of the front-end never call the API themselves, Fastify only in interface/main, kafkajs only in infrastructure, pg only in `infrastructure/persistence/postgres`, services never import each other, no cycles.
 - `npm run typecheck`: `strict` + `noUncheckedIndexedAccess`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`.
 - `npm run lint`: ESLint (typescript-eslint strict + stylistic, max 40 lines per function, complexity ≤ 10, no `any`) + Prettier.
 - All of it runs in CI before the tests; `npm run verify` runs it locally.
@@ -82,6 +83,7 @@ Kafka gives it again. An event the database can never accept goes to the DLQ.
 | Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |
 | Consumer contract | `tests/contract` | Pact: checkout-client ↔ payments-api |
+| Front-end | `apps/checkout-web/src/**/*.spec.ts`, `tests/front` | rules and use cases with a fake gateway; browser → API → WireMock: retries, double click, lost answer, accessibility (axe) |
 | Events | `tests/integration/events`, `tests/e2e` | webhook → event (always), Kafka end to end (when `KAFKA_BROKERS` is set) |
 
 Decisions are recorded in `docs/adr/`.

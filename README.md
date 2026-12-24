@@ -22,6 +22,8 @@ services/
   payments-api/         REST API (Clean Architecture: domain / application / infrastructure / interface / main)
   ledger-worker/        Kafka consumer -> ledger + DLQ (same layers)
   checkout-client/      TypeScript client, Pact consumer
+apps/
+  checkout-web/         checkout front-end (Angular), uses checkout-client
 tests/
   unit/                 domain, use cases with fake ports, mappers, config (no server)
   integration/          api/ · resilience/ (WireMock faults) · events/ (webhook -> bus)
@@ -29,6 +31,7 @@ tests/
   persistence/          real PostgreSQL: constraints, roles, migrations, outages, restart (runs when PERSISTENCE=postgres)
   e2e/                  Kafka end to end (runs when KAFKA_BROKERS is set)
   e2e-persistence/      Kafka + PostgreSQL: processes killed, dependencies cut (runs when both are set)
+  front/                the front-end in a real browser, on the real chain (own Playwright configuration)
   smoke/                smoke suite run against every deployed environment (TARGET_URL)
   postman/              Postman collection + environment (Newman in CI)
   karate/               Karate (Gherkin) API tests, Maven project
@@ -178,6 +181,16 @@ database of docker compose. Each test worker gets its own database.
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
 - **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). With the Kafka outage: start the API with `TEST_HOOKS=1`, add `-- --env-var persistence=memory` (or `postgres`, like the API). The CI runs both modes on every push.
+
+## Checkout front-end
+
+`apps/checkout-web` (Angular 22) registers a payer and reads it back. Details: [its README](apps/checkout-web/README.md).
+
+```bash
+npm run front        # Prism + API on :3300 + front-end on http://127.0.0.1:5173 (Ctrl+C stops everything)
+PAYMENTS_API_URL=http://127.0.0.1:3000 npm run front    # only the front-end, on an API already running
+npm run test:front   # unit tests, then a browser on the real chain (once: npx playwright install chromium)
+```
 
 ## Karate (Gherkin API tests)
 
