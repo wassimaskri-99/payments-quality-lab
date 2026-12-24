@@ -1,11 +1,11 @@
-@resilience @parallel=false
+@resilience @exclusive
 Feature: Resilience — Mangopay down, slow, refusing or rate limiting (faults injected with WireMock)
 
   # Needs the API started with MANGOPAY_BASE_URL = WireMock, PROVIDER_MAX_ATTEMPTS = providerMaxAttempts and
-  # PROVIDER_TIMEOUT_MS = providerTimeoutMs, and -DwiremockUrl. @parallel=false: the faults are global to WireMock.
+  # PROVIDER_TIMEOUT_MS = providerTimeoutMs, and -DwiremockUrl. @exclusive: the faults are global to WireMock.
 
   Background:
-    * if (!wiremockUrl) karate.abort()
+    * if (!wiremockUrl) karate.fail('@resilience needs -DwiremockUrl: use npm run test:karate:resilience')
     * url baseUrl
     * callonce read('classpath:common/setup.feature')
     * call read('classpath:common/wiremock.feature@reset')

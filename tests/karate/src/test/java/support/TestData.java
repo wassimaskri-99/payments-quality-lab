@@ -1,9 +1,11 @@
 package support;
 
+import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Test data, unique on every call, so scenarios run in parallel and in any order without sharing state.
@@ -17,15 +19,29 @@ public final class TestData {
 
     private static final String DOMAIN = "@example.com";
 
+    /** First and last names real forms receive: accents, hyphen, apostrophe, space, one letter, other alphabets. */
+    private static final List<List<String>> PEOPLE = List.of(
+            List.of("Alex", "Smith"), List.of("Zoé-Hélène", "Lefèvre"), List.of("Seán", "O'Connor"),
+            List.of("Mohamed Ali", "Ben Salah"), List.of("Łukasz", "Żółć"), List.of("Li", "Ó"),
+            List.of("وسيم", "بن علي"), List.of("Ada", "van der Berg"));
+    private static final String CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+    private final AtomicInteger next = new AtomicInteger();
+    private final SecureRandom random = new SecureRandom();
+
     private TestData() {}
 
     public String uuid() {
         return UUID.randomUUID().toString();
     }
 
-    /** A valid Idempotency-Key (^[A-Za-z0-9_-]{16,64}$), unique: the API remembers a key for 24 hours. */
+    /**
+     * A valid, unique Idempotency-Key. A UUID, as Mangopay recommends: the API accepts 16 to 64 characters but
+     * forwards the key to Mangopay, which takes 16 to 36 letters, digits or dashes
+     * (docs.mangopay.com/api-reference/overview/idempotency).
+     */
     public String key() {
-        return "karate-" + hex();
+        return uuid();
     }
 
     /** A unique key of exactly {@code length} characters, valid or not depending on the length. */
@@ -53,11 +69,12 @@ public final class TestData {
         return part + DOMAIN;
     }
 
-    /** A valid CreateUserRequest body with a unique email. */
+    /** A valid CreateUserRequest body with a unique email, each call another person of PEOPLE. */
     public Map<String, Object> payer() {
+        List<String> person = PEOPLE.get(Math.floorMod(next.getAndIncrement(), PEOPLE.size()));
         Map<String, Object> payer = new LinkedHashMap<>();
-        payer.put("firstName", "Ada");
-        payer.put("lastName", "Lovelace");
+        payer.put("firstName", person.get(0));
+        payer.put("lastName", person.get(1));
         payer.put("email", email());
         return payer;
     }
@@ -66,9 +83,16 @@ public final class TestData {
         return text.repeat(times);
     }
 
-    /** The id of a Mangopay resource, unique: the webhook deduplication key is built from it. */
+    /** The id of a Mangopay pay-in, unique: the webhook deduplication key is built from it. */
     public String resourceId() {
-        return "payin_karate_" + hex();
+        return providerId("payin");
+    }
+
+    /** An id as Mangopay writes them, unique: type, "_m_" and a ULID, e.g. user_m_01JQVHDG0S0TJP5KFX029211BF. */
+    public String providerId(String type) {
+        StringBuilder id = new StringBuilder(type).append("_m_01");
+        for (int i = 0; i < 24; i++) id.append(CROCKFORD.charAt(random.nextInt(CROCKFORD.length())));
+        return id.toString();
     }
 
     /** A unique resource id of exactly {@code length} characters. */

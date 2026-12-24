@@ -15,8 +15,8 @@ class TestDataTest {
     private final TestData data = TestData.INSTANCE;
 
     @Test
-    void anIdempotencyKeyIsValidAndUnique() {
-        assertTrue(data.key().matches("[A-Za-z0-9_-]{16,64}"));
+    void anIdempotencyKeyIsUniqueAndValidForMangopayToo() {
+        assertTrue(data.key().matches("[A-Za-z0-9-]{16,36}"));
         assertNotEquals(data.key(), data.key());
     }
 
@@ -57,5 +57,11 @@ class TestDataTest {
     @Test
     void theWebhookDateIsUnixTimeInSeconds() {
         assertTrue(data.unixTime().matches("\\d{10}"));
+    }
+
+    @Test
+    void aProviderIdLooksLikeTheOnesOfMangopay() {
+        assertTrue(data.providerId("user").matches("user_m_[0-9A-HJKMNP-TV-Z]{26}"));
+        assertNotEquals(data.resourceId(), data.resourceId());
     }
 }

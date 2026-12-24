@@ -3,7 +3,7 @@
 Suite Karate (Gherkin) qui couvre tout ce que l'API expose aujourd'hui : santé, corrélation, création et
 lecture des payeurs, validation, corps illisibles, idempotence, webhook Mangopay, résilience face à Mangopay
 (WireMock) et chemin complet jusqu'au ledger (Kafka). Les schémas de réponse ne sont **pas** recopiés : ils sont
-lus dans `contracts/*.yaml` (`common/contract.js`), donc un changement de contrat change le test avec lui.
+lus dans `contracts/*.yaml` (`support/Contract.java`), donc un changement de contrat change le test avec lui.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ Trois couches, et chacune ne dépend que de celle du dessous :
 |---|---|---|---|
 | Spécifications | `payments/`, `resilience/`, `events/` | le **quoi** : requête, statut, `match` sur le contrat | de la logique, des boucles, des valeurs en dur réutilisées |
 | Étapes réutilisables | `common/*.feature` | créer un payeur, injecter une panne WireMock, lire le journal WireMock | d'assertion métier (sauf le statut attendu de l'étape) |
-| Support | `support/*.java` | le **comment** : données uniques, schémas lus dans le contrat, appels concurrents, masquage des emails | de connaissance d'un scénario |
+| Support | `support/*.java` | le **comment** : données uniques, schémas lus dans le contrat, appels concurrents, masquage des emails, contrôle de chaque réponse contre le contrat (`ContractConformance`), scénarios qui tournent seuls (`ExclusiveScenarios`) | de connaissance d'un scénario |
 
 Pourquoi du Java et pas du JavaScript : Karate recrée une fonction JS à partir de son texte quand elle passe d'un
 feature à l'autre (`callonce`, `call`), et perd les variables qu'elle capturait (`"hex" is not defined`). Un
@@ -27,11 +27,11 @@ arrête tout, même en cas d'échec. Il refuse de démarrer si un port est déj�
 ```bash
 npm run test:karate:unit        # couche support seule (JUnit, quelques secondes)
 npm run test:karate             # défaut : API + mock Prism, tout sauf @resilience et @kafka
-npm run test:karate:resilience  # API -> WireMock -> Prism, sur 1 thread (WireMock est partagé)
+npm run test:karate:resilience  # API -> WireMock -> Prism
 npm run test:karate:kafka       # + ledger-worker sur un vrai broker (KAFKA_BROKERS, défaut localhost:9092)
 
 PERSISTENCE=postgres npm run test:karate   # même suite sur un vrai PostgreSQL (Docker, Testcontainers)
-PQL_PORT_OFFSET=100 npm run test:karate    # décale tous les ports, comme les lanes Playwright
+PQL_PORT_OFFSET=1000 npm run test:karate    # décale tous les ports, comme les lanes Playwright
 bash scripts/karate.sh default -Dtags=@smoke   # options Maven en plus
 
 # smoke contre un environnement déployé (rien n'est démarré localement)
@@ -41,13 +41,16 @@ mvn -B -f tests/karate/pom.xml test -Dtest=PaymentsApiTest -DbaseUrl=https://tes
 | Propriété | Défaut | Rôle |
 |---|---|---|
 | `baseUrl` | `http://127.0.0.1:3000` | API testée |
-| `wiremockUrl` | vide | active `@resilience` (sinon ces scénarios s'arrêtent) |
+| `wiremockUrl` | vide | nécessaire à `@resilience` : sans elle ces scénarios **échouent** |
+| `persistence` | vide | `memory` ou `postgres` : choisit le scénario « Kafka en panne » de ce mode (API lancée avec `TEST_HOOKS=1`) ; vide = non lancé |
 | `prismUrl` | `http://127.0.0.1:4010` | route par défaut de WireMock |
-| `ledgerUrl` | vide | active `@kafka` |
+| `ledgerUrl` | vide | nécessaire à `@kafka` : sans elle ces scénarios **échouent** |
 | `contractsDir` | `../../contracts` | contrats OpenAPI lus pour les schémas |
 | `providerMaxAttempts` / `providerTimeoutMs` | `3` / `800` | réglages de l'API en `@resilience` |
 | `tags` | `~@resilience;~@kafka` | `;` = ET, `,` = OU |
-| `threads` | `4` | exécution parallèle ; `@parallel=false` reste séquentiel, `@resilience` force 1 thread |
+| `threads` | `4` | exécution parallèle ; un scénario `@exclusive` tourne seul |
+| `reportDir` | `target/karate-reports` | rapport HTML (`-resilience` et `-kafka` pour ces modes) |
+| `karate.log` | `WARN` | `DEBUG` affiche les requêtes dans la console |
 
 Rapports : `target/karate-reports/karate-summary.html`, JUnit XML et Cucumber JSON (lisible par Allure).
 Les emails sont masqués dans les logs et les rapports (`support/MaskingLogModifier`), et le journal WireMock relu par
@@ -64,10 +67,13 @@ les tests ne garde que les en-têtes.
 | `payments/users-validation.feature` | regression | 14 corps invalides, bornes refusées (101, 255) et acceptées (1, 100, 254), NUL, demi-emoji, message sans email |
 | `payments/users-unreadable-body.feature` | regression | JSON cassé, vide, virgule finale, form-urlencoded, text/plain → 400 jamais 500 |
 | `payments/users-idempotency.feature` | smoke, regression | replay identique, 422 puis replay intact, 5 appels simultanés → 1 payeur, clé absente, clé 15 / 65 / caractères interdits, clé 16 / 64 acceptée |
-| `payments/webhook.feature` | smoke, regression | accepté puis `duplicate`, < 2 s, autre type / autre date ≠ doublon, bornes acceptées, 10 requêtes invalides, POST refusé |
+| `payments/webhook.feature` | smoke, regression | accepté puis `duplicate`, < 2 s, 5 envois simultanés → 1 accepté, ordre inversé accepté, 7 autres types d'événement Mangopay acceptés, autre type / autre date ≠ doublon, bornes acceptées, 11 requêtes invalides, POST refusé |
+| `payments/client-journey.feature` | smoke, regression | parcours d'un vrai client : faute de frappe, double clic, retour, notifications du paiement et leur renvoi |
+| `payments/kafka-down.feature` | kafka-down, exclusive | Kafka en panne : 503 puis renvoi publié (memory), 200 puis doublon (postgres), `/ready` dans les deux modes |
 | `resilience/provider-faults.feature` | resilience | 503 ×2 puis OK, 503 permanent → 502 + `Provider-Attempts`, 400 sans retry, 429 retenté, lenteur → 504 borné, coupure réseau, échec non mis en cache |
-| `resilience/idempotency-provider.feature` | resilience | côté Mangopay : 1 seul appel pour un replay ou 5 appels simultanés, 0 appel pour 422 / 400, clé et `X-Request-Id` transmis |
-| `events/ledger.feature` | kafka | 1 notification = 1 écriture conforme au schéma `Entry`, retry Mangopay sans écriture en plus, ordre et partition par pay-in, schéma `Stats` |
+| `resilience/idempotency-provider.feature` | resilience | côté Mangopay : 1 seul appel pour un replay ou 5 appels simultanés, 0 appel pour 422 / 400, clé et `X-Request-Id` transmis, double clic pendant un appel lent → 409 + `Retry-After`, autre corps → 422 immédiat |
+| `events/ledger.feature` | kafka | 1 notification = 1 écriture conforme au schéma `Entry`, retry Mangopay sans écriture en plus, ordre et partition par pay-in, Kafka coupé puis rétabli → 1 écriture, ressource inconnue, 400, schéma `Stats` |
 
 Ce qui reste volontairement à Playwright : corps de plus de 1 MiB (la connexion est coupée pendant l'envoi),
-pannes de PostgreSQL et redémarrage de l'API, panne de Kafka pendant le webhook (il faut piloter les processus).
+503 `STORAGE_UNAVAILABLE` et redémarrage de l'API (il faut piloter les processus), messages envoyés en DLQ (il faut
+écrire dans Kafka). Chaque lancement affiche les réponses du contrat qu'il n'a pas vues (`contract answers`).

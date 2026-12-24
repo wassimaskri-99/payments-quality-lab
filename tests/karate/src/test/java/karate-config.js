@@ -15,6 +15,8 @@ function fn() {
     prismUrl: prop('prismUrl', 'http://127.0.0.1:4010'),
     // read-only view of the ledger-worker: only needed by @kafka
     ledgerUrl: prop('ledgerUrl', ''),
+    // how the API stores its data (memory or postgres); empty = unknown, the @kafka-down scenarios are not run
+    persistence: prop('persistence', ''),
     // the OpenAPI contracts are the single source of the response schemas (nothing copied by hand)
     contractsDir: prop('contractsDir', '../../contracts'),
     // provider settings of the API under test in @resilience (same values as playwright.config.ts)

@@ -1,8 +1,8 @@
-@resilience @parallel=false
+@resilience @exclusive
 Feature: Resilience — what really reaches Mangopay (idempotency and correlation seen from the provider side)
 
   Background:
-    * if (!wiremockUrl) karate.abort()
+    * if (!wiremockUrl) karate.fail('@resilience needs -DwiremockUrl: use npm run test:karate:resilience')
     * url baseUrl
     * callonce read('classpath:common/setup.feature')
     * call read('classpath:common/wiremock.feature@reset')
@@ -52,3 +52,20 @@ Feature: Resilience — what really reaches Mangopay (idempotency and correlatio
     Then status 201
     * def mangopay = callsToMangopay()
     * match mangopay.calls[0].headers['X-Request-Id'] == requestId
+
+  # The API waits IDEMPOTENCY_WAIT_MS (1000 in this mode, scripts/karate.sh) for the first call, which lasts longer here.
+  Scenario: a double click while Mangopay is slow — the second call gets 409 + Retry-After instead of hanging
+    * call read('classpath:common/wiremock.feature@slow') { ms: '#(providerTimeoutMs * 2)' }
+    * def results = concurrent.post(baseUrl + '/users', { 'Idempotency-Key': data.key() }, data.payer(), 2)
+    * def second = karate.filter(results, function(r){ return r.status == 409 })
+    * match results[*].status contains only [504, 409]
+    * match second[0].body == contract.schema('Error')
+    * match second[0].body.code == 'IDEMPOTENCY_REQUEST_IN_PROGRESS'
+    * match second[0].headers['retry-after'] == '#regex [1-9][0-9]*'
+
+  Scenario: the same key with another body while the first call is running — 422 at once, one payer asked to Mangopay
+    * call read('classpath:common/wiremock.feature@slow') { ms: '#(providerTimeoutMs / 2)' }
+    * def key = data.key()
+    * def results = concurrent.postAll(baseUrl + '/users', { 'Idempotency-Key': key }, [ data.payer(), data.payer() ])
+    * match results[*].status contains only [201, 422]
+    * match callsToMangopay().calls == '#[1]'

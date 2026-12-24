@@ -24,6 +24,11 @@
     <tags>~@resilience;~@kafka</tags>
     <threads>4</threads>
     <karate.env>local</karate.env>
+    <reportDir>target/karate-reports</reportDir>
+    <karate.log>WARN</karate.log>
+    <!-- how the API stores its data, memory or postgres: selects the kafka-down.feature scenario of that mode (needs an
+         API started with TEST_HOOKS=1). Empty = kafka-down.feature is not run -->
+    <persistence></persistence>
   </properties>
 
   <dependencies>
@@ -63,6 +68,9 @@
             <tags>${tags}</tags>
             <threads>${threads}</threads>
             <karate.env>${karate.env}</karate.env>
+            <reportDir>${reportDir}</reportDir>
+            <karate.log>${karate.log}</karate.log>
+            <persistence>${persistence}</persistence>
           </systemPropertyVariables>
         </configuration>
       </plugin>

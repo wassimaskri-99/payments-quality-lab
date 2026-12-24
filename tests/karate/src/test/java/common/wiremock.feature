@@ -6,6 +6,16 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
   Background:
     * url wiremockUrl
     * def usersPath = '/v2.01/[^/]+/users/natural'
+    # body of an error as documented by Mangopay (docs.mangopay.com/api-reference/overview/rate-limiting)
+    * def failure =
+      """
+      function(status) {
+        var type = status == 429 ? 'rate_limit' : status >= 500 ? 'internal_server_error' : 'param_error';
+        var message = status == 429 ? 'Rate limit exceeded. Please contact support for more assistance' : 'Simulated error';
+        return { status: status, headers: { 'Content-Type': 'application/json' },
+          jsonBody: { Message: message, Type: type, Id: java.util.UUID.randomUUID() + '', Date: java.lang.System.currentTimeMillis() / 1000, errors: null } };
+      }
+      """
     * def onUsers = { method: 'POST', urlPathPattern: '#(usersPath)' }
 
   @reset
@@ -36,7 +46,7 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
 
   @always
   Scenario: every call answers with an HTTP status (argument: status)
-    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { status: '#(status)' } } }
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: '#(failure(status))' } }
 
   @failThenRecover
   Scenario: the first n calls fail with a status, then calls reach Prism (arguments: n, status)
@@ -46,7 +56,7 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
         var out = [];
         for (var i = 0; i < n; i++) {
           out.push({ priority: 1, scenarioName: 'flaky-provider', requiredScenarioState: i == 0 ? 'Started' : 'failed-' + i,
-            newScenarioState: 'failed-' + (i + 1), request: onUsers, response: { status: status } });
+            newScenarioState: 'failed-' + (i + 1), request: onUsers, response: failure(status) });
         }
         out.push({ priority: 1, scenarioName: 'flaky-provider', requiredScenarioState: 'failed-' + n, request: onUsers,
           response: { proxyBaseUrl: prismUrl } });

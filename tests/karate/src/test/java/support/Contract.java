@@ -9,7 +9,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -26,14 +28,38 @@ import java.util.stream.Collectors;
  */
 public final class Contract {
 
+    private static final Set<String> METHODS = Set.of("get", "post", "put", "patch", "delete");
     private static final String DATE_TIME = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})";
     private static final String EMAIL = "[^\\s@]+@[^\\s@]+\\.[^\\s@]+";
     private static final String UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
     private final Map<String, Object> schemas;
+    private final List<Operation> operations;
 
-    private Contract(Map<String, Object> schemas) {
+    private Contract(Map<String, Object> schemas, List<Operation> operations) {
         this.schemas = schemas;
+        this.operations = operations;
+    }
+
+    /**
+     * One operation of the contract, e.g. {@code POST /users}.
+     *
+     * @param planned written before the code that serves it (x-planned-in)
+     * @param responses declared statuses, each with the names (lower case) of its headers
+     */
+    public record Operation(String method, String path, boolean planned, Map<String, Set<String>> responses) {
+
+        public String name() {
+            return method + " " + path;
+        }
+
+        boolean matches(String otherMethod, String otherPath) {
+            return method.equalsIgnoreCase(otherMethod) && otherPath.matches(path.replaceAll("\\{[^}]+}", "[^/]+"));
+        }
+    }
+
+    public List<Operation> operations() {
+        return operations;
     }
 
     /** Reads an OpenAPI document (YAML or JSON) from disk. */
@@ -54,7 +80,34 @@ public final class Contract {
         if (schemas == null || schemas.isEmpty()) {
             throw new IllegalArgumentException("the contract has no components.schemas");
         }
-        return new Contract(schemas);
+        return new Contract(schemas, readOperations(document, components));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Operation> readOperations(Map<String, Object> document, Map<String, Object> components) {
+        Map<String, Object> shared = (Map<String, Object>) components.getOrDefault("responses", Map.of());
+        List<Operation> operations = new ArrayList<>();
+        ((Map<String, Map<String, Object>>) document.getOrDefault("paths", Map.of())).forEach((path, item) ->
+                item.forEach((method, value) -> {
+                    if (!METHODS.contains(method)) return;
+                    Map<String, Object> operation = (Map<String, Object>) value;
+                    Map<String, Set<String>> responses = new LinkedHashMap<>();
+                    ((Map<String, Map<String, Object>>) operation.get("responses")).forEach((status, response) ->
+                            responses.put(status, headersOf(response, shared)));
+                    operations.add(new Operation(
+                            method.toUpperCase(Locale.ROOT), path, operation.containsKey("x-planned-in"), responses));
+                }));
+        return List.copyOf(operations);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Set<String> headersOf(Map<String, Object> response, Map<String, Object> shared) {
+        Object ref = response.get("$ref");
+        Map<String, Object> resolved = ref == null ? response
+                : (Map<String, Object>) shared.get(ref.toString().substring(ref.toString().lastIndexOf('/') + 1));
+        return ((Map<String, Object>) resolved.getOrDefault("headers", Map.of())).keySet().stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
     }
 
     /** The fuzzy-match template of one schema; an unknown name fails loudly instead of matching anything. */

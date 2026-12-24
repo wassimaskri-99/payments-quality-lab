@@ -31,7 +31,7 @@ trap finish EXIT
 start() { # name, url to wait for, command...
   local name=$1 url=$2
   shift 2
-  if curl -s -o /dev/null "http://127.0.0.1:${url#*:}"; then echo "FAIL port ${url#*:} is already used ($name)"; exit 1; fi
+  if curl -s -o /dev/null "http://127.0.0.1:${url##*:}"; then echo "FAIL port ${url##*:} is already used ($name)"; exit 1; fi
   "$@" >"$logs/$name.log" 2>&1 &
   pids+=($!)
   node_modules/.bin/wait-on -t 120000 "$url" || { echo "FAIL $name did not start"; exit 1; }
@@ -46,21 +46,22 @@ fi
 start prism "tcp:$prism" node_modules/.bin/prism mock -d contracts/mangopay-subset.yaml -p "$prism" -h 127.0.0.1
 
 provider=http://127.0.0.1:$prism
-options=("-DbaseUrl=http://127.0.0.1:$api" "-DprismUrl=$provider")
+options=("-DbaseUrl=http://127.0.0.1:$api" "-DprismUrl=$provider" "-Dpersistence=$PERSISTENCE")
 case "$mode" in
   resilience)
     start wiremock "tcp:$wiremock" node_modules/.bin/wiremock --root-dir mocks/wiremock --port "$wiremock" \
       --bind-address 127.0.0.1 --proxy-all "$provider" --disable-banner
     provider=http://127.0.0.1:$wiremock
-    options+=(-Dtags=@resilience "-DwiremockUrl=$provider") ;;
+    options+=(-Dtags=@resilience "-DwiremockUrl=$provider" -DreportDir=target/karate-reports-resilience)
+    export IDEMPOTENCY_WAIT_MS=1000 ;; # shorter than a slow Mangopay: a second identical call gets 409
   kafka)
     export KAFKA_BROKERS=${KAFKA_BROKERS:-localhost:9092} KAFKA_TOPIC_PREFIX=karate$$. # nobody else's events
     start worker "http-get://127.0.0.1:$worker/health" env WORKER_PORT="$worker" DB_PORT="$postgres" \
       DB_PASSWORD="${LEDGER_APP_PASSWORD:-}" node --import tsx services/ledger-worker/src/main/worker.ts
-    options+=(-Dtags=@kafka "-DledgerUrl=http://127.0.0.1:$worker") ;;
+    options+=(-Dtags=@kafka "-DledgerUrl=http://127.0.0.1:$worker" -DreportDir=target/karate-reports-kafka) ;;
   default) unset KAFKA_BROKERS ;;
 esac
-start api "http-get://127.0.0.1:$api/health" env PORT="$api" LOG=off MANGOPAY_BASE_URL="$provider" \
+start api "http-get://127.0.0.1:$api/health" env PORT="$api" LOG=off TEST_HOOKS=1 MANGOPAY_BASE_URL="$provider" \
   PROVIDER_TIMEOUT_MS=800 PROVIDER_MAX_ATTEMPTS=3 PROVIDER_BACKOFF_MS=50 DB_PORT="$postgres" \
   DB_PASSWORD="${PAYMENTS_APP_PASSWORD:-}" node --import tsx services/payments-api/src/main/server.ts
 

@@ -49,7 +49,7 @@ Feature: Payers — idempotency of POST /users (Idempotency-Key)
     * match each results contains { status: 201 }
     * def ids = karate.distinct(karate.map(results, function(r){ return r.body.id }))
     * match ids == '#[1]'
-    * def fresh = karate.filter(results, function(r){ return r.replayed == 'false' })
+    * def fresh = karate.filter(results, function(r){ return r.headers['idempotent-replayed'] == 'false' })
     * match fresh == '#[1]'
 
   Scenario: missing Idempotency-Key is refused
