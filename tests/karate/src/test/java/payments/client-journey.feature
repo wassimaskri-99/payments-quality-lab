@@ -1,7 +1,8 @@
 @smoke @regression
 Feature: The journey of a real client — from the form to the payment result, with the accidents of real life
 
-  # The pay-in itself is not served yet (POST /payins, PQL-07): this follows what the API sees today.
+  # Prism answers GET /payins/{id} with random values, so the result of our own pay-in is in resilience/card-payin.feature.
+  # Step 5 shows what the API does with notifications of a pay-in it did not create.
 
   Background:
     * url baseUrl
@@ -31,7 +32,14 @@ Feature: The journey of a real client — from the form to the payment result, w
     And match response == contract.schema('User')
     And match response contains payer
 
-    # 4. Mangopay notifies the payment, then its result, then the result again (it had no answer in 2 s)
+    # 4. the payment starts: a double click makes one pay-in, waiting for the card on the page of Mangopay
+    * def payment = { payerId: '#(id)', amount: { value: 4999, currency: 'EUR' }, returnUrl: 'http://localhost:5173/paiements/retour' }
+    * def pays = concurrent.post(baseUrl + '/payins', { 'Idempotency-Key': data.key() }, payment, 2)
+    * match each pays contains { status: 201 }
+    * match pays[0].body == pays[1].body
+    * match pays[0].body contains { payerId: '#(id)', status: 'CREATED', redirectUrl: '#regex https?://.+' }
+
+    # 5. Mangopay notifies another payment, then its result, then the result again (it had no answer in 2 s)
     * def rid = data.resourceId()
     * def notify =
       """

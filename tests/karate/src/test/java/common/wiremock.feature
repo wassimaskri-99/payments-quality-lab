@@ -77,6 +77,12 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
     * def original = { status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody: { StatusCode: '200', Resource: '#(user)' } }
     * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: { method: 'GET', urlPathPattern: '/v2.01/[^/]+/responses/[^/]+' }, response: '#(original)' } }
 
+  @payinIs
+  Scenario: Mangopay now says this of a pay-in (arguments: payin, status; optional: resultCode)
+    * def answer = { Id: '#(payin.providerPayinId)', Status: '#(status)', ResultCode: '#(karate.get("resultCode", null))', DebitedFunds: { Currency: '#(payin.amount.currency)', Amount: '#(payin.amount.value)' } }
+    * def onPayin = { method: 'GET', urlPathPattern: '#("/v2.01/[^/]+/payins/" + payin.providerPayinId)' }
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onPayin)', response: { status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody: '#(answer)' } } }
+
   @connectionReset
   Scenario: the connection is dropped without any HTTP answer
     * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { fault: 'CONNECTION_RESET_BY_PEER' } } }
