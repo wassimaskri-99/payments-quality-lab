@@ -318,21 +318,47 @@ test.describe('Result of a pay-in, told by a notification (unit)', () => {
     expect((await getPayin.execute(id)).status).toBe('SUCCEEDED');
   });
 
-  test('two different results at once: the first one stored wins, both events tell it', async () => {
+  test('two different results at once: the first one stored wins, and only its event leaves', async () => {
     const { provider, publisher, getPayin, pay, notify } = await setUp();
     const { id } = await pay();
     const answers = [{ status: 'SUCCEEDED' }, { status: 'FAILED', failureCode: '101101' }] as const;
     let asked = 0;
     provider.readPayinOutcome = () => Promise.resolve(answers[asked++]);
-    await Promise.all([notify('PAYIN_NORMAL_SUCCEEDED'), notify('PAYIN_NORMAL_FAILED')]);
+    const outcomes = await Promise.all([notify('PAYIN_NORMAL_SUCCEEDED'), notify('PAYIN_NORMAL_FAILED')]);
+    expect(outcomes).toEqual(['published', 'duplicate']);
     expect(asked).toBe(2); // both were confirmed before one was stored
     const payin = await getPayin.execute(id);
     expect(payin.status).toBe('SUCCEEDED');
     expect(payin).not.toHaveProperty('failureCode');
-    expect(publisher.sent.map(e => [e.type, e.payin?.status])).toEqual([
-      ['PAYIN_NORMAL_SUCCEEDED', 'SUCCEEDED'],
-      ['PAYIN_NORMAL_FAILED', 'SUCCEEDED'],
-    ]);
+    expect(publisher.sent.map(e => [e.type, e.payin?.status])).toEqual([['PAYIN_NORMAL_SUCCEEDED', 'SUCCEEDED']]);
+  });
+
+  for (const [first, second] of [
+    ['SUCCEEDED', 'FAILED'],
+    ['FAILED', 'SUCCEEDED'],
+  ] as const) {
+    test(`${second} notified for a pay-in already ${first}: a duplicate, no event, Mangopay is not asked`, async () => {
+      const { provider, publisher, getPayin, pay, notify } = await setUp();
+      const { id } = await pay();
+      provider.outcome = { status: first };
+      await notify(`PAYIN_NORMAL_${first}`);
+      const before = await getPayin.execute(id);
+      for (const seconds of [1, 1, 2]) {
+        expect(await notify(`PAYIN_NORMAL_${second}`, 'payin_m_1', 1_765_980_000 + seconds)).toBe('duplicate');
+      }
+      expect(await getPayin.execute(id)).toEqual(before);
+      expect(publisher.sent.map(e => e.type)).toEqual([`PAYIN_NORMAL_${first}`]);
+      expect(provider.read).toHaveLength(1);
+    });
+  }
+
+  test('a notification that announces no result, after the result: its event still leaves', async () => {
+    const { provider, publisher, pay, notify } = await setUp();
+    await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    await notify('PAYIN_NORMAL_SUCCEEDED');
+    expect(await notify('PAYIN_NORMAL_CREATED')).toBe('published');
+    expect(publisher.sent.map(e => e.payin?.status)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
   });
 
   test('two notifications of the same result at once: one change of status, both events tell it', async () => {

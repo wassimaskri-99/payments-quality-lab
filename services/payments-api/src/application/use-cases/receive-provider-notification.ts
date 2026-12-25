@@ -31,6 +31,8 @@ export interface ReceiveProviderNotificationDeps {
  * Use case: accept a Mangopay notification once, apply the result of the pay-in, and leave its event in the outbox.
  * Mangopay retries until it gets a 200 within 2 s, so duplicates (also concurrent ones) are expected.
  * Receipt, status and event are stored together or not at all: a retry after a failure is never lost as a duplicate.
+ * The first result stored is final: a notification of the other one changes nothing and leaves no event. One of the same result
+ * leaves its own, also after our own reading: the ledger credits a pay-in once (docs/adr/0013).
  * Anybody can call the webhook: a result is only believed when Mangopay itself confirms it (docs/adr/0006).
  */
 export class ReceiveProviderNotification {
@@ -49,6 +51,7 @@ export class ReceiveProviderNotification {
         return 'published';
       }
       const current = await settled(payins, payin.id, outcome, event, ctx);
+      if (contradicts(event, current)) return 'duplicate';
       const requestId = (await payins.creationRequestId(payin.id)) ?? ctx.requestId;
       await outbox.add(withPayin(event, current), { requestId });
       return 'published';
@@ -70,6 +73,12 @@ export class ReceiveProviderNotification {
     // forged, or Mangopay is late on itself: not accepted, so a true notification comes again
     throw unconfirmed();
   }
+}
+
+/** Announces another result than the one stored: Mangopay did not confirm it, or too late. */
+function contradicts(event: PaymentEvent, { status }: Payin): boolean {
+  const announced = announcedResult(event);
+  return announced !== undefined && announced !== status;
 }
 
 /**

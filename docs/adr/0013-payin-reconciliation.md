@@ -55,8 +55,10 @@ safe, the reads at Mangopay are multiplied by the number of instances. On SIGTER
 next one is not read. A notification received in the few milliseconds of the insert can still be missed by the read "at once":
 the task finds it. A late notification after a reconciliation has another `eventId`: stored, not credited twice
 (`uq_ledger_entries_payin_credit`), counted as `already_credited`. That outcome is therefore normal and no longer raises an
-alert; a real difference between pay-ins and ledger is what `reconciliation_gap` measures (KPI catalogue). With `memory` the
-task works until the next restart only. A forged notification can write a warning.
+alert. This concerns the same result only: a notification of the **other** result, for a pay-in already ended, changes nothing,
+publishes nothing and is answered `duplicate`, as for a refund ([ADR 0015](0015-refunds.md)); its event said something that
+Mangopay had not confirmed, and could not move money (PQL-47). A real difference between pay-ins and ledger is what
+`reconciliation_gap` measures (KPI catalogue). With `memory` the task works until the next restart only. A forged notification can write a warning.
 
 **To check in the official doc.** The payer gets the payment page by `RedirectURL` only. A page never opened ends as `FAILED`
 (otherwise it ends in the 7-day warning). The `Date` of a notification is the `ExecutionDate` of the pay-in: then

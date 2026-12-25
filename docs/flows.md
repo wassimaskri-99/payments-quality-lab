@@ -207,7 +207,8 @@ sequenceDiagram
 | Notification | Mangopay asked? | Event in the outbox |
 | --- | --- | --- |
 | `PAYIN_NORMAL_SUCCEEDED`, `PAYIN_NORMAL_FAILED`, pay-in `CREATED` | yes | with the pay-in and its new status |
-| the same types, pay-in already ended | no | with the pay-in and the status stored first |
+| the same result as the one stored, pay-in already ended | no | one more, with the pay-in; the ledger credits once |
+| the other result, pay-in already ended | no | none: answered `duplicate` |
 | another type about a pay-in of ours | no | with the pay-in as it is |
 | a pay-in we do not know | no | without a pay-in; a success also writes a warning |
 | `PAYIN_REFUND_*` | flow 7 | flow 7 |
@@ -216,7 +217,7 @@ sequenceDiagram
 transaction, never inside.
 
 **Safe to repeat.** The receipt is the primary key `event_key`, a hash of type, id and date (`eventIdOf`). The status only
-changes from `CREATED`, so of two results the first stored wins.
+changes from `CREATED`, so of two results the first stored wins, and the other one leaves no event.
 
 | What fails | Answer to Mangopay | What is left | Again | Proved by |
 | --- | --- | --- | --- | --- |
