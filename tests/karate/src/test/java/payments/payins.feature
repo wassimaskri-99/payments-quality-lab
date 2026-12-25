@@ -6,6 +6,8 @@ Feature: Card pay-ins — start (POST /payins) and read (GET /payins/{id})
   Background:
     * url baseUrl
     * callonce read('classpath:common/setup.feature')
+    * def me = callonce read('classpath:common/session.feature')
+    * configure headers = { Cookie: '#(me.cookie)' }
     * def payment = function(changes){ return karate.merge({ payerId: 'usr_000000000000', amount: { value: 2500, currency: 'EUR' }, returnUrl: 'http://localhost:5173/paiements/retour' }, changes || {}) }
 
   Scenario: a payment starts as CREATED with the page of Mangopay to go to, and is read back identical
@@ -13,6 +15,7 @@ Feature: Card pay-ins — start (POST /payins) and read (GET /payins/{id})
     * match started.payin == contract.schema('Payin')
     * match started.payin contains started.payment
     * match started.payin contains { status: 'CREATED', redirectUrl: '#regex https?://.+' }
+    * configure headers = { Cookie: '#(started.cookie)' }
     Given path 'payins', started.payin.id
     When method get
     Then status 200
@@ -21,6 +24,7 @@ Feature: Card pay-ins — start (POST /payins) and read (GET /payins/{id})
   Scenario: same key — the same payment is replayed, another amount is refused
     * def key = data.key()
     * def started = call read('classpath:common/create-payin.feature') { key: '#(key)' }
+    * configure headers = { Cookie: '#(started.cookie)' }
     Given path 'payins'
     And header Idempotency-Key = key
     And request started.payment
@@ -38,8 +42,8 @@ Feature: Card pay-ins — start (POST /payins) and read (GET /payins/{id})
     And match response.code == 'IDEMPOTENCY_KEY_REUSED'
 
   Scenario: 5 identical calls at the same time start one payment
-    * def payer = call read('classpath:common/create-payer.feature')
-    * def results = concurrent.post(baseUrl + '/payins', { 'Idempotency-Key': data.key() }, payment({ payerId: payer.created.id }), 5)
+    * def headers = { 'Idempotency-Key': '#(data.key())', Cookie: '#(me.cookie)' }
+    * def results = concurrent.post(baseUrl + '/payins', headers, payment({ payerId: me.user.id }), 5)
     * match each results contains { status: 201 }
     * match karate.distinct(karate.map(results, function(r){ return r.body.id })) == '#[1]'
 

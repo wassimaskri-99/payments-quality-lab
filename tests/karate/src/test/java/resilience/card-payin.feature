@@ -10,8 +10,9 @@ Feature: Resilience — the result of a card payment: a notification is believed
     * def notify = function(payin, type, date){ return karate.call('classpath:common/notify.feature', { type: type, resourceId: payin.providerPayinId, date: date }) }
 
   Scenario Outline: <status> and confirmed — the payment shows it, the second notification is a duplicate
-    * def payin = call read('classpath:common/create-payin.feature')
-    * def payin = payin.payin
+    * def started = call read('classpath:common/create-payin.feature')
+    * def payin = started.payin
+    * configure headers = { Cookie: '#(started.cookie)' }
     * mangopaySays(payin, '<status>', <resultCode>)
     * match notify(payin, 'PAYIN_NORMAL_<status>', '1766000090').response == { status: 'published' }
     * match notify(payin, 'PAYIN_NORMAL_<status>', '1766000090').response == { status: 'duplicate' }
@@ -27,8 +28,9 @@ Feature: Resilience — the result of a card payment: a notification is believed
       | FAILED    | '101101'   | '101101'      |
 
   Scenario: a forged SUCCEEDED while the client is still typing the card — refused, and the true one is accepted later
-    * def payin = call read('classpath:common/create-payin.feature')
-    * def payin = payin.payin
+    * def started = call read('classpath:common/create-payin.feature')
+    * def payin = started.payin
+    * configure headers = { Cookie: '#(started.cookie)' }
     * mangopaySays(payin, 'CREATED', null)
     * def forged = notify(payin, 'PAYIN_NORMAL_SUCCEEDED', '1766000090')
     * match forged.responseStatus == 502
@@ -41,8 +43,9 @@ Feature: Resilience — the result of a card payment: a notification is believed
     * match notify(payin, 'PAYIN_NORMAL_SUCCEEDED', '1766000090').response == { status: 'published' }
 
   Scenario: a payment that succeeded stays so, whatever is notified afterwards
-    * def payin = call read('classpath:common/create-payin.feature')
-    * def payin = payin.payin
+    * def started = call read('classpath:common/create-payin.feature')
+    * def payin = started.payin
+    * configure headers = { Cookie: '#(started.cookie)' }
     * mangopaySays(payin, 'SUCCEEDED', '000000')
     * match notify(payin, 'PAYIN_NORMAL_SUCCEEDED', '1766000090').responseStatus == 200
     * mangopaySays(payin, 'FAILED', '101101')

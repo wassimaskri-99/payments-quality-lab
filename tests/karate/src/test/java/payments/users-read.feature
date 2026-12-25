@@ -4,6 +4,8 @@ Feature: Payers — read (GET /users/{id}) errors
   Background:
     * url baseUrl
     * callonce read('classpath:common/setup.feature')
+    * def me = callonce read('classpath:common/session.feature')
+    * configure headers = { Cookie: '#(me.cookie)' }
 
   Scenario Outline: <case> gives 404 NOT_FOUND, matching the Error schema
     Given path 'users', '<id>'

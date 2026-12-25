@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class TestDataTest {
@@ -44,6 +45,18 @@ class TestDataTest {
     void twoPayersNeverShareAnEmail() {
         assertNotEquals(data.payer().get("email"), data.payer().get("email"));
         assertNotEquals(data.emailOfLength(254), data.emailOfLength(254));
+    }
+
+    @Test
+    void anAccountIsAPayerWithAPasswordOfItsOwn() {
+        Map<String, Object> account = data.account();
+        assertEquals(Set.of("firstName", "lastName", "email", "password"), account.keySet());
+        assertEquals(40, String.valueOf(account.get("password")).length());
+        assertNotEquals(account.get("password"), data.account().get("password"));
+        for (int length : List.of(1, 11, 12, 128, 129)) {
+            assertEquals(length, data.passwordOfLength(length).length());
+        }
+        assertThrows(IllegalArgumentException.class, () -> data.passwordOfLength(0));
     }
 
     @Test

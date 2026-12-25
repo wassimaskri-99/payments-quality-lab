@@ -78,6 +78,27 @@ public final class TestData {
         return payer;
     }
 
+    /** A valid CreateAccountRequest body: a person of {@link #payer} and a password of this run, written nowhere. */
+    public Map<String, Object> account() {
+        Map<String, Object> account = payer();
+        account.put("password", password());
+        return account;
+    }
+
+    /** Random, so that no password is in the repository, even one that opens nothing. */
+    public String password() {
+        return passwordOfLength(40);
+    }
+
+    /** A random password of exactly {@code length} characters, valid or not depending on the length. */
+    public String passwordOfLength(int length) {
+        String source = "a sentence " + hex() + hex() + hex() + hex();
+        if (length < 1 || length > source.length()) {
+            throw new IllegalArgumentException("password length must be between 1 and " + source.length());
+        }
+        return source.substring(source.length() - length);
+    }
+
     public String repeat(String text, int times) {
         return text.repeat(times);
     }

@@ -1,7 +1,7 @@
 # Karate — tests API de payments-api, de A à Z
 
-Suite Karate (Gherkin) qui couvre tout ce que l'API expose aujourd'hui : santé, corrélation, création et
-lecture des payeurs, validation, corps illisibles, idempotence, webhook Mangopay, résilience face à Mangopay
+Suite Karate (Gherkin) qui couvre tout ce que l'API expose aujourd'hui : santé, corrélation, comptes et
+sessions, droits d'accès, listes, création et lecture des payeurs, validation, corps illisibles, idempotence, webhook Mangopay, résilience face à Mangopay
 (WireMock) et chemin complet jusqu'au ledger (Kafka). Les schémas de réponse ne sont **pas** recopiés : ils sont
 lus dans `contracts/*.yaml` (`support/Contract.java`), donc un changement de contrat change le test avec lui.
 
@@ -12,12 +12,22 @@ Trois couches, et chacune ne dépend que de celle du dessous :
 | Couche | Où | Contient | Ne contient pas |
 |---|---|---|---|
 | Spécifications | `payments/`, `resilience/`, `events/` | le **quoi** : requête, statut, `match` sur le contrat | de la logique, des boucles, des valeurs en dur réutilisées |
-| Étapes réutilisables | `common/*.feature` | créer un payeur, injecter une panne WireMock, lire le journal WireMock | d'assertion métier (sauf le statut attendu de l'étape) |
-| Support | `support/*.java` | le **comment** : données uniques, schémas lus dans le contrat, appels concurrents, masquage des emails, contrôle de chaque réponse contre le contrat (`ContractConformance`), scénarios qui tournent seuls (`ExclusiveScenarios`) | de connaissance d'un scénario |
+| Étapes réutilisables | `common/*.feature` | créer un compte et ouvrir sa session, créer un payeur, injecter une panne WireMock, lire le journal WireMock | d'assertion métier (sauf le statut attendu de l'étape) |
+| Support | `support/*.java` | le **comment** : données uniques, schémas lus dans le contrat, appels concurrents, masquage des emails, mots de passe et jetons, contrôle de chaque réponse contre le contrat (`ContractConformance`), scénarios qui tournent seuls (`ExclusiveScenarios`) | de connaissance d'un scénario |
 
 Pourquoi du Java et pas du JavaScript : Karate recrée une fonction JS à partir de son texte quand elle passe d'un
 feature à l'autre (`callonce`, `call`), et perd les variables qu'elle capturait (`"hex" is not defined`). Un
 objet Java garde son état. La couche support a ses propres tests JUnit (`support/*Test.java`), sans API ni réseau.
+
+## Sessions
+
+`common/session.feature` fait comme une personne : `POST /accounts` puis `POST /session`, avec un mot de passe aléatoire. Il rend
+`user`, `session` et `cookie`. Un `Background` l'appelle par `callonce`, puis `configure headers = { Cookie: '#(me.cookie)' }` :
+l'en-tête est écrit à la main, car le cookie est `Secure` et Karate ne le renverrait pas en HTTP. Karate garde les cookies qu'il
+reçoit : `configure cookies = null` après chaque connexion, pour que l'appelant soit toujours celui qui est écrit.
+
+`common/test-session.feature` (`POST /__test/sessions`) donne une session d'admin, ou celle d'un payeur de `POST /users`, qui n'a pas
+de compte. Il lui faut `TEST_HOOKS=1` : ses scénarios portent `@test-hooks` et ne tournent que si `persistence` est donné.
 
 ## Lancer
 
@@ -42,7 +52,7 @@ mvn -B -f tests/karate/pom.xml test -Dtest=PaymentsApiTest -DbaseUrl=https://tes
 |---|---|---|
 | `baseUrl` | `http://127.0.0.1:3000` | API testée |
 | `wiremockUrl` | vide | nécessaire à `@resilience` : sans elle ces scénarios **échouent** |
-| `persistence` | vide | `memory` ou `postgres` : choisit le scénario « Kafka en panne » de ce mode (API lancée avec `TEST_HOOKS=1`) ; vide = non lancé |
+| `persistence` | vide | `memory` ou `postgres` : choisit le scénario « Kafka en panne » de ce mode et dit que l'API a `TEST_HOOKS=1` (`@test-hooks`) ; vide = environnement déployé, ces scénarios ne sont pas lancés |
 | `prismUrl` | `http://127.0.0.1:4010` | route par défaut de WireMock |
 | `ledgerUrl` | vide | nécessaire à `@kafka` : sans elle ces scénarios **échouent** |
 | `contractsDir` | `../../contracts` | contrats OpenAPI lus pour les schémas |
@@ -53,7 +63,8 @@ mvn -B -f tests/karate/pom.xml test -Dtest=PaymentsApiTest -DbaseUrl=https://tes
 | `karate.log` | `WARN` | `DEBUG` affiche les requêtes dans la console |
 
 Rapports : `target/karate-reports/karate-summary.html`, JUnit XML et Cucumber JSON (lisible par Allure).
-Les emails sont masqués dans les logs et les rapports (`support/MaskingLogModifier`), et le journal WireMock relu par
+Les emails, les mots de passe et les jetons de session sont masqués dans les logs et les rapports
+(`support/MaskingLogModifier`). Les fichiers `*.karate-json.txt`, que Karate écrit sans ce masquage, sont supprimés à la fin, et le journal WireMock relu par
 les tests ne garde que les en-têtes.
 
 ## Couverture
@@ -61,14 +72,18 @@ les tests ne garde que les en-têtes.
 | Fichier | Tags | Ce qui est prouvé |
 |---|---|---|
 | `payments/health.feature` | smoke | `/health` < 500 ms, `/ready`, schémas `Health` / `Ready`, méthodes refusées |
-| `payments/correlation.feature` | smoke, regression | `X-Request-Id` généré, renvoyé tel quel, remplacé s'il est invalide, présent sur 400 / 404 / 422 |
-| `payments/users-create.feature` | smoke, regression | création conforme au schéma `User`, relecture identique, pas de dédup par contenu, bornes 100 / 254 conservées, accents et arabe |
+| `payments/correlation.feature` | smoke, regression | `X-Request-Id` généré, renvoyé tel quel, remplacé s'il est invalide, présent sur 400 / 401 / 404 / 422 |
+| `payments/accounts.feature` | smoke, regression | inscription sans mot de passe rendu ni session ouverte, replay, autre mot de passe → 422, e-mail déjà pris → 409, 5 inscriptions simultanées → 1 compte, relecture identique (bornes, accents, 12 / 128 caractères), 5 corps invalides, clé absente |
+| `payments/session.feature` | smoke, regression | connexion, lecture, déconnexion, attributs du cookie, deux sessions indépendantes, mauvais mot de passe = e-mail inconnu, 11e essai → 429, 4 corps invalides, page d'un autre site → 403 |
+| `payments/access.feature` | smoke, regression, test-hooks | sans session ou jeton inventé → 401 sur chaque route, paiement et profil d'autrui = inconnus, payer pour autrui → 422 même avec sa clé, user sur `/admin` → 403, un admin lit tout et ne paie pas |
+| `payments/lists.feature` | smoke, regression, test-hooks | mes paiements page par page, paramètre inconnu → 400, recherche d'un admin par tous les filtres, détail, payeur par id |
+| `payments/users-create.feature` | smoke, regression | création conforme au schéma `User`, relecture identique (test-hooks), pas de dédup par contenu, bornes 100 / 254 conservées, accents et arabe |
 | `payments/users-read.feature` | regression | 404 `NOT_FOUND` pour id inconnu, mal formé, majuscules, trop court, autre ressource ; message sans donnée personnelle |
 | `payments/users-validation.feature` | regression | 15 corps invalides, bornes refusées (101, 255) et acceptées (1, 100, 254), NUL, demi-emoji, message sans email |
 | `payments/users-unreadable-body.feature` | regression | JSON cassé, vide, virgule finale, form-urlencoded, text/plain → 400 jamais 500 |
 | `payments/users-idempotency.feature` | smoke, regression | replay identique, 422 puis replay intact, 5 appels simultanés → 1 payeur, clé absente, clé 15 / 65 / caractères interdits, clé 16 / 64 acceptée |
 | `payments/webhook.feature` | smoke, regression | accepté puis `duplicate`, < 2 s, 5 envois simultanés → 1 accepté, ordre inversé accepté, 7 autres types d'événement Mangopay acceptés, autre type / autre date ≠ doublon, bornes acceptées, 11 requêtes invalides, POST refusé |
-| `payments/client-journey.feature` | smoke, regression | parcours d'un vrai client : faute de frappe, double clic, retour, paiement commencé une seule fois, notifications et leur renvoi |
+| `payments/client-journey.feature` | smoke, regression | parcours d'un vrai client : faute de frappe, double clic, connexion, paiement commencé une seule fois, déconnexion, notifications et leur renvoi |
 | `payments/payins.feature` | smoke, regression | paiement commencé et relu conforme au schéma `Payin`, replay, 422 autre montant, 5 appels simultanés → 1 paiement, payeur inconnu, 10 corps invalides, 404 |
 | `payments/kafka-down.feature` | kafka-down, exclusive | Kafka en panne : 503 puis renvoi publié (memory), 200 puis doublon (postgres), `/ready` dans les deux modes |
 | `resilience/provider-faults.feature` | resilience | 503 ×2 puis OK, 503 permanent → 502 + `Provider-Attempts`, 400 sans retry, 401 → un seul nouveau token puis rejeu, 429 retenté après le `Retry-After` demandé, 200 inexploitable → 502 jamais 500, lenteur → 504 borné, coupure réseau, échec non mis en cache |

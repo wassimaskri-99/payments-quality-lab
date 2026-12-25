@@ -21,4 +21,17 @@ class MaskingLogModifierTest {
         assertEquals("{\"code\":\"NOT_FOUND\"}", masking.response("/users/1", "{\"code\":\"NOT_FOUND\"}"));
         assertNull(masking.request("/health", null));
     }
+
+    @Test
+    void aPasswordIsMaskedWhateverItHolds() {
+        assertEquals("{\"password\":\"***\",\"firstName\":\"Ada\"}",
+                masking.request("/accounts", "{\"password\":\"a \\\"b\\\\ c@d\",\"firstName\":\"Ada\"}"));
+    }
+
+    @Test
+    void aSessionTokenIsMaskedInBothDirections() {
+        assertEquals("session=***", masking.header("Cookie", "session=abc_DEF-123"));
+        assertEquals("session=***; Path=/; HttpOnly", masking.header("Set-Cookie", "session=abc; Path=/; HttpOnly"));
+        assertNull(masking.header("Cookie", null));
+    }
 }
