@@ -1,6 +1,6 @@
-import { type APIRequestContext, expect } from '@playwright/test';
+import { type APIRequestContext, expect, type PlaywrightWorkerArgs } from '@playwright/test';
 import type { FastifyInstance } from 'fastify';
-import { newPayer } from './payins';
+import { newKey } from './keys';
 
 /** A signed-in caller. The header is written by hand: the cookie is Secure, no HTTP client would send it back here. */
 export interface SignedIn {
@@ -10,6 +10,14 @@ export interface SignedIn {
 export interface SignedInUser extends SignedIn {
   readonly payerId: string;
 }
+
+/**
+ * A caller without any session. Playwright keeps the cookies of the answers, and sends them back when a request has no Cookie
+ * header: the `request` that opened a session is never nobody again.
+ */
+export const asNobody = (playwright: Playwright, baseURL: string | undefined): Promise<APIRequestContext> =>
+  playwright.request.newContext(baseURL === undefined ? {} : { baseURL });
+type Playwright = PlaywrightWorkerArgs['playwright'];
 
 /** `session=<token>` of an answer that opens a session. */
 export const cookieFrom = (setCookie: string | string[] | undefined): string => {
@@ -34,8 +42,13 @@ export const asPayer = async (request: APIRequestContext, payerId: string): Prom
   payerId,
 });
 
-export const asNewUser = async (request: APIRequestContext): Promise<SignedInUser> =>
-  asPayer(request, await newPayer(request));
+/** Registers a payer with POST /users, and signs in as this payer. */
+export async function asNewUser(request: APIRequestContext): Promise<SignedInUser> {
+  const data = { firstName: 'Alex', lastName: 'Smith', email: 'alex.smith@example.com' };
+  const res = await request.post('/users', { headers: { 'Idempotency-Key': newKey() }, data });
+  expect(res.status(), await res.text()).toBe(201);
+  return asPayer(request, ((await res.json()) as { id: string }).id);
+}
 
 export const asAdmin = (request: APIRequestContext): Promise<SignedIn> => open(request, { role: 'admin' });
 
@@ -44,4 +57,12 @@ export async function signedInOn(app: FastifyInstance, payload: SessionRequest):
   const res = await app.inject({ method: 'POST', url: '/__test/sessions', payload });
   expect(res.statusCode, res.body).toBe(201);
   return { cookie: cookieFrom(res.headers['set-cookie']) };
+}
+
+/** The same for an API at this address, with TEST_HOOKS=1. */
+export async function signedInAt(url: string, session: SessionRequest): Promise<{ cookie: string }> {
+  const headers = { 'Content-Type': 'application/json' };
+  const res = await fetch(`${url}/__test/sessions`, { method: 'POST', headers, body: JSON.stringify(session) });
+  expect(res.status).toBe(201);
+  return { cookie: cookieFrom(res.headers.getSetCookie()) };
 }

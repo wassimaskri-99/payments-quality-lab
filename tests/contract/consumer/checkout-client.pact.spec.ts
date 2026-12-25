@@ -113,6 +113,7 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
   test('reads an existing payer', async () => {
     pact
       .given('a payer usr_0123456789ab exists')
+      .given('usr_0123456789ab is signed in')
       .uponReceiving('a request for payer usr_0123456789ab')
       .withRequest({ method: 'GET', path: '/users/usr_0123456789ab' })
       .willRespondWith({ status: 200, body: { ...userBody, id: 'usr_0123456789ab' } });
@@ -131,6 +132,7 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
     };
     pact
       .given('a payer usr_0123456789ab exists')
+      .given('usr_0123456789ab is signed in')
       .uponReceiving('a request to start a card payment')
       .withRequest({
         method: 'POST',
@@ -159,6 +161,7 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
 
   test('gets 404 for an unknown pay-in', async () => {
     pact
+      .given('usr_0123456789ab is signed in')
       .uponReceiving('a request for an unknown pay-in')
       .withRequest({ method: 'GET', path: '/payins/pay_000000000000' })
       .willRespondWith({ status: 404, body: errorBody('NOT_FOUND') });
@@ -172,6 +175,7 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
   test('gets 404 for an unknown payer', async () => {
     pact
       .given('no payer usr_000000000000 exists')
+      .given('usr_0123456789ab is signed in')
       .uponReceiving('a request for an unknown payer')
       .withRequest({ method: 'GET', path: '/users/usr_000000000000' })
       .willRespondWith({ status: 404, body: errorBody('NOT_FOUND') });

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { loggableId } from '@payments-api/infrastructure/logging/request-line';
 import { maskEmail } from '@payments-api/infrastructure/logging/redaction';
 import { requestIdFrom } from '@payments-api/interface/http/correlation';
+import { signedInOn } from '@support/sessions';
 import { appWithCapturedLogs } from './captured-logs';
 
 const CLIENT_ID = '9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f';
@@ -88,8 +89,10 @@ test.describe('What a request leaves in the logs (unit, real app, captured logs)
   const HOOK = '/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&Date=1765980000&RessourceId=';
   const PAYIN = 'payin_m_01JMOCK0000000000000000001';
   const logsOf = async (url: string) => {
-    const { app, lines } = appWithCapturedLogs();
-    const res = await app.inject({ method: 'GET', url, remoteAddress: '203.0.113.7' });
+    const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1' });
+    const headers = await signedInOn(app, { role: 'admin' });
+    lines.length = 0;
+    const res = await app.inject({ method: 'GET', url, headers, remoteAddress: '203.0.113.7' });
     await app.close();
     return { status: res.statusCode, body: res.body, lines, request: lines.find(l => l['req'] !== undefined)?.['req'] };
   };

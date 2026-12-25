@@ -189,7 +189,9 @@ database of docker compose. Each test worker gets its own database.
 scrypt hash. At most 2 hashes run and 20 wait per process, then `429`.
 `POST /session` signs in and sets the cookie `session` (opaque token, `HttpOnly; Secure; SameSite=Lax`); `GET /session` says who is
 signed in, `DELETE /session` signs out. 10 attempts per e-mail in 15 minutes, then `429`. Admins only come from
-`ADMIN_ACCOUNTS`. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
+`ADMIN_ACCOUNTS`. `GET /users/{id}`, `POST /payins` and `GET /payins/{id}` need a session (**breaking**, PQL-23): a user only reaches its own payer and
+pay-ins, those of somebody else answer like unknown ones; an admin reads everything and cannot pay. `/health`, `/ready` and
+the webhook stay open. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
 sessions with `tests/support/sessions.ts`, without a password (`POST /__test/sessions`, only with `TEST_HOOKS=1`).
 
 ```bash

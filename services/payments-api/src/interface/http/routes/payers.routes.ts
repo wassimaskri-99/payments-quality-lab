@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { CreatePayer } from '../../../application/use-cases/create-payer.js';
 import type { GetPayer } from '../../../application/use-cases/get-payer.js';
+import { sessionOf } from '../access.js';
 import { contextOf } from '../correlation.js';
 import { idempotencyKeyOf } from '../idempotency-key.js';
 import { bodySchema } from '../openapi-contract.js';
@@ -25,7 +26,7 @@ export function payersRoutes(app: FastifyInstance, useCases: { createPayer: Crea
     },
   );
 
-  app.get<{ Params: { id: string } }>('/users/:id', { config: { access: 'public' } }, async req =>
-    useCases.getPayer.execute(req.params.id),
+  app.get<{ Params: { id: string } }>('/users/:id', { config: { access: 'session' } }, async req =>
+    useCases.getPayer.execute(req.params.id, sessionOf(req).actor),
   );
 }

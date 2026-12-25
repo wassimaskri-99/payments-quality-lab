@@ -5,6 +5,7 @@ import { loadConfig } from '@payments-api/main/config';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
 import { aPayment } from '@support/payins';
+import { signedInOn } from '@support/sessions';
 import { payinCalls, resetWireMock, WIREMOCK } from '@support/wiremock';
 
 // RETURN_URL_ORIGINS is read at start-up: an API of its own, on the shared WireMock (which counts the calls).
@@ -12,10 +13,12 @@ test.describe('POST /payins with RETURN_URL_ORIGINS', () => {
   let app: FastifyInstance;
   test.beforeEach(async () => {
     await resetWireMock();
+    session = {};
     app = buildApp(
       loadConfig({
         PERSISTENCE: 'memory',
         LOG: 'off',
+        TEST_HOOKS: '1', // for the session
         MANGOPAY_BASE_URL: WIREMOCK,
         RETURN_URL_ORIGINS: 'http://localhost:5173,https://shop.example.com',
       }),
@@ -23,12 +26,15 @@ test.describe('POST /payins with RETURN_URL_ORIGINS', () => {
   });
   test.afterEach(() => app.close());
 
+  let session: { cookie?: string };
   const post = (url: string, payload: object, key = newKey()) =>
-    app.inject({ method: 'POST', url, headers: { 'idempotency-key': key }, payload });
+    app.inject({ method: 'POST', url, headers: { 'idempotency-key': key, ...session }, payload });
   const newPayer = async () => {
     const payer = await post('/users', { firstName: 'Alex', lastName: 'Smith', email: 'alex.smith@example.com' });
     expect(payer.statusCode).toBe(201);
-    return payer.json<{ id: string }>().id;
+    const { id } = payer.json<{ id: string }>();
+    session = await signedInOn(app, { role: 'user', payerId: id });
+    return id;
   };
 
   for (const returnUrl of [

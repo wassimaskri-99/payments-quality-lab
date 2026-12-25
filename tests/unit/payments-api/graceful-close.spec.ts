@@ -4,6 +4,7 @@ import type { Socket } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
+import { signedInOn } from '@support/sessions';
 import { startScriptedMangopay } from '@support/scripted-mangopay';
 import { rawConnection, unfinishedRequest } from '@support/unfinished-request';
 import { validateAgainst } from '@support/contract';
@@ -16,10 +17,11 @@ async function requestBegun(server: Server): Promise<void> {
 }
 
 test('a request completed on an open connection after the stop began is served, then its connection closed (memory)', async () => {
-  const app = buildApp(loadConfig({ LOG: 'off' }));
+  const app = buildApp(loadConfig({ LOG: 'off', TEST_HOOKS: '1' }));
+  const session = await signedInOn(app, { role: 'admin' });
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   const connected = requestBegun(app.server);
-  const late = await unfinishedRequest(url, '/payins/pay_000000000000');
+  const late = await unfinishedRequest(url, '/payins/pay_000000000000', session);
   await connected;
   const closed = app.close();
   await expect.poll(() => app.server.listening).toBe(false);

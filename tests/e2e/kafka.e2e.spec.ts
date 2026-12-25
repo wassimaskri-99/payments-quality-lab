@@ -111,7 +111,7 @@ test.describe('Kafka end to end (Redpanda)', () => {
   });
 
   test('a paid pay-in is credited once in the ledger, with the amount of our request', async ({ request }) => {
-    const payin = await newPayin(request);
+    const { payin } = await newPayin(request);
     await payinIs(payin, { Status: 'SUCCEEDED' });
     for (const date of [DATE, DATE, DATE + 1]) {
       const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: payin.providerPayinId, Date: date });

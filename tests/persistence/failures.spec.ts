@@ -8,6 +8,7 @@ import { adminSettings, appSettings, poolSettings, sql } from '@support/database
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
+import { signedInOn } from '@support/sessions';
 import { faults, resetWireMock, WIREMOCK } from '@support/wiremock';
 
 const payload = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada.lovelace@example.com' };
@@ -17,6 +18,7 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
   let app: FastifyInstance;
   let admin: Client;
   let logs: string[];
+  let session: { cookie: string }; // of an admin
 
   test.beforeEach(async ({ freshDatabase }) => {
     await resetWireMock();
@@ -34,9 +36,11 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
         DB_QUERY_TIMEOUT_MS: '300',
         MANGOPAY_BASE_URL: WIREMOCK,
         IDEMPOTENCY_WAIT_MS: '0',
+        TEST_HOOKS: '1', // for the session
       }),
       { write: line => void logs.push(line) },
     );
+    session = await signedInOn(app, { role: 'admin' });
   });
   test.afterEach(async () => {
     await app.close();
@@ -67,12 +71,12 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
   test('a statement blocked by a lock: 503, stopped by the server itself (57014), nothing left running', async () => {
     await admin.query('BEGIN');
     await admin.query('LOCK TABLE app.payers IN ACCESS EXCLUSIVE MODE');
-    const res = await app.inject('/users/usr_0123456789ab');
+    const res = await app.inject({ url: '/users/usr_0123456789ab', headers: session });
     expect([res.statusCode, res.json().code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
     expect(logged('request failed').details.reason).toBe('57014');
     expect(await readsOfPayers()).toBe(0);
     await admin.query('ROLLBACK');
-    expect((await app.inject('/users/usr_0123456789ab')).statusCode).toBe(404);
+    expect((await app.inject({ url: '/users/usr_0123456789ab', headers: session })).statusCode).toBe(404);
   });
 
   test('a real deadlock is STORAGE_UNAVAILABLE (40P01): the request can be sent again', async ({ freshDatabase }) => {
@@ -110,14 +114,14 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
     await admin.query(
       "INSERT INTO app.payers VALUES ('usr_0123456789ab', 'user_m_bad', 'Ada', 'Lovelace', 'not-an-email', now())",
     );
-    const res = await app.inject('/users/usr_0123456789ab');
+    const res = await app.inject({ url: '/users/usr_0123456789ab', headers: session });
     expect([res.statusCode, res.json().code]).toEqual([500, 'INTERNAL_ERROR']);
     expect(logged('unexpected error').err.message).toContain('email-format');
   });
 
   test('database not migrated: 503 on the API and on /ready, with the cause in the log', async () => {
     await admin.query('DROP TABLE app.payers CASCADE');
-    expect((await app.inject('/users/usr_0123456789ab')).statusCode).toBe(503);
+    expect((await app.inject({ url: '/users/usr_0123456789ab', headers: session })).statusCode).toBe(503);
     expect((await app.inject('/ready')).statusCode).toBe(503);
     expect(logged('storage not ready')).toMatchObject({ reason: '42P01' });
   });

@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
-import { aPayment, newPayer, pay } from '@support/payins';
+import { aPayment, pay } from '@support/payins';
+import { asNewUser } from '@support/sessions';
 import { payinCalls, resetWireMock, userCalls } from '@support/wiremock';
 
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
@@ -62,9 +63,10 @@ test.describe('Idempotency — a payer is never created twice', () => {
   test('one key used at the same time for a payer and for two payments: one is done, the others are refused', async ({
     request,
   }) => {
-    const payment = aPayment(await newPayer(request));
+    const owner = await asNewUser(request);
+    const payment = aPayment(owner.payerId);
     await resetWireMock(); // forgets the call of that payer
-    const headers = { 'Idempotency-Key': newKey() };
+    const headers = { ...owner.headers, 'Idempotency-Key': newKey() };
     const responses = await Promise.all([
       request.post('/users', { headers, data: body }),
       pay(request, payment, headers),

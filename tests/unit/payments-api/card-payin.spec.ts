@@ -5,9 +5,14 @@ import { CreatePayin, type CreatePayinDeps } from '@payments-api/application/use
 import { GetPayin } from '@payments-api/application/use-cases/get-payin';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
 import { SettlePayin } from '@payments-api/application/use-cases/settle-payin';
+import type { CreatePayinCommand } from '@payments-api/application/dto/payin.dto';
+import type { RequestContext } from '@payments-api/application/dto/request-context';
 import type { Payin } from '@payments-api/domain/payin/payin';
+import { PayerId } from '@payments-api/domain/payer/value-objects';
 import { ReturnOrigin } from '@payments-api/domain/payin/value-objects';
 import { payinResponseCodec } from '@payments-api/infrastructure/idempotency/payin-response.codec';
+import type { Actor } from '@payments-api/application/dto/actor';
+import { AccountId } from '@payments-api/domain/account/value-objects';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import {
   FakePayinProvider,
@@ -45,8 +50,13 @@ async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOr
     ids: sequentialIds(),
     ...limits,
   };
-  const createPayin = new CreatePayin(deps);
-  const getPayin = new GetPayin(unitOfWork);
+  const owner: Actor = { accountId: AccountId.parse('acc_0123456789ab'), role: 'user', payerId: payer.id };
+  const [creation, reading] = [new CreatePayin(deps), new GetPayin(unitOfWork)];
+  /** As the payer of this pay-in, unless told otherwise. */
+  const createPayin = {
+    execute: (cmd: CreatePayinCommand, ctx: RequestContext, actor: Actor = owner) => creation.execute(cmd, actor, ctx),
+  };
+  const getPayin = { execute: (id: string, actor: Actor = owner) => reading.execute(id, actor) };
   const receive = new ReceiveProviderNotification({
     unitOfWork,
     provider,
@@ -104,7 +114,6 @@ test.describe('CreatePayin / GetPayin use cases (unit, fake provider)', () => {
     ['amount', { amount: { value: 2501, currency: 'EUR' } }],
     ['currency', { amount: { value: 2500, currency: 'USD' } }],
     ['return address', { returnUrl: 'http://localhost:5173/other' }],
-    ['payer', { payerId: 'usr_00000000000a' }],
   ] as const) {
     test(`same key, other ${what}: IDEMPOTENCY_KEY_REUSED`, async () => {
       const { createPayin, command, pay } = await setUp();
@@ -164,6 +173,51 @@ test.describe('CreatePayin / GetPayin use cases (unit, fake provider)', () => {
       });
     });
   }
+});
+
+const ADMIN: Actor = { accountId: AccountId.parse('acc_00000000000a'), role: 'admin' };
+const OTHER: Actor = {
+  accountId: AccountId.parse('acc_00000000000b'),
+  role: 'user',
+  payerId: PayerId.parse('usr_00000000000b'),
+};
+
+test.describe('Who can pay for whom, and read what (unit)', () => {
+  for (const [who, actor] of [
+    ['another user', OTHER],
+    ['an admin', ADMIN],
+  ] as const) {
+    test(`${who} pays for this payer: PAYER_NOT_FOUND like for nobody, also with the key and body of its payment`, async () => {
+      const { provider, createPayin, command, pay } = await setUp();
+      await pay();
+      const refused = createPayin.execute(command, CREATION, actor);
+      await expect(refused).rejects.toMatchObject({ code: 'PAYER_NOT_FOUND', message: `No payer ${command.payerId}` });
+      const nobody = { ...command, payerId: 'usr_000000000000' };
+      await expect(createPayin.execute(nobody, CREATION, actor)).rejects.toMatchObject({
+        code: 'PAYER_NOT_FOUND',
+        message: 'No payer usr_000000000000',
+      });
+      expect(provider.created).toHaveLength(1);
+    });
+  }
+
+  test('the session of a payer that is not stored: PAYER_NOT_FOUND, Mangopay is not asked', async () => {
+    const { provider, createPayin, command } = await setUp();
+    const theirs = { ...command, payerId: 'usr_00000000000b' };
+    expect(await codeOf(createPayin.execute(theirs, CREATION, OTHER))).toBe('PAYER_NOT_FOUND');
+    expect(provider.created).toEqual([]);
+  });
+
+  test('a pay-in is read by its payer and by an admin; for another user it does not exist', async () => {
+    const { getPayin, pay } = await setUp();
+    const payin = await pay();
+    expect(await getPayin.execute(payin.id)).toEqual(payin);
+    expect(await getPayin.execute(payin.id, ADMIN)).toEqual(payin);
+    await expect(getPayin.execute(payin.id, OTHER)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'Pay-in not found',
+    });
+  });
 });
 
 test.describe('Result of a pay-in, told by a notification (unit)', () => {
