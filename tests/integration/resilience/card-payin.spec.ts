@@ -179,7 +179,7 @@ test.describe('Card pay-in, with Mangopay', () => {
     request,
   }) => {
     const payment = aPayment(await newPayer(request));
-    const Resource = { Id: 'payin_m_01JALREADYCREATED', RedirectURL: 'https://pay.example.com/already-created' };
+    const Resource = { Id: `payin_m_${randomUUID()}`, RedirectURL: 'https://pay.example.com/already-created' };
     await faults.processedOnce(1500, { StatusCode: '200', Resource }, PAYINS_PATH);
     const res = await pay(request, payment);
     expect(res.status(), await res.text()).toBe(201);
