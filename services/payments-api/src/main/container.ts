@@ -6,6 +6,7 @@ import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { CreatePayin } from '../application/use-cases/create-payin.js';
 import { CreateRefund } from '../application/use-cases/create-refund.js';
 import { ReceiveRefundNotification } from '../application/use-cases/receive-refund-notification.js';
+import { ReceiveUnknownRefund } from '../application/use-cases/receive-unknown-refund.js';
 import { ReconcileRefunds } from '../application/use-cases/reconcile-refunds.js';
 import { SettleRefund } from '../application/use-cases/settle-refund.js';
 import { SendRefund } from '../application/use-cases/send-refund.js';
@@ -112,7 +113,13 @@ function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopa
     refundNotifications: new ReceiveRefundNotification({
       unitOfWork,
       provider,
-      onUnknownSuccess: alerts.onUnknownRefundSuccess,
+      // anybody can name an unknown id: one call each, Mangopay notifies again if it fails
+      unknownRefunds: new ReceiveUnknownRefund({
+        unitOfWork,
+        provider: once,
+        onUnknownSuccess: alerts.onUnknownRefundSuccess,
+        onUndecided: alerts.onUndecidedRefund,
+      }),
     }),
     reconcileRefunds: new ReconcileRefunds({ ...deps, settleRefund, newRequestId: randomUUID }),
   };

@@ -1,5 +1,5 @@
 import type { Money } from '../../domain/payin/value-objects.js';
-import type { ProviderRefund, RefundId, RefundResult } from '../../domain/refund/refund.js';
+import type { ProviderRefund, RefundAtProvider, RefundId, RefundResult } from '../../domain/refund/refund.js';
 import type { RequestContext } from '../dto/request-context.js';
 
 export interface PayinRefundRequest {
@@ -26,4 +26,6 @@ export interface RefundProvider {
   refundPayin(request: PayinRefundRequest, ctx: RequestContext): Promise<ProviderRefund>;
   /** How the provider ended this refund; undefined = not ended. The only source of truth for a result. */
   readRefund(query: RefundQuery, ctx: RequestContext): Promise<RefundResult | undefined>;
+  /** What the provider shows of a refund that we do not know. REJECTED = it does not know it either. */
+  findRefund(providerRefundId: string, ctx: RequestContext): Promise<RefundAtProvider>;
 }

@@ -1,6 +1,6 @@
 import { ProviderFailure } from '../../application/ports/payment-provider.js';
 import type { PayinRefundRequest, RefundQuery } from '../../application/ports/refund-provider.js';
-import type { ProviderRefund, RefundResult } from '../../domain/refund/refund.js';
+import { type ProviderRefund, type RefundAtProvider, RefundId, type RefundResult } from '../../domain/refund/refund.js';
 import type { MangopayCreateRefundDto, MangopayRefundDto } from './mangopay.dto.js';
 import type { ProviderAnswer } from './resilient-http.js';
 
@@ -55,4 +55,25 @@ export function toRefundResult({ body, attempts }: ProviderAnswer, query: Refund
     throw new ProviderFailure('UNAVAILABLE', 'Provider answered about another refund, pay-in or amount', attempts);
   }
   return resultOf(dto);
+}
+
+const NAMED_TAG = new RegExp(`^${APP_TAG} (ref_[a-z0-9]{12})$`);
+
+/** `madeFor` of a Tag; a Tag that we never write says nothing. */
+function askedFor(tag: unknown): Pick<RefundAtProvider, 'madeFor'> {
+  if (tag === APP_TAG) return { madeFor: 'unnamed' };
+  const id = typeof tag === 'string' ? NAMED_TAG.exec(tag)?.[1] : undefined;
+  return id === undefined ? {} : { madeFor: RefundId.parse(id) };
+}
+
+/** A refund that we only know by its id: without its pay-in or its amount, nothing can be said of it. */
+export function toRefundAtProvider({ body, attempts }: ProviderAnswer, providerRefundId: string): RefundAtProvider {
+  const dto = (body ?? {}) as Partial<MangopayRefundDto>;
+  const { InitialTransactionId: providerPayinId, DebitedFunds: funds } = dto;
+  if (dto.Id !== providerRefundId || !providerPayinId || !funds) {
+    throw new ProviderFailure('UNAVAILABLE', 'Provider answered about another refund, or without its pay-in', attempts);
+  }
+  const result = resultOf(dto);
+  const amount = { value: funds.Amount, currency: funds.Currency };
+  return { providerRefundId, providerPayinId, amount, ...askedFor(dto.Tag), ...(result ? { result } : {}) };
 }

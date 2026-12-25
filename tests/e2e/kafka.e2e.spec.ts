@@ -149,7 +149,7 @@ test.describe('Kafka end to end (Redpanda)', () => {
     request,
   }) => {
     const rid = newResourceId();
-    const types = ['PAYIN_NORMAL_CREATED', 'PAYIN_NORMAL_SUCCEEDED', 'PAYIN_REFUND_SUCCEEDED'];
+    const types = ['PAYIN_NORMAL_CREATED', 'PAYIN_NORMAL_SUCCEEDED', 'PAYIN_REFUND_CREATED'];
     for (const [i, type] of types.entries()) {
       expect((await request.get(hookUrl({ EventType: type, RessourceId: rid, Date: DATE + i }))).status()).toBe(200);
     }

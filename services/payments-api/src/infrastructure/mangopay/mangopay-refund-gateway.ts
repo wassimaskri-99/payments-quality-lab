@@ -1,16 +1,25 @@
 import type { RequestContext } from '../../application/dto/request-context.js';
 import { ProviderFailure } from '../../application/ports/payment-provider.js';
 import type { PayinRefundRequest, RefundProvider, RefundQuery } from '../../application/ports/refund-provider.js';
-import type { ProviderRefund, RefundResult } from '../../domain/refund/refund.js';
+import type { ProviderRefund, RefundAtProvider, RefundResult } from '../../domain/refund/refund.js';
 import { providerIdempotencyKey } from './idempotency-key.js';
 import type { MangopayClient } from './mangopay-client.js';
-import { fromCreatedRefundDto, keyedContent, toCreateRefundDto, toRefundResult } from './mangopay-refund.mapper.js';
+import {
+  fromCreatedRefundDto,
+  keyedContent,
+  toCreateRefundDto,
+  toRefundAtProvider,
+  toRefundResult,
+} from './mangopay-refund.mapper.js';
 
 /**
  * Refusals given before Mangopay looks at the Idempotency-Key: they say nothing of an earlier try with the same key, which may
  * have moved the money. A token request refused never comes here as REJECTED (mangopay-client.ts).
  */
 const BEFORE_THE_KEY = [401, 403, 408];
+
+/** Read as a step in the path, even when encoded: this id comes from a caller that nobody knows, and would choose the URL. */
+const DOTS = /^\.{1,2}$/;
 
 /** Adapter: RefundProvider port -> refunds of Mangopay (docs/adr/0015-refunds.md). */
 export class MangopayRefundGateway implements RefundProvider {
@@ -25,8 +34,16 @@ export class MangopayRefundGateway implements RefundProvider {
   }
 
   async readRefund(query: RefundQuery, ctx: RequestContext): Promise<RefundResult | undefined> {
-    const path = `/refunds/${encodeURIComponent(query.providerRefundId)}`;
-    return toRefundResult(await this.client.send({ method: 'GET', path, ctx }), query);
+    return toRefundResult(await this.view(query.providerRefundId, ctx), query);
+  }
+
+  async findRefund(providerRefundId: string, ctx: RequestContext): Promise<RefundAtProvider> {
+    if (DOTS.test(providerRefundId)) throw new ProviderFailure('REJECTED', 'Not the id of a refund', 0);
+    return toRefundAtProvider(await this.view(providerRefundId, ctx), providerRefundId);
+  }
+
+  private view(providerRefundId: string, ctx: RequestContext) {
+    return this.client.send({ method: 'GET', path: `/refunds/${encodeURIComponent(providerRefundId)}`, ctx });
   }
 }
 

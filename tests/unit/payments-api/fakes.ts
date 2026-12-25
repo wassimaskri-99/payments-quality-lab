@@ -25,7 +25,12 @@ import { AccountId, type Password } from '@payments-api/domain/account/value-obj
 import { PayerId } from '@payments-api/domain/payer/value-objects';
 import type { PayinOutcome } from '@payments-api/domain/payin/payin';
 import { PayinId } from '@payments-api/domain/payin/value-objects';
-import { type ProviderRefund, RefundId, type RefundResult } from '@payments-api/domain/refund/refund';
+import {
+  type ProviderRefund,
+  type RefundAtProvider,
+  RefundId,
+  type RefundResult,
+} from '@payments-api/domain/refund/refund';
 import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
@@ -254,6 +259,8 @@ export class FakeRefundProvider implements RefundProvider {
   /** Mangopay does the refund, but its answer is lost. */
   loseAnswerWith: ProviderFailure | undefined;
   readonly read: string[] = [];
+  /** What Mangopay shows of a refund, by its id; its result is always `result`. */
+  readonly shown = new Map<string, RefundAtProvider>();
   /** What happens before Mangopay answers. */
   onAsk: (() => Promise<void>) | undefined;
 
@@ -267,6 +274,8 @@ export class FakeRefundProvider implements RefundProvider {
       ...(this.result ? { result: this.result } : {}),
     };
     this.made.set(refundId, refund);
+    const { providerPayinId, amount } = request;
+    this.shown.set(refund.providerRefundId, { ...refund, providerPayinId, amount, madeFor: refundId });
     if (this.loseAnswerWith) throw this.loseAnswerWith;
     return refund;
   }
@@ -277,6 +286,20 @@ export class FakeRefundProvider implements RefundProvider {
     await this.onAsk?.();
     if (this.refuseWith) throw this.refuseWith;
     return this.result;
+  }
+
+  async findRefund(providerRefundId: string): Promise<RefundAtProvider> {
+    this.read.push(providerRefundId);
+    await this.onAsk?.();
+    if (this.refuseWith) throw this.refuseWith;
+    const shown = this.shown.get(providerRefundId);
+    if (!shown) throw new ProviderFailure('REJECTED', 'Provider rejected the request (404)', 1, 404);
+    const { providerPayinId, amount, madeFor } = shown;
+    return {
+      ...{ providerRefundId, providerPayinId, amount },
+      ...(madeFor ? { madeFor } : {}),
+      ...(this.result ? { result: this.result } : {}),
+    };
   }
 }
 

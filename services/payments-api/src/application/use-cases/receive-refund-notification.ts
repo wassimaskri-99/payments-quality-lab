@@ -7,12 +7,13 @@ import type { RefundProvider } from '../ports/refund-provider.js';
 import type { TransactionalStores, UnitOfWork } from '../ports/unit-of-work.js';
 import { unconfirmed } from './notification-errors.js';
 import { fromProvider } from './provider-call.js';
+import type { ReceiveUnknownRefund } from './receive-unknown-refund.js';
 
 export interface ReceiveRefundNotificationDeps {
   readonly unitOfWork: UnitOfWork;
   readonly provider: Pick<RefundProvider, 'readRefund'>;
-  /** Either made without us, or its id is not stored yet: then the reconciliation finds it. */
-  readonly onUnknownSuccess: (event: PaymentEvent, ctx: RequestContext) => void;
+  /** For a result about an id that we do not know. */
+  readonly unknownRefunds: Pick<ReceiveUnknownRefund, 'execute'>;
 }
 
 interface Known {
@@ -29,18 +30,16 @@ export class ReceiveRefundNotification {
   constructor(private readonly deps: ReceiveRefundNotificationDeps) {}
 
   async execute(event: PaymentEvent, ctx: RequestContext): Promise<NotificationOutcome> {
-    const { unitOfWork, onUnknownSuccess } = this.deps;
+    const { unitOfWork, unknownRefunds } = this.deps;
     const known = await unitOfWork.run(stores => find(event.resourceId, stores));
+    if (!known && announcedRefundResult(event)) return unknownRefunds.execute(event, ctx);
     const result = known && (await this.confirmedResult(event, known, ctx)); // network: outside the unit of work
-    const accepted = await unitOfWork.run<NotificationOutcome>(async stores => {
+    return unitOfWork.run<NotificationOutcome>(async stores => {
       if (!(await stores.receipts.firstReceipt(event))) return 'duplicate';
       if (known) return accept(event, known, result, stores);
       await stores.outbox.add(event, ctx);
       return 'published';
     });
-    const succeeded = announcedRefundResult(event) === 'SUCCEEDED';
-    if (!known && accepted === 'published' && succeeded) onUnknownSuccess(event, ctx);
-    return accepted;
   }
 
   /** What Mangopay says of a refund that is announced as ended and that we still think running. */

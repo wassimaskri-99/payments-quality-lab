@@ -44,6 +44,21 @@ export interface ProviderRefund {
 export type RefundResult =
   { readonly status: 'SUCCEEDED' } | { readonly status: 'FAILED'; readonly failureCode?: string };
 
+/** What Mangopay shows of a refund when we only have its id: enough to find ours, if there is one. */
+export interface RefundAtProvider extends ProviderRefund {
+  readonly providerPayinId: string;
+  /** Not a Money: a refund made elsewhere follows none of our limits. */
+  readonly amount: { readonly value: number; readonly currency: string };
+  /** The refund of ours it was asked for; 'unnamed' = asked by us, before we said for which one; undefined = maybe not by us. */
+  readonly madeFor?: RefundId | 'unnamed';
+}
+
+/** 'undecided' = it may be one of these, and guessing could record it twice or lose another one. */
+export type RefundMatch =
+  | { readonly kind: 'one'; readonly refund: Refund }
+  | { readonly kind: 'undecided'; readonly suspects: readonly Refund[] }
+  | { readonly kind: 'none' };
+
 export type NewRefund = Omit<Refund, 'status' | 'failureCode' | 'providerRefundId' | 'updatedAt'>;
 
 export const requestRefund = (refund: NewRefund): Refund => ({
@@ -97,3 +112,24 @@ export function refuseRefund(refund: Refund, at: Date): Refund {
 function checkRunning({ status }: Refund): void {
   if (status !== 'CREATED') throw new DomainError('refund-transition', `A refund that is ${status} does not change`);
 }
+
+/** Which of the `refunds` of its pay-in is this one? */
+export function matchRefund(found: RefundAtProvider, refunds: readonly Refund[]): RefundMatch {
+  const known = refunds.find(({ providerRefundId }) => providerRefundId === found.providerRefundId);
+  if (known) return { kind: 'one', refund: known };
+  const { madeFor } = found;
+  const waiting = refunds.filter(refund => isWaitingFor(refund, found));
+  const isNamed = madeFor !== undefined && madeFor !== 'unnamed';
+  const suspects = isNamed ? refunds.filter(({ id }) => id === madeFor) : waiting;
+  const [suspect, ...others] = suspects;
+  if (!suspect) return { kind: 'none' };
+  const isSure = madeFor !== undefined && others.length === 0 && waiting.includes(suspect);
+  return isSure ? { kind: 'one', refund: suspect } : { kind: 'undecided', suspects };
+}
+
+/** Its answer was lost, and it has this amount. */
+const isWaitingFor = ({ status, providerRefundId, amount }: Refund, found: RefundAtProvider): boolean =>
+  status === 'CREATED' &&
+  providerRefundId === undefined &&
+  amount.value === found.amount.value &&
+  amount.currency === found.amount.currency;
