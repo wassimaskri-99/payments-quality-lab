@@ -36,9 +36,10 @@ relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Pri
 
 **Limites connues.**
 
-- Si l'API s'arrête entre la réponse de Mangopay et l'écriture du pay-in, et que le client ne réessaie jamais avec la même
-  clé, sa notification arrive comme celle d'un pay-in inconnu : le crédit manque au ledger. Il faut une réconciliation
-  périodique (pas faite).
+- Si toutes les notifications d'un pay-in se perdent, il reste `CREATED` et le crédit manque au ledger. Si l'API perd ses
+  lignes (redémarrage en `PERSISTENCE=memory`, sauvegarde ancienne restaurée), la notification arrive comme celle d'un
+  pay-in inconnu. Un arrêt entre la réponse de Mangopay et l'écriture ne perd pas de crédit : personne n'a encore reçu la
+  page de paiement. Réconciliation proposée : [ADR 0013](0013-payin-reconciliation.md).
 - Une relecture lente peut dépasser les 2 s de Mangopay : la notification est renvoyée et traitée comme un doublon.
 - `returnUrl` n'est pas comparée à une liste d'origines autorisées : à faire avant d'ouvrir l'API à d'autres que notre front.
 - `GET /payins/{id}` n'est pas authentifié, comme `GET /users/{id}`.
