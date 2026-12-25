@@ -26,7 +26,15 @@ if [ -z "${PAYMENTS_API_URL:-}" ]; then
   MANGOPAY_MOCK_PORT=$mangopay PRISM_PORT=$prism HOOK_URL=http://127.0.0.1:$api/hooks/mangopay \
     node --import tsx mocks/mangopay/server.ts &
   pids+=($!)
-  PORT=$api LOG=off PERSISTENCE=memory MANGOPAY_BASE_URL=http://127.0.0.1:$mangopay \
+  # one admin (admin@example.com). Its password: FRONT_ADMIN_PASSWORD, or a random one shown here, for this run only
+  if [ -z "${FRONT_ADMIN_PASSWORD:-}" ]; then
+    FRONT_ADMIN_PASSWORD=$(node -p "require('node:crypto').randomBytes(12).toString('base64url')")
+    echo "admin space: admin@example.com / $FRONT_ADMIN_PASSWORD"
+  fi
+  admins=$(FRONT_ADMIN_PASSWORD=$FRONT_ADMIN_PASSWORD node --import tsx -e \
+    "import('./tests/front/admin-account.ts').then(m => console.log(m.adminAccounts(process.env.FRONT_ADMIN_PASSWORD)))")
+  SESSION_COOKIE_SECURE=0 ADMIN_ACCOUNTS=$admins \
+    PORT=$api LOG=off PERSISTENCE=memory MANGOPAY_BASE_URL=http://127.0.0.1:$mangopay \
     RETURN_URL_ORIGINS=http://127.0.0.1:$front,http://localhost:$front \
     node --import tsx services/payments-api/src/main/server.ts &
   pids+=($!)
