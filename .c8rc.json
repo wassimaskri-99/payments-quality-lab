@@ -15,7 +15,12 @@
     "services/payments-api/src/application/ports/outbox.ts",
     "services/payments-api/src/application/ports/payin-repository.ts",
     "services/payments-api/src/application/ports/unit-of-work.ts",
-    "services/payments-api/src/application/ports/webhook-dedup-store.ts"
+    "services/payments-api/src/application/ports/webhook-dedup-store.ts",
+    "services/payments-api/src/application/ports/account-repository.ts",
+    "services/payments-api/src/application/ports/login-attempts.ts",
+    "services/payments-api/src/application/ports/password-hasher.ts",
+    "services/payments-api/src/application/ports/session-repository.ts",
+    "services/payments-api/src/application/dto/actor.ts"
   ],
   "exclude-after-remap": true,
   "reporter": ["html", "text-summary", "lcov"],
