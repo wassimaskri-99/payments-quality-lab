@@ -123,6 +123,52 @@ test.describe('checkout-client -> payments-api (Pact consumer)', () => {
     });
   });
 
+  test('starts a card payment and gets the page to go to', async () => {
+    const payment = {
+      payerId: 'usr_0123456789ab',
+      amount: { value: 2500, currency: 'EUR' as const },
+      returnUrl: 'http://localhost:5173/paiements/retour',
+    };
+    pact
+      .given('a payer usr_0123456789ab exists')
+      .uponReceiving('a request to start a card payment')
+      .withRequest({
+        method: 'POST',
+        path: '/payins',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': regex(KEY_FORMAT, '7a2d3b65-1e8f-4d2c-8c9f-2a3b4c5d6e7f'),
+        },
+        body: payment,
+      })
+      .willRespondWith({
+        status: 201,
+        body: {
+          ...payment,
+          id: regex('^pay_[a-z0-9]{12}$', 'pay_0123456789ab'),
+          status: 'CREATED',
+          redirectUrl: regex('^https?://.+', 'https://pay.example.com/1'),
+        },
+      });
+
+    await pact.executeTest(async server => {
+      const payin = await new PaymentsClient(server.url).createPayin(payment, '7a2d3b65-1e8f-4d2c-8c9f-2a3b4c5d6e7f');
+      expect(payin).toMatchObject({ status: 'CREATED', redirectUrl: 'https://pay.example.com/1' });
+    });
+  });
+
+  test('gets 404 for an unknown pay-in', async () => {
+    pact
+      .uponReceiving('a request for an unknown pay-in')
+      .withRequest({ method: 'GET', path: '/payins/pay_000000000000' })
+      .willRespondWith({ status: 404, body: errorBody('NOT_FOUND') });
+
+    await pact.executeTest(async server => {
+      const err = await new PaymentsClient(server.url).getPayin('pay_000000000000').catch(e => e);
+      expect(err.code).toBe('NOT_FOUND');
+    });
+  });
+
   test('gets 404 for an unknown payer', async () => {
     pact
       .given('no payer usr_000000000000 exists')

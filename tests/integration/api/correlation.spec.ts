@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { connect } from 'node:net';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
 
@@ -56,23 +57,71 @@ test.describe('X-Request-Id correlation', () => {
   });
 });
 
+test.describe('An address or a method the API does not serve', () => {
+  for (const [what, method, path, status, code] of [
+    ['an unknown route', 'GET', '/no-such-route?email=jean@example.com', 404, 'NOT_FOUND'],
+    ['a method that is not served', 'DELETE', '/payins?email=jean@example.com', 404, 'NOT_FOUND'],
+    ['an address that cannot be decoded', 'GET', '/users/%zz?jean@example.com', 400, 'VALIDATION_ERROR'],
+    ['an id of 101 characters', 'GET', `/payins/${'a'.repeat(86)}jean@example.com`, 404, 'NOT_FOUND'],
+  ] as const) {
+    test(`${what}: ${status}, { code, message } like every error, an X-Request-Id, no copy of the address`, async ({
+      request,
+    }) => {
+      const res = await request.fetch(path, { method });
+      const body = await res.json();
+      expect.soft([res.status(), body.code]).toEqual([status, code]);
+      expect.soft(validateAgainst('Error', body)).toEqual([]);
+      expect.soft(res.headers()['x-request-id']).toMatch(UUID);
+      expect.soft(JSON.stringify(body)).not.toContain('jean@example.com');
+    });
+  }
+});
+
+test.describe('A request that is not HTTP', () => {
+  /** What the API answers to these bytes: HTTP clients refuse to send them. */
+  const answerTo = (bytes: string, baseURL: string) =>
+    new Promise<string>((resolve, reject) => {
+      const { hostname, port } = new URL(baseURL);
+      const socket = connect(Number(port), hostname, () => socket.write(bytes));
+      let answer = '';
+      socket.on('data', chunk => (answer += chunk.toString()));
+      socket.on('close', () => resolve(answer));
+      socket.on('error', reject);
+    });
+
+  for (const [what, bytes, status] of [
+    ['garbage', 'jean@example.com\r\n\r\n', 400],
+    ['an address longer than the server reads', `GET /jean@example.com${'a'.repeat(20_000)} HTTP/1.1\r\n\r\n`, 431],
+  ] as const) {
+    test(`${what}: ${status}, { code, message } and an X-Request-Id`, async ({ baseURL }) => {
+      const answer = await answerTo(bytes, baseURL!);
+      const [head, body] = answer.split('\r\n\r\n');
+      expect(head).toMatch(new RegExp(`^HTTP/1.1 ${status} `));
+      expect(/^X-Request-Id: (.*)$/m.exec(head!)?.[1]).toMatch(UUID);
+      expect(validateAgainst('Error', JSON.parse(body!))).toEqual([]);
+      expect(answer).not.toContain('jean');
+    });
+  }
+});
+
 test.describe('GET /ready', () => {
   test.afterEach(async ({ request }) => {
     await request.put('/__test/event-bus', { data: { down: false } });
   });
 
-  test('answers 200 with the Ready schema when the event bus is reachable', async ({ request }) => {
+  test('answers 200 with the Ready schema when everything is reachable', async ({ request }) => {
     const res = await request.get('/ready');
     expect(res.status()).toBe(200);
     expect(validateAgainst('Ready', await res.json())).toEqual([]);
   });
 
-  test('answers 503 NOT_READY when the event bus is down', async ({ request }) => {
+  const durable = process.env.PERSISTENCE === 'postgres'; // then the outbox keeps the events
+  test(`event bus down: ${durable ? '200, the outbox keeps the events' : '503 NOT_READY'}`, async ({ request }) => {
     await request.put('/__test/event-bus', { data: { down: true } });
     const res = await request.get('/ready');
-    expect(res.status()).toBe(503);
     const body = await res.json();
-    expect(validateAgainst('Error', body)).toEqual([]);
-    expect(body.code).toBe('NOT_READY');
+    expect(res.status()).toBe(durable ? 200 : 503);
+    expect(validateAgainst(durable ? 'Ready' : 'Error', body)).toEqual([]);
+    expect(body).toMatchObject(durable ? { status: 'ready' } : { code: 'NOT_READY' });
   });
 });

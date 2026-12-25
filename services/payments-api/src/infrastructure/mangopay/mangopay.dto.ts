@@ -5,6 +5,12 @@ export interface MangopayTokenDto {
   readonly expires_in: number;
 }
 
+/** GET /responses/{IdempotencyKey}: the answer to the first request that carried this key. */
+export interface MangopayApiResponseDto {
+  readonly StatusCode: string;
+  readonly Resource: unknown;
+}
+
 export interface MangopayCreateNaturalUserDto {
   readonly FirstName: string;
   readonly LastName: string;
@@ -23,4 +29,30 @@ export interface MangopayNaturalUserDto {
   readonly UserCategory: 'PAYER' | 'OWNER';
   readonly CreationDate: number;
   readonly Tag?: string;
+}
+
+export interface MangopayMoneyDto {
+  readonly Currency: string;
+  /** Integer cents, like ours. */
+  readonly Amount: number;
+}
+
+export interface MangopayCreateCardWebPayInDto {
+  readonly AuthorId: string;
+  readonly CreditedWalletId: string;
+  readonly DebitedFunds: MangopayMoneyDto;
+  readonly Fees: MangopayMoneyDto;
+  readonly ReturnURL: string;
+  readonly CardType: 'CB_VISA_MASTERCARD';
+  readonly Culture: 'FR';
+  readonly SecureMode: 'DEFAULT';
+  readonly Tag?: string;
+}
+
+export interface MangopayCardWebPayInDto {
+  readonly Id: string;
+  readonly Status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
+  readonly ResultCode?: string | null;
+  readonly RedirectURL?: string;
+  readonly DebitedFunds: MangopayMoneyDto;
 }

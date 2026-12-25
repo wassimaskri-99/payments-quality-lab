@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { PendingEvents } from '../../../application/ports/outbox.js';
 import type { PayerRepository } from '../../../application/ports/payer-repository.js';
 import { Email, PayerId, PersonName } from '../../../domain/payer/value-objects.js';
 import type { RecordingEventPublisher } from '../../../infrastructure/messaging/publishers.js';
@@ -13,7 +14,7 @@ interface SeedPayerRequest {
 // Registered only when TEST_HOOKS=1 (Pact provider states, event assertions). Never in a real deployment.
 export function testHookRoutes(
   app: FastifyInstance,
-  deps: { payers: PayerRepository; publisher: RecordingEventPublisher },
+  deps: { payers: PayerRepository; publisher: RecordingEventPublisher; pendingEvents: PendingEvents | undefined },
 ): void {
   app.post<{ Body: SeedPayerRequest }>('/__test/users', async (req, reply) => {
     const providerUserId = `user_m_seeded_${req.body.id}`; // one provider user per payer, like Mangopay
@@ -29,6 +30,8 @@ export function testHookRoutes(
   });
 
   app.get('/__test/published', async () => deps.publisher.published);
+
+  app.get('/__test/outbox', async () => deps.pendingEvents?.backlog() ?? { pending: 0, oldestAgeSeconds: 0 });
 
   app.delete('/__test/published', async (_req, reply) => {
     deps.publisher.published.length = 0;

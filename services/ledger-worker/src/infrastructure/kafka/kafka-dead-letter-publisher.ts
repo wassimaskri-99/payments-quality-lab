@@ -20,6 +20,7 @@ export class KafkaDeadLetterPublisher implements DeadLetterPublisher {
             'original-topic': this.sourceTopic,
             'original-partition': String(message.partition),
             'original-offset': message.offset,
+            ...(message.requestId === undefined ? {} : { 'x-request-id': message.requestId }),
           },
         },
       ],

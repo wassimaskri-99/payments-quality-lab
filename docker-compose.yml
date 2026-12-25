@@ -23,11 +23,17 @@ services:
       MANGOPAY_BASE_URL: ${MANGOPAY_BASE_URL:-http://mangopay-mock:4010}
       MANGOPAY_CLIENT_ID: ${MANGOPAY_CLIENT_ID:-mock-client}
       MANGOPAY_API_KEY: ${MANGOPAY_API_KEY:-mock-key}
+      MANGOPAY_PLATFORM_WALLET_ID: ${MANGOPAY_PLATFORM_WALLET_ID:-}
+      # empty = a payer may be sent back to any site
+      RETURN_URL_ORIGINS: ${RETURN_URL_ORIGINS:-}
       HOST: 0.0.0.0
       PORT: 3000
       TEST_HOOKS: ${TEST_HOOKS:-0}
       PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-3000}
       PROVIDER_MAX_ATTEMPTS: ${PROVIDER_MAX_ATTEMPTS:-3}
+      PROVIDER_RETRY_AFTER_MAX_MS: ${PROVIDER_RETRY_AFTER_MAX_MS:-2000}
+      PAYIN_RECONCILE_INTERVAL_MS: ${PAYIN_RECONCILE_INTERVAL_MS:-300000}
+      SHUTDOWN_REQUESTS_TIMEOUT_MS: ${SHUTDOWN_REQUESTS_TIMEOUT_MS:-80000}
       KAFKA_BROKERS: ${API_KAFKA_BROKERS:-}
       # memory (default) or postgres: then start with --profile db and run `npm run db:migrate` once
       PERSISTENCE: ${PERSISTENCE:-memory}
@@ -41,7 +47,10 @@ services:
       postgres:
         condition: service_healthy
         required: false # only with the profile db
-    stop_grace_period: 15s
+    # At worst: the slowest request, 65 s of calls to Mangopay (the lease of a key without its margin, ADR 0009) + 12 s to
+    # read a result notified early (ADR 0013), cut at SHUTDOWN_REQUESTS_TIMEOUT_MS (80 s), then the batch of the relay, 20 events x 1.5 s
+    # (OUTBOX_BATCH_SIZE x KAFKA_PUBLISH_TIMEOUT_MS)
+    stop_grace_period: 120s
 
   ledger-worker:
     build:
@@ -49,6 +58,10 @@ services:
       dockerfile: services/ledger-worker/Dockerfile
     environment:
       KAFKA_BROKERS: redpanda:29092
+      # like payments-api: memory (default) or postgres
+      PERSISTENCE: ${PERSISTENCE:-memory}
+      DB_HOST: postgres
+      DB_PASSWORD: ${LEDGER_APP_PASSWORD:-}
     ports:
       - "3100:3100"
     restart: on-failure
@@ -57,6 +70,9 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false # only with the profile db
     profiles: ["kafka"]
 
   redpanda:

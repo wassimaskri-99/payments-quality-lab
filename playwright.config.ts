@@ -12,6 +12,8 @@ const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 // TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
 const target = process.env.TARGET_URL;
+// Pact sends usage statistics to its authors unless told otherwise: the tests talk to nobody outside
+process.env.PACT_DO_NOT_TRACK ??= 'true';
 // SIGTERM instead of the default SIGKILL: our servers exit cleanly, so c8 can collect their coverage.
 // Servers run as one node process each: an npm/tsx wrapper would relay a second SIGTERM and kill the
 // server while it is still closing, before it writes its coverage.
@@ -25,6 +27,11 @@ if (postgres) {
     process.env[`${name}_PASSWORD`] ??= randomBytes(24).toString('hex');
   }
 }
+
+const storageEnv = (passwordVariable: string): Record<string, string> =>
+  postgres
+    ? { PERSISTENCE: 'postgres', DB_PORT: String(LANE.postgres), DB_PASSWORD: process.env[passwordVariable] ?? '' }
+    : { PERSISTENCE: 'memory' };
 
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020+offset) -> Prism (Mangopay mock, :4010+offset)
 export default defineConfig({
@@ -42,6 +49,7 @@ export default defineConfig({
     { name: 'events', testDir: 'tests/integration/events' },
     ...(postgres ? [{ name: 'persistence', testDir: 'tests/persistence' }] : []),
     { name: 'e2e', testDir: 'tests/e2e' },
+    ...(postgres && kafka ? [{ name: 'e2e-persistence', testDir: 'tests/e2e-persistence' }] : []),
     { name: 'contract-consumer', testDir: 'tests/contract/consumer' },
     // the provider verifies the contract the consumer tests just wrote
     { name: 'contract-provider', testDir: 'tests/contract/provider', dependencies: ['contract-consumer'] },
@@ -61,18 +69,6 @@ export default defineConfig({
               },
             ]
           : []),
-        ...(kafka
-          ? [
-              {
-                command: 'node --import tsx services/ledger-worker/src/main/worker.ts',
-                url: `http://127.0.0.1:${LANE.worker}/health`,
-                reuseExistingServer: true,
-                timeout: 90_000,
-                gracefulShutdown,
-                env: { KAFKA_BROKERS: kafka, WORKER_PORT: String(LANE.worker), ...kafkaNames },
-              },
-            ]
-          : []),
         ...(postgres
           ? [
               {
@@ -81,6 +77,23 @@ export default defineConfig({
                 reuseExistingServer: false, // its passwords are those of another run
                 timeout: 120_000,
                 gracefulShutdown,
+              },
+            ]
+          : []),
+        ...(kafka
+          ? [
+              {
+                command: 'node --import tsx services/ledger-worker/src/main/worker.ts',
+                url: `http://127.0.0.1:${LANE.worker}/health`,
+                reuseExistingServer: true,
+                timeout: 90_000,
+                gracefulShutdown,
+                env: {
+                  KAFKA_BROKERS: kafka,
+                  WORKER_PORT: String(LANE.worker),
+                  ...kafkaNames,
+                  ...storageEnv('LEDGER_APP_PASSWORD'),
+                },
               },
             ]
           : []),
@@ -99,10 +112,7 @@ export default defineConfig({
             PROVIDER_MAX_ATTEMPTS: '3',
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
-            PERSISTENCE: postgres ? 'postgres' : 'memory',
-            ...(postgres
-              ? { DB_PORT: String(LANE.postgres), DB_PASSWORD: process.env.PAYMENTS_APP_PASSWORD ?? '' }
-              : {}),
+            ...storageEnv('PAYMENTS_APP_PASSWORD'),
             ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames } : {}),
           },
         },

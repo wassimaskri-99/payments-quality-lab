@@ -1,46 +1,35 @@
-// Ledger of payment events. Pure: no Kafka, no JSON, no I/O.
+// What an event of payments.events means for the ledger. Pure: no Kafka, no JSON, no storage.
 export interface PaymentEventFact {
   readonly eventId: string;
   readonly type: string;
   readonly resourceId: string;
-  readonly occurredAt: string;
+  readonly occurredAt: Date;
+  /** Only on the events of a pay-in known by payments-api. */
+  readonly payin?: {
+    readonly payinId: string;
+    readonly status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
+    readonly amount: { readonly value: number; readonly currency: 'EUR' | 'USD' | 'GBP' };
+  };
 }
 
-export interface LedgerEntry extends PaymentEventFact {
-  readonly partition: number;
-  readonly offset: string;
+/** A money movement, in integer cents. */
+export interface LedgerEntry {
+  readonly eventId: string;
+  readonly payinId: string;
+  readonly amountCents: number;
+  readonly currency: string;
+  readonly direction: 'credit' | 'debit';
 }
 
-export interface LedgerStats {
-  processed: number;
-  duplicates: number;
-  deadLettered: number;
-}
-
-export type RecordOutcome = 'recorded' | 'duplicate';
-
-export class Ledger {
-  private readonly entries: LedgerEntry[] = [];
-  private readonly seen = new Set<string>();
-  readonly stats: LedgerStats = { processed: 0, duplicates: 0, deadLettered: 0 };
-
-  /** Records an event once per eventId (Mangopay retries, producer retries and replays are absorbed). */
-  record(entry: LedgerEntry): RecordOutcome {
-    if (this.seen.has(entry.eventId)) {
-      this.stats.duplicates++;
-      return 'duplicate';
-    }
-    this.seen.add(entry.eventId);
-    this.entries.push(entry);
-    this.stats.processed++;
-    return 'recorded';
-  }
-
-  noteDeadLetter(): void {
-    this.stats.deadLettered++;
-  }
-
-  list(resourceId?: string): readonly LedgerEntry[] {
-    return resourceId === undefined ? this.entries : this.entries.filter(e => e.resourceId === resourceId);
-  }
+/** Money moves only when a pay-in has succeeded: credit of its amount. Any other event moves nothing. */
+export function entryFor(event: PaymentEventFact): LedgerEntry | undefined {
+  const { payin } = event;
+  if (event.type !== 'PAYIN_NORMAL_SUCCEEDED' || payin?.status !== 'SUCCEEDED') return undefined;
+  return {
+    eventId: event.eventId,
+    payinId: payin.payinId,
+    amountCents: payin.amount.value,
+    currency: payin.amount.currency,
+    direction: 'credit',
+  };
 }

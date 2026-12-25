@@ -6,6 +6,8 @@ export interface IncomingMessage {
   readonly value: string | undefined;
   readonly partition: number;
   readonly offset: string;
+  /** x-request-id header: the request that caused the event (docs/adr/0007-correlation-id.md). */
+  readonly requestId?: string | undefined;
 }
 
 export type ValidationResult =
@@ -25,8 +27,10 @@ export interface DeadLetterPublisher {
  * Only the metrics of docs/quality/kpi-catalogue.md exist; label values come from closed lists.
  */
 export interface LedgerMetricLabels {
-  readonly ledger_entries_total: { readonly outcome: 'recorded' | 'duplicate' };
-  readonly dlq_messages_total: { readonly reason: 'invalid_json' | 'schema_violation' | 'key_mismatch' };
+  readonly ledger_entries_total: { readonly outcome: 'recorded' | 'no_entry' | 'already_credited' | 'duplicate' };
+  readonly dlq_messages_total: {
+    readonly reason: 'invalid_json' | 'schema_violation' | 'key_mismatch' | 'storage_refused';
+  };
 }
 
 export type LedgerMetricName = keyof LedgerMetricLabels;

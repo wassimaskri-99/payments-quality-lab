@@ -157,10 +157,10 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
     const { getPayer } = setup();
     const unknown = await errorOf(getPayer.execute('usr_000000000000'));
     expect(unknown.code).toBe('NOT_FOUND');
-    expect(unknown.message).toBe('User usr_000000000000 not found');
+    expect(unknown.message).toBe('User not found');
     const malformed = await errorOf(getPayer.execute('../etc/passwd'));
     expect(malformed.code).toBe('NOT_FOUND');
-    expect(malformed.message).toBe('User ../etc/passwd not found');
+    expect(malformed.message).toBe('User not found');
   });
 
   test('application and provider errors are named after their class (the label in logs)', () => {

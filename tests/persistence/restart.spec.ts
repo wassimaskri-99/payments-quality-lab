@@ -1,9 +1,12 @@
-import { ApiProcess } from '@support/api-process';
+import { ApiProcess } from '@support/service-process';
 import { adminSettings, appSettings, sql } from '@support/database';
+import { hookUrl } from '@support/events';
 import { newKey } from '@support/keys';
+import { newPayin } from '@support/payins';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
-import { faults, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
+import { rawConnection, unfinishedRequest } from '@support/unfinished-request';
+import { faults, payinIs, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
 
 const payer = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' };
 
@@ -23,9 +26,10 @@ test.describe('API process and stored data (persistence)', () => {
       MANGOPAY_BASE_URL: WIREMOCK,
       PROVIDER_TIMEOUT_MS: '1000',
       PROVIDER_MAX_ATTEMPTS: '1',
-      IDEMPOTENCY_LEASE_MS: '2000',
+      IDEMPOTENCY_LEASE_MS: '5000', // 5 provider calls of 1 s: the shortest one accepted
       IDEMPOTENCY_WAIT_MS: '0',
       IDEMPOTENCY_PURGE_INTERVAL_MS: '100',
+      SHUTDOWN_REQUESTS_TIMEOUT_MS: '3000',
     });
     await api.start();
   });
@@ -37,6 +41,20 @@ test.describe('API process and stored data (persistence)', () => {
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
       body: JSON.stringify(payer),
     });
+
+  test('a payment started before a restart gets its result after it, in the right row', async ({ playwright }) => {
+    const request = await playwright.request.newContext({ baseURL: api.url });
+    const payin = await newPayin(request);
+    expect(await api.stop()).toBe(0);
+    await api.start();
+
+    await payinIs(payin, { Status: 'FAILED', ResultCode: '101101' });
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_FAILED', RessourceId: payin.providerPayinId, Date: 1_766_000_090 });
+    expect((await request.get(url)).status()).toBe(200);
+    const read = await (await request.get(`/payins/${payin.id}`)).json();
+    expect(read).toMatchObject({ ...payin, updatedAt: expect.any(String), status: 'FAILED', failureCode: '101101' });
+    await request.dispose();
+  });
 
   test('after a restart the payer is still there and the same key is still a replay', async () => {
     const key = newKey();
@@ -62,6 +80,60 @@ test.describe('API process and stored data (persistence)', () => {
     const db = adminSettings(freshDatabase);
     expect(await sql(db, 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 1 }]);
     expect(await sql(db, 'SELECT status FROM app.idempotency_keys')).toEqual([{ status: 'completed' }]);
+  });
+
+  test('a request completed on an open connection during the stop reads PostgreSQL, then the process exits 0', async ({
+    freshDatabase,
+  }) => {
+    const { id } = (await (await create(newKey())).json()) as { id: string };
+    const calls = (await userCalls()).length;
+    await faults.slow(900);
+    const running = create(newKey()); // keeps the API stopping for a while
+    const late = await unfinishedRequest(api.url, `/users/${id}`);
+    await expect.poll(async () => (await userCalls()).length).toBe(calls + 1);
+    const stopped = api.stop('SIGTERM');
+    await expect
+      .poll(() =>
+        fetch(api.url).then(
+          () => 'open',
+          () => 'refused',
+        ),
+      )
+      .toBe('refused');
+
+    const answer = await late.complete();
+    expect([answer.status, (JSON.parse(answer.body) as { id: string }).id]).toEqual([200, id]);
+    expect(answer.headers).toMatch(/^x-request-id: [0-9a-f-]{36}$/im);
+    expect(answer.headers).toMatch(/^connection: close$/im);
+    expect((await running).status).toBe(201);
+    expect(await stopped).toBe(0);
+    expect(await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 2 }]);
+  });
+
+  test('a request completed after every other one during the stop still finds the storage open', async () => {
+    const { id } = (await (await create(newKey())).json()) as { id: string };
+    const late = await unfinishedRequest(api.url, `/users/${id}`);
+    const stopped = api.stop('SIGTERM');
+    await expect
+      .poll(() =>
+        fetch(api.url).then(
+          () => 'open',
+          () => 'refused',
+        ),
+      )
+      .toBe('refused');
+    await new Promise(resolve => setTimeout(resolve, 300)); // time for a storage closed too early to be closed
+    expect((await late.complete()).status).toBe(200);
+    expect(await stopped).toBe(0);
+  });
+
+  test('SIGTERM with a request that never ends: cut at the deadline, connections to PostgreSQL closed, exit 0', async ({
+    freshDatabase,
+  }) => {
+    await rawConnection(api.url, 'POST /users HTTP/1.1\r\nHost: api\r\nContent-Length: 100\r\n\r\n{');
+    expect(await api.stop('SIGTERM')).toBe(0);
+    const open = "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND application_name = 'payments-api'";
+    await expect.poll(() => sql(adminSettings('postgres'), open, [freshDatabase])).toEqual([]);
   });
 
   test('SIGTERM with open connections: exit code 0 and no connection left', async ({ freshDatabase }) => {

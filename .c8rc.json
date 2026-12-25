@@ -11,7 +11,11 @@
     "services/payments-api/src/infrastructure/mangopay/mangopay.dto.ts",
     "services/ledger-worker/src/application/ports/ports.ts",
     "services/payments-api/src/application/dto/request-context.ts",
-    "services/payments-api/src/infrastructure/idempotency/idempotency-records.ts"
+    "services/payments-api/src/infrastructure/idempotency/idempotency-records.ts",
+    "services/payments-api/src/application/ports/outbox.ts",
+    "services/payments-api/src/application/ports/payin-repository.ts",
+    "services/payments-api/src/application/ports/unit-of-work.ts",
+    "services/payments-api/src/application/ports/webhook-dedup-store.ts"
   ],
   "exclude-after-remap": true,
   "reporter": ["html", "text-summary", "lcov"],

@@ -4,7 +4,9 @@
 |---|---|---|---|
 | `payers` (base `payments`) | prénom, nom, email | Créer et retrouver le payeur chez Mangopay | Tant que le payeur existe |
 | `idempotency_keys.response_body` | prénom, nom, email (réponse de `POST /users`) | Rejouer la même réponse à un client qui réessaie | Jusqu'à `expires_at` (24 h par défaut), puis purge |
-| `backups/*.dump` | copie des deux tables ci-dessus | Restaurer la base | les 7 derniers jours et les 4 dernières semaines **ayant une sauvegarde**, et 5 `-premigrate` : pas de date limite si les sauvegardes s'arrêtent |
+| `payins`, `payin_status_history`, `webhook_receipts`, `outbox`, base `ledger` | aucune directement : identifiants techniques, montants. `payins.payer_id` relie un paiement à son payeur | Payer, suivre les événements | `webhook_receipts` et événements publiés : `WEBHOOK_RETENTION_DAYS` (30 jours) ; les autres : sans limite (pièces comptables) |
+| Logs de l'API, une ligne par requête | aucune : méthode, route (`/payins/:id`), `X-Request-Id`, et `resource` = l'id demandé ou le `RessourceId` d'un webhook, seulement s'il a la forme d'un id (`[A-Za-z0-9_-]`, 64 caractères au plus). Ni adresse appelée, ni paramètres, ni adresse IP | Retrouver une requête ou un webhook refusé | Selon la sortie standard du conteneur |
+| `backups/*.dump` | copie de toutes les tables ci-dessus | Restaurer la base | les 7 derniers jours et les 4 dernières semaines **ayant une sauvegarde**, et 5 `-premigrate` : pas de date limite si les sauvegardes s'arrêtent |
 | Mangopay (mock dans ce projet) | prénom, nom, email | Utilisateur du fournisseur de paiement | Selon Mangopay |
 
 **Suppression / anonymisation : ticket RGPD à venir.** D'ici là, le rôle de l'API ne peut ni modifier ni supprimer un
@@ -24,5 +26,5 @@ payeur, et une demande d'effacement n'est pas outillée.
 - Les sauvegardes ne sont jamais versionnées (`.gitignore`, `.dockerignore`) et ne quittent jamais la machine dans ce
   projet.
 
-Tests : `tests/unit/payments-api/storage-error.spec.ts`, `tests/persistence/outage.spec.ts` (logs sans email ni mot de
+Tests : `tests/unit/payments-api/storage-error.spec.ts`, `tests/unit/payments-api/correlation.spec.ts` (logs des requêtes), `tests/persistence/outage.spec.ts` (logs sans email ni mot de
 passe), `tests/persistence/restart.spec.ts` (purge).

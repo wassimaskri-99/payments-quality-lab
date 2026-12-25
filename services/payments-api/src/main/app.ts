@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { startPurge } from '../infrastructure/idempotency/purge-schedule.js';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
+import { requestLine } from '../infrastructure/logging/request-line.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
+import { payinsRoutes } from '../interface/http/routes/payins.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
 import { testHookRoutes } from '../interface/http/routes/test-hooks.routes.js';
 import { webhookRoutes } from '../interface/http/routes/webhooks.routes.js';
+import { answerUnreadable, answerUnroutable, registerUnknownRoute } from '../interface/http/unroutable.js';
+import { alertsIn } from './alerts.js';
+import { startBackgroundWork } from './background.js';
 import type { AppConfig } from './config.js';
 import { buildContainer } from './container.js';
 
@@ -17,39 +21,69 @@ export interface LogDestination {
   write(line: string): void;
 }
 
+const RECEIVE_TIMEOUT_MS = 10_000;
+
+/** To receive a whole request, not to answer it: a slow Mangopay is not concerned. Then 408 (unroutable.ts). */
+const RECEIVE_LIMITS = {
+  requestTimeout: RECEIVE_TIMEOUT_MS,
+  http: {
+    // Node swaps the two limits when the one of the headers is longer, and it is 60 s by default
+    headersTimeout: RECEIVE_TIMEOUT_MS,
+    connectionsCheckingInterval: 1000, // every 30 s by default
+  },
+};
+
+/** JSON lines (pino), emails masked, request id in every line of a request; bodies and addresses are never logged. */
+const loggerOptions = (destination: LogDestination | undefined) => ({
+  redact: LOG_REDACTION,
+  serializers: { req: requestLine },
+  ...(destination ? { stream: destination } : {}),
+});
+
 export function buildApp(cfg: AppConfig, logDestination?: LogDestination): FastifyInstance {
   const app = Fastify({
-    // JSON lines (pino), emails masked, request id in every line of a request; bodies are never logged
-    logger: cfg.logging ? { redact: LOG_REDACTION, ...(logDestination ? { stream: logDestination } : {}) } : false,
+    logger: cfg.logging && loggerOptions(logDestination),
     genReqId: req => requestIdFrom(req.headers['x-request-id'], randomUUID),
     requestIdLogLabel: 'requestId',
+    // stopping: a request on a connection already open is served like any other (interface/http/graceful-close.ts)
+    return503OnClosing: false,
+    ...RECEIVE_LIMITS,
+    frameworkErrors: answerUnroutable,
+    clientErrorHandler: (error, socket) => {
+      const requestId = randomUUID();
+      // never the error itself: it holds the bytes received; not writable = already answered, or gone
+      if (socket.writable && error.code !== 'ECONNRESET')
+        app.log.info({ requestId, reason: error.code }, 'unreadable request refused');
+      answerUnreadable(error, socket, requestId);
+    },
     // Reject unknown fields instead of silently dropping them (Fastify's default is removeAdditional: true).
     // `example` is an OpenAPI keyword of the contract, not a validation rule: declared so ajv strict mode accepts it
-    ajv: { customOptions: { removeAdditional: false, keywords: ['example'] } },
+    // A value of the wrong type is refused, not converted: "2500" is not an amount
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: false, keywords: ['example'] } },
   });
-  const c = buildContainer(cfg, (problem, reason) => app.log.warn({ reason }, problem));
-  const stopPurge = startPurge({
-    purge: () => c.idempotency.purgeExpired(),
-    intervalMs: cfg.idempotency.purgeIntervalMs,
-    onPurged: deleted => app.log.info({ deleted }, 'expired idempotency keys purged'),
-    onError: err => app.log.warn({ err }, 'purge of idempotency keys failed, next try at the next interval'),
-  });
+  const c = buildContainer(cfg, alertsIn(app.log));
+  const background = startBackgroundWork(c, cfg, app.log);
 
   registerCorrelation(app);
-  registerGracefulClose(app);
+  registerGracefulClose(app, cfg.shutdownRequestsTimeoutMs);
   registerErrorPresenter(app);
+  registerUnknownRoute(app);
   healthRoutes(app, {
     providerMode: cfg.provider.mode,
     eventBus: () => c.publisher.kind,
-    eventBusReady: () => c.publisher.isReady(),
+    // with a durable outbox, Kafka down only delays the events
+    eventsAccepted: () => (c.storage.pendingEvents ? Promise.resolve(true) : c.publisher.isReady()),
     storageReady: () => c.storage.isReady(),
   });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
+  payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin });
   webhookRoutes(app, { receive: c.receiveNotification });
-  if (cfg.testHooks) testHookRoutes(app, { payers: c.payers, publisher: c.publisher });
+  if (cfg.testHooks)
+    testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
 
+  app.addHook('preClose', async () => background.beginStop());
   app.addHook('onClose', async () => {
-    stopPurge();
+    await background.stop();
     await Promise.all([c.publisher.close(), c.storage.close()]);
   });
   return app;

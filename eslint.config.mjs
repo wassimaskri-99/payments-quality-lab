@@ -15,6 +15,9 @@ export default tseslint.config(
       'reports/',
       'pacts/',
       '.stryker-tmp/',
+      'apps/*/dist/',
+      'apps/*/.angular/',
+      'apps/*/node_modules/',
     ],
   },
   js.configs.recommended,
@@ -31,13 +34,22 @@ export default tseslint.config(
     },
   },
   {
+    // Angular pages can be classes without a member
+    files: ['apps/**/*.ts'],
+    rules: { '@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }] },
+  },
+  {
+    files: ['apps/*/*.mjs'],
+    languageOptions: { globals: globals.node },
+  },
+  {
     // scripts/*.mjs are plain Node scripts (console, process)
     files: ['scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {
     // tests: long describe blocks are normal; `any` only where Playwright fixtures are untyped
-    files: ['tests/**/*.ts'],
+    files: ['tests/**/*.ts', 'apps/**/*.spec.ts'],
     rules: {
       'max-lines-per-function': 'off',
       '@typescript-eslint/no-explicit-any': 'warn',
