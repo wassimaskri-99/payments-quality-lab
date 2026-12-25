@@ -17,7 +17,11 @@ const schemaPath = resolve(__dirname, '../../../../contracts/events/payment-even
 
 const postgres = cfg.database && new PostgresLedgerRepository(cfg.database, reason => console.error(reason));
 const ledger = postgres ?? new InMemoryLedgerRepository();
-const runtime = new KafkaRuntime(kafka);
+const runtime = new KafkaRuntime(kafka, error => {
+  // alive without reading, it would answer "ok" to /health while the ledger misses every event: whoever started it must see it
+  console.error(`ledger-worker stopped: its consumer cannot go on (${error.message})`);
+  process.exit(1);
+});
 const processEvent = new ProcessPaymentEvent(
   ledger,
   new AjvEventValidator(JSON.parse(readFileSync(schemaPath, 'utf8')) as object),
