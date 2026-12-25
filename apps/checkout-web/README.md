@@ -28,7 +28,7 @@ sans nom ni e-mail. Une par payeur et par montant, les 10 dernières.
 | revient en arrière depuis Mangopay et valide le même montant | retour au même paiement |
 | a payé sans voir le résultat, revient en arrière et valide le même montant, même après en avoir commencé un autre | le paiement déjà fait s'affiche |
 | quitte le formulaire avant la réponse | la réponse tardive ne l'emmène nulle part ; le même montant retrouve ce paiement |
-| réessaie après une erreur de l'API ou de Mangopay, avant toute page de paiement | nouvelle clé, aucun paiement n'a commencé |
+| réessaie après une erreur de l'API ou de Mangopay, avant toute page de paiement | nouvelle clé ; aucune page de paiement n'a été donnée, donc rien ne peut être débité (un paiement inutilisé peut rester chez Mangopay) |
 | retrouve une tentative dont l'API ne connaît plus le paiement | tentative oubliée, nouveau paiement |
 | a vu le résultat, ou change le montant | nouveau paiement |
 

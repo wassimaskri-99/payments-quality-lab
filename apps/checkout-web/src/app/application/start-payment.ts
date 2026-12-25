@@ -93,9 +93,9 @@ export class StartPayment {
 }
 
 /**
- * This key will give no payment: the API has answered an error, and Mangopay repeats its first answer to a key for
- * 24 hours. A new key charges nobody twice, no payment page was given. `unreachable` and `busy` keep the key: the
- * payment may exist.
+ * This key is of no more use: the API has answered an error, and Mangopay repeats its first answer to a key for
+ * 24 hours. After a 504 Mangopay may have created a payment all the same: it stays unused, because its page was given
+ * to nobody, so a new key charges nobody twice. `unreachable` and `busy` keep the key: the answer may still be had.
  */
 const isOver = ({ kind }: PaymentsFailure): boolean => kind !== 'unreachable' && kind !== 'busy';
 
