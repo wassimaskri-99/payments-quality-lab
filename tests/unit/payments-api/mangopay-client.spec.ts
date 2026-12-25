@@ -145,6 +145,39 @@ test.describe('MangopayClient: the token is refused (unit)', () => {
     expect(tokensUsed(mangopay.calls).slice(3)).toEqual(['Bearer token-2', 'Bearer token-2']);
   });
 
+  test('calls at the same time without a token: one token asked, shared by all', async () => {
+    const { client, mangopay } = await clientOf([CREATED]);
+    await Promise.all(Array.from({ length: 10 }, () => client.send(creation)));
+    await mangopay.stop();
+    expect(mangopay.calls).toHaveLength(10);
+    expect(mangopay.tokenCalls).toHaveLength(1);
+  });
+
+  test('a token refused to calls at the same time: one new token for all', async () => {
+    let refuse: () => void = () => undefined;
+    const allReceived = new Promise<void>(resolve => (refuse = resolve));
+    const refused = Array.from({ length: 5 }, () => ({ status: 401, after: allReceived }));
+    const { client, mangopay } = await clientOf([CREATED, ...refused, CREATED]);
+    await client.send(creation);
+    const sent = refused.map(() => client.send(creation));
+    await expect.poll(() => mangopay.calls.length).toBe(6);
+    refuse();
+    await Promise.all(sent);
+    await mangopay.stop();
+    expect(mangopay.tokenCalls).toHaveLength(2);
+  });
+
+  test('a token request that fails: every call that waits for it fails, the next call asks again', async () => {
+    const token = { body: '{"access_token":"t","expires_in":3600}' };
+    const { client, mangopay } = await clientOf([CREATED], { tokens: [{ status: 400 }, token] });
+    const waiting = await Promise.allSettled([client.send(creation), client.send(creation)]);
+    expect(waiting.map(w => w.status)).toEqual(['rejected', 'rejected']);
+    expect(mangopay.tokenCalls).toHaveLength(1);
+    await client.send(creation);
+    await mangopay.stop();
+    expect(mangopay.tokenCalls).toHaveLength(2);
+  });
+
   test('the original answer cannot be read with this token: UNAVAILABLE, the client sends the same key again', async () => {
     const { outcome } = await sendTo([{ status: 409 }, { status: 401 }]);
     expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 1));

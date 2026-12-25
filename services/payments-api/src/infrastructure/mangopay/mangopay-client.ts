@@ -34,6 +34,8 @@ const hasStatus = (error: unknown, status: number): error is ProviderFailure =>
  */
 export class MangopayClient {
   private token: { value: string; expiresAt: number } | undefined;
+  /** The token request in progress, shared by the calls that need a token meanwhile. */
+  private tokenInProgress: Promise<string> | undefined;
 
   constructor(
     private readonly cfg: MangopayConfig,
@@ -103,6 +105,13 @@ export class MangopayClient {
   private async bearer(ctx: RequestContext): Promise<string> {
     const now = this.time.clock.now().getTime();
     if (this.token && this.token.expiresAt > now + TOKEN_REFRESH_MARGIN_MS) return this.token.value;
+    // forgotten once ended, also when it failed: the next call asks again
+    this.tokenInProgress ??= this.newToken(ctx).finally(() => (this.tokenInProgress = undefined));
+    return this.tokenInProgress;
+  }
+
+  private async newToken(ctx: RequestContext): Promise<string> {
+    const now = this.time.clock.now().getTime();
     const { value, lifeMs } = fromTokenDto(await this.requestToken(ctx));
     this.token = { value, expiresAt: now + lifeMs };
     return value;
