@@ -104,7 +104,8 @@ again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 
   never call the API themselves, only checkout-client comes from `services/`, and it imports nothing.
 - `npm run lint` (`eslint.config.mjs`), what no import shows: `process.env` only in `main/`, `fetch` and the storage of the browser only in
   `infrastructure/`, no clock, timer or random value in domain and application.
-- `tests/architecture`: a violation is planted for each of these rules, and must be caught.
+- `tests/architecture`: a violation is planted for each of these rules, and must be caught. The TypeScript types that repeat a contract by
+  hand (checkout-client, the Kafka message on both sides, `GET /totals`) are compared with its schema by the compiler.
 - `npm run typecheck`: `strict` + `noUncheckedIndexedAccess`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`.
 - `npm run lint` again: ESLint (typescript-eslint strict + stylistic, max 40 lines per function, complexity ≤ 10, no `any`) + Prettier.
 - All of it runs in CI before the tests; `npm run verify` runs it locally.
@@ -114,7 +115,7 @@ again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 
 | Level | Where | What |
 | --- | --- | --- |
 | Unit | `tests/unit` | domain value objects, use cases with fake ports (provider, publisher, metrics, clock, ids), mappers, config, logs, ledger use case, KPI catalogue ↔ code |
-| Architecture | `tests/architecture` | every rule of dependency-cruiser and ESLint about the layers catches its violation |
+| Architecture | `tests/architecture` | every rule of dependency-cruiser and ESLint about the layers catches its violation; the types that repeat a contract match it |
 | API / contract | `tests/integration/api`, Postman, Karate | every route and status against the OpenAPI schemas; X-Request-Id; readiness. Also run against the deployed test environment: nothing here may need WireMock |
 | Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429 and `Retry-After`, 401, unreadable 200, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay; invalid input refused before any call to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |
