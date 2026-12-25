@@ -1,6 +1,12 @@
 import type { PayerIdentity } from '../../domain/payer/payer.js';
 import { ProviderFailure } from '../../application/ports/payment-provider.js';
-import type { MangopayApiResponseDto, MangopayCreateNaturalUserDto, MangopayNaturalUserDto } from './mangopay.dto.js';
+import type {
+  MangopayApiResponseDto,
+  MangopayCreateNaturalUserDto,
+  MangopayNaturalUserDto,
+  MangopayTokenDto,
+} from './mangopay.dto.js';
+import type { ProviderAnswer } from './resilient-http.js';
 
 export const toCreateNaturalUserDto = (p: PayerIdentity): MangopayCreateNaturalUserDto => ({
   FirstName: p.firstName,
@@ -11,11 +17,23 @@ export const toCreateNaturalUserDto = (p: PayerIdentity): MangopayCreateNaturalU
   Tag: 'payments-quality-lab',
 });
 
-/** Never trust the provider's payload: a 200 without an Id is a provider failure, not a payer. */
-export function fromNaturalUserDto(body: unknown): { providerUserId: string } {
+/** Without a usable token there is no call to make: "Bearer undefined" would only get a 401. */
+export function fromTokenDto({ body, attempts }: ProviderAnswer): { value: string; lifeMs: number } {
+  const { access_token: value, expires_in: seconds } = (body ?? {}) as Partial<MangopayTokenDto>;
+  if (typeof value !== 'string' || value === '' || typeof seconds !== 'number') {
+    throw new ProviderFailure('UNAVAILABLE', 'Provider answered without a usable token', attempts);
+  }
+  return { value, lifeMs: seconds * 1000 };
+}
+
+/**
+ * Never trust the provider's payload: a 200 without an Id is a provider failure, not a payer. "Unavailable", not
+ * "rejected": the user may exist, so the client must send the same request again, not a corrected one (ADR 0012).
+ */
+export function fromNaturalUserDto({ body, attempts }: ProviderAnswer): { providerUserId: string } {
   const dto = body as Partial<MangopayNaturalUserDto> | null;
   if (!dto || typeof dto.Id !== 'string' || dto.Id.length === 0) {
-    throw new ProviderFailure('REJECTED', 'Provider answered without a user Id', 1);
+    throw new ProviderFailure('UNAVAILABLE', 'Provider answered without a user Id', attempts);
   }
   return { providerUserId: dto.Id };
 }

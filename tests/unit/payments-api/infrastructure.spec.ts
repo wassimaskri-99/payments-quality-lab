@@ -26,6 +26,17 @@ import { paymentEventFrom } from '@payments-api/domain/payment-event/payment-eve
 import { anEvent } from '@support/payment-events';
 import { context } from './fakes';
 
+const answered = (body: unknown) => ({ body, attempts: 2 });
+
+/** [kind, attempts, status] of the ProviderFailure thrown; anything else fails the test. */
+const failureOf = (map: () => unknown) => {
+  try {
+    return map();
+  } catch (e) {
+    return e instanceof ProviderFailure && [e.kind, e.attempts, e.status];
+  }
+};
+
 test.describe('infrastructure mappers and stores (unit)', () => {
   test('payer identity maps to the Mangopay PascalCase DTO (PAYER, T&C accepted)', () => {
     const dto = toCreateNaturalUserDto({
@@ -44,9 +55,9 @@ test.describe('infrastructure mappers and stores (unit)', () => {
   });
 
   test('a Mangopay 200 without Id is a provider failure, never a payer', () => {
-    expect(fromNaturalUserDto({ Id: 'user_m_1' })).toEqual({ providerUserId: 'user_m_1' });
+    expect(fromNaturalUserDto(answered({ Id: 'user_m_1' }))).toEqual({ providerUserId: 'user_m_1' });
     for (const body of [null, {}, { Id: '' }, { Id: 42 }]) {
-      expect(() => fromNaturalUserDto(body)).toThrow(ProviderFailure);
+      expect(failureOf(() => fromNaturalUserDto(answered(body)))).toEqual(['UNAVAILABLE', 2, undefined]);
     }
   });
 
@@ -61,19 +72,13 @@ test.describe('infrastructure mappers and stores (unit)', () => {
 
   test('the original answer of a request: its body after a success, otherwise the failure it stood for', () => {
     expect(fromApiResponseDto({ StatusCode: '200', Resource: { Id: 'user_m_1' } }, 2)).toEqual({ Id: 'user_m_1' });
-    const failureOf = (body: unknown) => {
-      try {
-        return fromApiResponseDto(body, 2);
-      } catch (e) {
-        return e instanceof ProviderFailure && [e.kind, e.attempts, e.status];
-      }
-    };
-    expect(failureOf({ StatusCode: '400' })).toEqual(['REJECTED', 2, 400]);
-    expect(failureOf({ StatusCode: '429' })).toEqual(['UNAVAILABLE', 2, 429]);
-    expect(failureOf({ StatusCode: '500' })).toEqual(['UNAVAILABLE', 2, 500]);
-    expect(failureOf({ StatusCode: '300' })).toEqual(['UNAVAILABLE', 2, 300]);
+    const originalFailure = (body: unknown) => failureOf(() => fromApiResponseDto(body, 2));
+    expect(originalFailure({ StatusCode: '400' })).toEqual(['REJECTED', 2, 400]);
+    expect(originalFailure({ StatusCode: '429' })).toEqual(['UNAVAILABLE', 2, 429]);
+    expect(originalFailure({ StatusCode: '500' })).toEqual(['UNAVAILABLE', 2, 500]);
+    expect(originalFailure({ StatusCode: '300' })).toEqual(['UNAVAILABLE', 2, 300]);
     for (const unreadable of [null, {}, { StatusCode: 'x' }]) {
-      expect(failureOf(unreadable)).toEqual(['UNAVAILABLE', 2, undefined]);
+      expect(originalFailure(unreadable)).toEqual(['UNAVAILABLE', 2, undefined]);
     }
   });
 
@@ -98,7 +103,10 @@ test.describe('infrastructure mappers and stores (unit)', () => {
 
   test('a new pay-in without an Id or a web page to go to is a provider failure', () => {
     const page = 'https://pay.example.com/1';
-    expect(fromCreatedPayInDto({ Id: 'p', RedirectURL: page })).toEqual({ providerPayinId: 'p', redirectUrl: page });
+    expect(fromCreatedPayInDto(answered({ Id: 'p', RedirectURL: page }))).toEqual({
+      providerPayinId: 'p',
+      redirectUrl: page,
+    });
     for (const body of [
       null,
       {},
@@ -106,13 +114,14 @@ test.describe('infrastructure mappers and stores (unit)', () => {
       { Id: '', RedirectURL: page },
       { Id: 'p', RedirectURL: 'javascript:1' },
     ]) {
-      expect(() => fromCreatedPayInDto(body)).toThrow(ProviderFailure);
+      expect(failureOf(() => fromCreatedPayInDto(answered(body)))).toEqual(['UNAVAILABLE', 2, undefined]);
     }
   });
 
   test('the outcome of a pay-in is only read from an answer about this pay-in and this amount', () => {
     const answer = { Id: 'p', Status: 'SUCCEEDED', DebitedFunds: { Currency: 'EUR', Amount: 2500 } };
-    const outcome = (changes: object) => toPayinOutcome({ ...answer, ...changes }, 'p', Money.create(2500, 'EUR'));
+    const outcome = (changes: object) =>
+      toPayinOutcome(answered({ ...answer, ...changes }), 'p', Money.create(2500, 'EUR'));
     expect(outcome({})).toEqual({ status: 'SUCCEEDED' });
     expect(outcome({ Status: 'CREATED' })).toBeUndefined();
     expect(outcome({ Status: 'FAILED', ResultCode: '101101' })).toEqual({ status: 'FAILED', failureCode: '101101' });
@@ -123,7 +132,7 @@ test.describe('infrastructure mappers and stores (unit)', () => {
       { DebitedFunds: { Currency: 'USD', Amount: 2500 } },
       { DebitedFunds: undefined },
     ]) {
-      expect(() => outcome(other)).toThrow(ProviderFailure);
+      expect(failureOf(() => outcome(other))).toEqual(['UNAVAILABLE', 2, undefined]);
     }
   });
 

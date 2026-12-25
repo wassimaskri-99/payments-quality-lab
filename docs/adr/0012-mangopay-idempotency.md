@@ -23,6 +23,10 @@ only, while we accept 16 to 64 characters and `_`. And `POST /users/natural` was
 | 4xx, except 429 | `PROVIDER_REJECTED` |
 | 429, 5xx, unreadable, or key unknown | `PROVIDER_UNAVAILABLE` |
 
+- A 2xx that cannot be used (invalid JSON, body cut, no `Id`) is `PROVIDER_UNAVAILABLE`, never `PROVIDER_REJECTED`:
+  Mangopay may have created the resource. "Rejected" tells the client to correct the request, and a corrected request has
+  another key, so it could create a second one; "unavailable" tells it to send the same one again. An unreadable body is
+  retried at once like a 5xx (same key, so `409`, then the original answer). A 2xx without `Id` is not: it would come back.
 - The lease ([ADR 0009](0009-idempotency-lease.md)) covers a third call: 32.9 s by default instead of 23.6 s.
 
 **Alternatives rejected.** *A new key after a 5xx*: Mangopay may have done the work, so it could create a second user, and

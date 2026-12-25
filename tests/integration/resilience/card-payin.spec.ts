@@ -93,6 +93,25 @@ test.describe('Card pay-in, with Mangopay', () => {
     expect(await statusOf(request, payin.id)).toBe('SUCCEEDED');
   });
 
+  for (const [label, answer] of [
+    ['invalid JSON', '{"Id":"payin_m_'],
+    ['no Id', '{"RedirectURL":"https://pay.example.com/1"}'],
+    ['no page to go to', '{"Id":"payin_m_1"}'],
+  ] as const) {
+    test(`Mangopay 200 with ${label}: 502 PROVIDER_UNAVAILABLE, no pay-in kept, the same key works later`, async ({
+      request,
+    }) => {
+      const payment = aPayment(await newPayer(request));
+      const headers = { 'Idempotency-Key': newKey() };
+      await faults.alwaysAnswers(answer, PAYINS_PATH);
+      const res = await pay(request, payment, headers);
+      expect([res.status(), (await res.json()).code]).toEqual([502, 'PROVIDER_UNAVAILABLE']);
+      await resetWireMock();
+      const retry = await pay(request, payment, headers);
+      expect([retry.status(), retry.headers()['idempotent-replayed']]).toEqual([201, 'false']);
+    });
+  }
+
   test('Mangopay down while creating: 502 with the attempts, then the same key works', async ({ request }) => {
     const payment = aPayment(await newPayer(request));
     const key = newKey();

@@ -75,10 +75,22 @@ async function callsTo(method: string, urlPathPattern: string): Promise<Provider
 
 const onUsers = (extra: object = {}) => ({ method: 'POST', urlPathPattern: USERS_PATH, ...extra });
 
+/** A 200 whose body is sent as it is, even when it is not JSON. */
+const jsonText = (body: string) => ({ status: 200, headers: { 'Content-Type': 'application/json' }, body });
+
+interface OriginalAnswer {
+  readonly StatusCode: string;
+  readonly Resource: object;
+}
+
 export const faults = {
   /** Every call to create a user (or to another path) fails with this status. */
   always: (status: number, urlPathPattern = USERS_PATH) =>
     stub({ priority: 1, request: { method: 'POST', urlPathPattern }, response: { status } }),
+
+  /** Every call to create a user (or to another path) answers 200 with this text, JSON or not. */
+  alwaysAnswers: (body: string, urlPathPattern = USERS_PATH) =>
+    stub({ priority: 1, request: { method: 'POST', urlPathPattern }, response: jsonText(body) }),
 
   /** The first `n` calls fail with `status`, then calls go through to Prism. */
   failThenRecover: async (n: number, status = 503) => {
@@ -106,7 +118,16 @@ export const faults = {
     stub({ priority: 1, request: onUsers(), response: { proxyBaseUrl: PRISM, fixedDelayMilliseconds: ms } }),
 
   /** Mangopay creates the user and answers after `ms`; the same key then gets 409, and its answer can be looked up. */
-  processedOnce: async (ms: number, original: { StatusCode: string; Resource: object }) => {
+  processedOnce: (ms: number, original: OriginalAnswer) =>
+    faults.processedButAnswered(
+      { ...jsonText(JSON.stringify(original.Resource)), fixedDelayMilliseconds: ms },
+      original,
+    ),
+
+  /** Mangopay creates the user, but its 200 cannot be read; then the same as `processedOnce`. */
+  processedUnreadable: (original: OriginalAnswer) => faults.processedButAnswered(jsonText('{"Id":"user_m_'), original),
+
+  processedButAnswered: async (firstAnswer: object, original: OriginalAnswer) => {
     const step = (state: string, response: object) =>
       stub({
         priority: 1,
@@ -116,18 +137,13 @@ export const faults = {
         request: onUsers(),
         response,
       });
-    await step('Started', {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-      jsonBody: original.Resource,
-      fixedDelayMilliseconds: ms,
-    });
+    await step('Started', firstAnswer);
     await step('processed', { status: 409 });
     await faults.keyAlreadyUsedBy(original);
   },
 
   /** What the lookup of any Idempotency-Key answers. */
-  keyAlreadyUsedBy: (original: { StatusCode: string; Resource: object }) =>
+  keyAlreadyUsedBy: (original: OriginalAnswer) =>
     stub({
       priority: 1,
       request: { method: 'GET', urlPathPattern: RESPONSES_PATH },

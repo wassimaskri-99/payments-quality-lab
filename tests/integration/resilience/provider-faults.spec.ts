@@ -68,6 +68,29 @@ test.describe('Provider faults — Mangopay down, slow or refusing', () => {
     expect(await userCalls()).toHaveLength(3);
   });
 
+  for (const [label, body, attempts] of [
+    ['invalid JSON', '{"Id":"user_m_', '3'],
+    ['an empty body', '', '3'],
+    ['no Id', '{"Email":"wassim@example.com"}', '1'],
+  ] as const) {
+    test(`Mangopay 200 with ${label}: 502 PROVIDER_UNAVAILABLE, never 500, and nothing kept`, async ({ request }) => {
+      const key = newKey();
+      await faults.alwaysAnswers(body);
+      const res = await create(request, key);
+      expect(res.status()).toBe(502);
+      const err = await res.json();
+      expect(err.code).toBe('PROVIDER_UNAVAILABLE');
+      expect(validateAgainst('Error', err)).toEqual([]);
+      expect(res.headers()['provider-attempts']).toBe(attempts);
+      expect(await userCalls()).toHaveLength(Number(attempts));
+
+      await resetWireMock(); // no half-created payer behind the key: the same request starts again
+      const retry = await create(request, key);
+      expect(retry.status()).toBe(201);
+      expect(retry.headers()['idempotent-replayed']).toBe('false');
+    });
+  }
+
   test('a failed call is not cached: the client can retry with the same key once Mangopay is back', async ({
     request,
   }) => {
