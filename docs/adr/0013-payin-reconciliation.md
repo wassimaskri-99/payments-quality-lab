@@ -34,8 +34,9 @@ A paid pay-in is unknown to us only if its row was lost **after** the insert: re
   for the same result, and with the same `eventId` the ledger would take ours for a duplicate and never credit.
   The worker validates `source` against a closed list: a new value would go to the DLQ of a worker not yet updated.
 - Mangopay fails for one pay-in: logged with our id, the next one is read. Three failures in a row end the pass, whatever fails
-  (Mangopay, the database, Kafka with `memory`), except `REJECTED`: Mangopay does answer. Pay-ins older than 7
-  days are counted in one warning per pass, never closed by us.
+  (Mangopay, the database, Kafka with `memory`), except `REJECTED`: Mangopay does answer. A pay-in that Mangopay
+  does not know (`404`) is logged once per process, not at every pass, and still counted and read. Pay-ins older than 7 days are
+  counted in one warning per pass, never closed by us.
 - A success notified for an unknown pay-in keeps its `200` and its event without `payin`, and is now **logged as a warning**
   with its resource id: before, this loss left no trace in the logs.
 

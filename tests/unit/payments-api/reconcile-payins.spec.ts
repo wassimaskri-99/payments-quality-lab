@@ -70,7 +70,7 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
     const { unitOfWork, publisher, answers, pass, stored } = await setUp();
     const [payin] = (await stored(21 * MINUTE)) as [Payin];
     answers.set(payin.providerPayinId, { status: 'FAILED', failureCode: '101109' });
-    expect(await pass()).toEqual({ requestId: PASS, settled: 1, failures: [], abandoned: 0 });
+    expect(await pass()).toEqual({ requestId: PASS, settled: 1, failures: [], unknown: 0, abandoned: 0 });
 
     const after = await unitOfWork.run(({ payins }) => payins.findById(payin.id));
     expect(after).toEqual({ ...payin, status: 'FAILED', failureCode: '101109', updatedAt: NOW });
@@ -115,6 +115,24 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
     expect([settled, failures.map(f => f.payinId)]).toEqual([1, [broken.id]]);
     expect(failures[0]!.error).toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
     expect([await statusOf(broken), await statusOf(fine)]).toEqual(['CREATED', 'SUCCEEDED']);
+  });
+
+  test('a pay-in that Mangopay does not know: told once, counted at every pass, and still read', async () => {
+    const { answers, read, pass, stored } = await setUp();
+    const [lost, refused] = (await stored(2 * DAY, DAY)) as [Payin, Payin];
+    answers.set(lost.providerPayinId, new ProviderFailure('REJECTED', 'not found', 1, 404));
+    answers.set(refused.providerPayinId, new ProviderFailure('REJECTED', 'forbidden', 1, 403));
+    const told = async () => {
+      const { failures, unknown } = await pass();
+      return [failures.map(f => f.payinId), unknown];
+    };
+    expect(await told()).toEqual([[lost.id, refused.id], 1]);
+    expect(await told()).toEqual([[refused.id], 1]);
+    expect(read).toHaveLength(4);
+    answers.set(lost.providerPayinId, failure('TIMEOUT')); // another problem: told
+    expect(await told()).toEqual([[lost.id, refused.id], 0]);
+    answers.set(lost.providerPayinId, SUCCEEDED);
+    expect((await pass()).settled).toBe(1);
   });
 
   test('three failures in a row end the pass; the next one goes on after them, then starts again', async () => {

@@ -15,9 +15,12 @@ function startReconciliation({ reconcilePayins }: Container, intervalMs: number,
   return startPassLoop({
     intervalMs,
     pass: async stop => {
-      const { requestId, settled, failures, abandoned } = await reconcilePayins.execute(stop);
+      const { requestId, settled, failures, unknown, abandoned } = await reconcilePayins.execute(stop);
       for (const { payinId, error } of failures) {
-        log.warn({ requestId, payinId, reason: failureReason(error) }, 'pay-in not reconciled, next try later');
+        log.warn(
+          { requestId, payinId, reason: failureReason(error), unknownAtMangopay: unknown },
+          'pay-in not reconciled, next try later',
+        );
       }
       if (settled > 0) log.info({ requestId, settled }, 'pay-ins settled without a notification');
       if (abandoned > 0) log.warn({ abandoned }, 'pay-ins without a result for 7 days, not read any more');

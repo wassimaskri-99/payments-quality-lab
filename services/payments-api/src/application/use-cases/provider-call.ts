@@ -13,6 +13,8 @@ export async function fromProvider<T>(call: Promise<T>): Promise<T> {
     return await call;
   } catch (e) {
     if (!(e instanceof ProviderFailure)) throw e;
-    throw new ApplicationError(CODE[e.kind], e.message, { attempts: e.attempts });
+    const { attempts, status } = e;
+    const details = { attempts, ...(status === undefined ? {} : { providerStatus: status }) };
+    throw new ApplicationError(CODE[e.kind], e.message, details);
   }
 }

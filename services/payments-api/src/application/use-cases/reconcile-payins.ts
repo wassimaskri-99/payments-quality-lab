@@ -17,7 +17,10 @@ export interface ReconciliationPass {
   /** X-Request-Id of the calls to Mangopay and of the changes of this pass. */
   readonly requestId: string;
   readonly settled: number;
+  /** Without the pay-ins unknown to Mangopay that a previous pass has already told. */
   readonly failures: readonly { readonly payinId: string; readonly error: unknown }[];
+  /** Pay-ins of this pass that Mangopay does not know, told or not. */
+  readonly unknown: number;
   /** Pay-ins without a result for so long that they are not read any more: somebody must look at them. */
   readonly abandoned: number;
 }
@@ -33,6 +36,9 @@ const FAILURES_IN_A_ROW = 3;
 
 /** Mangopay answers, but not about this pay-in: the next one can be read. Anything else can fail them all. */
 const concernsOnePayin = (error: unknown) => error instanceof ApplicationError && error.code === 'PROVIDER_REJECTED';
+/** It will not change: no use telling it every 5 minutes for 7 days. */
+const isUnknownAtProvider = (error: unknown) =>
+  error instanceof ApplicationError && error.details['providerStatus'] === 404;
 
 /**
  * Use case: read again at Mangopay the pay-ins whose result was never notified (docs/adr/0013). One call = one pass, one
@@ -40,6 +46,8 @@ const concernsOnePayin = (error: unknown) => error instanceof ApplicationError &
  */
 export class ReconcilePayins {
   private position: PayinPosition | undefined;
+  /** Pay-ins already told as unknown to Mangopay, with their date of creation: forgotten when they are not read any more. */
+  private readonly toldUnknown = new Map<string, Date>();
 
   constructor(private readonly deps: ReconcilePayinsDeps) {}
 
@@ -53,6 +61,7 @@ export class ReconcilePayins {
       unsettled: await payins.findUnsettled(window),
       abandoned: await payins.countUnsettledBefore(from),
     }));
+    for (const [id, createdAt] of this.toldUnknown) if (createdAt < from) this.toldUnknown.delete(id);
     const requestId = newRequestId();
     const { read, ...result } = await this.settleEach(unsettled, { requestId }, stop);
     const everyPayinSeen = read === unsettled.length && unsettled.length < MAX_READS;
@@ -62,7 +71,7 @@ export class ReconcilePayins {
 
   private async settleEach(unsettled: readonly Payin[], ctx: RequestContext, stop: AbortSignal) {
     const failures: { payinId: string; error: unknown }[] = [];
-    let [read, settled, failuresInARow] = [0, 0, 0];
+    let [read, settled, unknown, failuresInARow] = [0, 0, 0, 0];
     for (const payin of unsettled) {
       if (stop.aborted || failuresInARow === FAILURES_IN_A_ROW) break;
       read++;
@@ -70,10 +79,14 @@ export class ReconcilePayins {
         if (await this.deps.settlePayin.execute(payin, ctx)) settled++;
         failuresInARow = 0;
       } catch (error) {
-        failures.push({ payinId: payin.id, error });
+        if (!this.toldUnknown.has(payin.id) || !isUnknownAtProvider(error)) failures.push({ payinId: payin.id, error });
+        if (isUnknownAtProvider(error)) {
+          unknown++;
+          this.toldUnknown.set(payin.id, payin.createdAt);
+        }
         failuresInARow = concernsOnePayin(error) ? 0 : failuresInARow + 1;
       }
     }
-    return { read, settled, failures };
+    return { read, settled, unknown, failures };
   }
 }
