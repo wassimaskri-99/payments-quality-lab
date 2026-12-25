@@ -174,7 +174,7 @@ lost answer give one payment.
 | Mangopay refuses or is down | `502` or `504` | nothing here, the key is free | the payer | `integration/resilience/card-payin.spec.ts`, `front/payment.spec.ts` |
 | Mangopay creates it but answers too late | normal answer: the retry finds it (`409`) | one pay-in | the client of Mangopay | `integration/resilience/card-payin.spec.ts` |
 | PostgreSQL, or process killed, after Mangopay | an error | a pay-in at Mangopay that nobody can pay: its page was given to nobody | the client, same key: same pay-in | `unit/payments-api/card-payin.spec.ts` |
-| Process killed, pay-in stored, key not completed | an error, then `409` until the lease is over | the pay-in | the client, same key: same pay-in | `unit/payments-api/card-payin.spec.ts` |
+| Process killed, pay-in stored, key not completed | an error, then `409` until the lease is over | the pay-in | the client, same key: same pay-in, with its result if it was notified since; Mangopay is not read again then | `unit/payments-api/card-payin.spec.ts` |
 | Restart while the payer is at Mangopay | nothing | the pay-in | no need | `persistence/restart.spec.ts` |
 | The session ends meanwhile | signs in, comes back to the same payment | the pay-in | the payer | `front/session.spec.ts` |
 | The result does not come in 20 s | "being confirmed", do not pay again | `CREATED` | flow 3 or 5 | `front/payment.spec.ts` |
@@ -278,7 +278,7 @@ keys differ, and a sum does not mind.
 ## 5. Reconciliation of pay-ins
 
 **Trigger.** Two of them. At once, when a pay-in has just been stored and a result was already notified for it
-(`CatchUpPayin`). Then a pass every 5 minutes, in each API instance, on the pay-ins `CREATED` for 20 minutes to 7 days
+(`CatchUpPayin`), unless it has already ended. Then a pass every 5 minutes, in each API instance, on the pay-ins `CREATED` for 20 minutes to 7 days
 (`ReconcilePayins`), 100 at most.
 
 ```mermaid

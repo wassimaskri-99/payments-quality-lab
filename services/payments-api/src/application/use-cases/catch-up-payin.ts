@@ -18,6 +18,7 @@ export class CatchUpPayin {
 
   /** Never fails: the pay-in exists, and the reconciliation reads it again later. */
   async execute(payin: Payin, ctx: RequestContext): Promise<void> {
+    if (payin.status !== 'CREATED') return; // stored by a first request that was killed, and ended since: nothing to read
     const { unitOfWork, settlePayin, onFailure } = this.deps;
     try {
       const notified = await unitOfWork.run(({ receipts }) => receipts.hasResultOf(payin.providerPayinId));

@@ -26,7 +26,8 @@ A paid pay-in is unknown to us only if its row was lost **after** the insert: re
 - **At once** when a pay-in has just been stored and a result was already notified for it (a receipt of its resource exists):
   one read, after the idempotency key is completed. It only shortens the wait: when it fails, the creation succeeds all the same
   (`201`, status `CREATED` as in the contract), a warning is logged and the task above does the work. The receipt alone proves
-  nothing: anybody can call the webhook.
+  nothing: anybody can call the webhook. Nothing is read when the pay-in found in the store has already ended: a first request
+  stored it and was killed, its result was notified, then the client sent its key again (PQL-47).
 - When Mangopay gives a result: status, history and event in **one unit of work**, outside the HTTP call. The event is
   written only if `changeStatus` returned `true`: two instances, or a notification at the same moment, give one change.
 - The event has the shape of today (`PAYIN_NORMAL_SUCCEEDED|FAILED`, `source: mangopay-webhook`, `occurredAt` = time of the

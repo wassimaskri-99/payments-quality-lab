@@ -430,6 +430,25 @@ test.describe('Result notified before the pay-in is stored: its creation answer 
     expect((await createPayin.execute(command, CREATION)).replayed).toBe(true);
   });
 
+  test('killed once the pay-in is stored, its result notified since: the same key gives it, Mangopay is not asked again', async () => {
+    const { store, endLease } = interruptedIdempotencyFor<Payin>(payinResponseCodec);
+    const { provider, publisher, createPayin, command, pay, notify, notCaughtUp } = await setUp({ idempotency: store });
+    // Mangopay gives the same pay-in to the same key (docs/adr/0012)
+    provider.createCardPayin = () =>
+      Promise.resolve({ providerPayinId: 'payin_m_1', redirectUrl: 'https://pay.example.com/payin_m_1' });
+    await expect(pay()).rejects.toThrow('process killed');
+    provider.outcome = { status: 'SUCCEEDED' };
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED')).toBe('published');
+    endLease();
+
+    const { payin, replayed } = await createPayin.execute(command, CREATION);
+    expect(replayed).toBe(false);
+    expect(payin).toMatchObject({ id: 'pay_000000000001', status: 'SUCCEEDED' });
+    expect(provider.read).toHaveLength(1); // by the notification
+    expect(notCaughtUp).toEqual([]); // nothing is missing: no "next try later" in the logs
+    expect(publisher.sent).toHaveLength(1);
+  });
+
   test('a replayed creation asks Mangopay nothing more', async () => {
     const { provider, createPayin, command, pay, notify } = await setUp();
     await notify('PAYIN_NORMAL_SUCCEEDED');
