@@ -169,7 +169,7 @@ database by a test). Decisions: [ADR 0009](docs/adr/0009-idempotency-lease.md),
 # once: in .env, PERSISTENCE=postgres and the five passwords (names in .env.example), e.g. openssl rand -hex 24 for each
 docker compose --profile db up -d --build   # API + PostgreSQL + daily backup
 npm run db:migrate          # both databases: backup, then pending migrations; /ready is 503 until this is done
-npm run db:seed             # 8 payers, 12 pay-ins and their events, like real clients (docs/data/seed.md)
+npm run db:seed             # 8 payers, 12 pay-ins, a refund and their events; DEMO_PASSWORD=... to sign in as them (docs/data/seed.md)
 npm run db:migrate:down     # rolls back the last migration of payments (db:migrate:down:ledger for the ledger)
 npm run db:backup           # both databases, into ./backups
 npm run db:restore -- payments backups/payments-<date>.dump   # docs/data/backup.md

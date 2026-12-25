@@ -14,3 +14,11 @@ INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, dire
 SELECT event_id, payin_id, cents, currency, 'credit', received_at + interval '300 ms'
 FROM seed_event WHERE status = 'SUCCEEDED' AND NOT again ORDER BY received_at
 ON CONFLICT DO NOTHING;
+
+INSERT INTO app.processed_events (event_id, type, resource_id, occurred_at, partition, "offset", processed_at)
+SELECT event_id, 'PAYIN_REFUND_SUCCEEDED', provider_refund_id, done, 0, 1000, done + interval '300 ms' FROM seed_refund
+ON CONFLICT DO NOTHING;
+
+INSERT INTO app.ledger_entries (event_id, payin_id, refund_id, amount_cents, currency, direction, recorded_at)
+SELECT event_id, payin_id, refund_id, cents, currency, 'debit', done + interval '300 ms' FROM seed_refund
+ON CONFLICT DO NOTHING;

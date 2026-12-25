@@ -76,7 +76,10 @@ test.describe('GET /admin/dashboard on the demo data (persistence)', () => {
     freshDatabase,
     freshLedger,
   }) => {
-    await sql(migratorSettings(freshDatabase), `BEGIN;${seed('scenarios')}${seed('payments')};COMMIT`);
+    await sql(
+      migratorSettings(freshDatabase),
+      `BEGIN;${seed('scenarios')}${seed('payments')}${seed('accounts')};COMMIT`,
+    );
     await sql(ledgerMigratorSettings(freshLedger), `BEGIN;${seed('scenarios')}${seed('ledger')};COMMIT`);
     const settings = { ...ledgerAppSettings(freshLedger), timeoutMs: 5000 };
     const ledger = new PostgresLedgerRepository(settings, () => undefined);
@@ -105,7 +108,10 @@ test.describe('GET /admin/dashboard on the demo data (persistence)', () => {
   });
 
   test('an empty ledger in front of settled pay-ins: LEDGER_GAP', async ({ freshDatabase }) => {
-    await sql(migratorSettings(freshDatabase), `BEGIN;${seed('scenarios')}${seed('payments')};COMMIT`);
+    await sql(
+      migratorSettings(freshDatabase),
+      `BEGIN;${seed('scenarios')}${seed('payments')}${seed('accounts')};COMMIT`,
+    );
     const view = startLedgerView({ ledger: new InMemoryLedgerRepository(), stats }, LANE.workerExtra, '127.0.0.1');
     const { alerts } = await dashboardOf(freshDatabase, `http://127.0.0.1:${LANE.workerExtra}`);
     view.close();

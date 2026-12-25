@@ -39,3 +39,13 @@ FROM (
          started + settled_after + interval '3 s', started + settled_after + interval '4 s', true, cents, currency
   FROM seed_payin WHERE n = 11
 ) AS e;
+
+-- Money given back: a part of pay-in 2, asked by an admin three days later. Mangopay answers at once that it is done.
+CREATE TEMP TABLE seed_refund ON COMMIT DROP AS
+SELECT *, 'evt_' || left(encode(sha256(convert_to('read|PAYIN_REFUND_SUCCEEDED|' || provider_refund_id, 'UTF8')), 'hex'), 24) AS event_id,
+       md5('refund' || refund_id)::uuid AS request_id
+FROM (
+  SELECT 'ref_seed00000001' AS refund_id, payin_id, 'refund_m_01JSEED0000000000000000001' AS provider_refund_id, 1990 AS cents, currency,
+         timestamptz '2026-12-18 10:30:00+00' AS asked, timestamptz '2026-12-18 10:30:00.8+00' AS done
+  FROM seed_payin WHERE n = 2
+) AS r;
