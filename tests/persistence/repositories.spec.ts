@@ -12,6 +12,7 @@ import { test } from '@support/persistence-test';
 import { accountRepositorySuite } from '@support/suites/account-repository.suite';
 import { idempotencyStoreSuite } from '@support/suites/idempotency-store.suite';
 import { payerRepositorySuite } from '@support/suites/payer-repository.suite';
+import { paymentListsSuite } from '@support/suites/payment-lists.suite';
 import { sessionStorageSuite } from '@support/suites/session-storage.suite';
 import { unitOfWorkSuite } from '@support/suites/unit-of-work.suite';
 
@@ -50,3 +51,4 @@ const people = () => ({
 });
 accountRepositorySuite(test, 'PostgreSQL', people);
 sessionStorageSuite(test, 'PostgreSQL', people);
+paymentListsSuite(test, 'PostgreSQL', people);

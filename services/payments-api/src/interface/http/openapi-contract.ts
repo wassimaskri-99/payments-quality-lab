@@ -46,3 +46,9 @@ export function querySchema(path: string, method: string): JsonSchema {
     properties: Object.fromEntries(params.map(p => [p.name, p.schema])),
   };
 }
+
+/** The same for a list: an unknown parameter is refused, because a filter with a typing error would show too much in silence. */
+export const listQuerySchema = (path: string): JsonSchema => ({
+  ...querySchema(path, 'get'),
+  additionalProperties: false,
+});

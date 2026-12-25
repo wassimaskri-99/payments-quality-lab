@@ -7,6 +7,7 @@ test('without TEST_HOOKS=1 (preprod, prod) no /__test route exists', async () =>
   for (const [method, url] of [
     ['POST', '/__test/users'],
     ['POST', '/__test/sessions'],
+    ['POST', '/__test/payins'],
     ['GET', '/__test/published'],
     ['DELETE', '/__test/published'],
     ['GET', '/__test/outbox'],

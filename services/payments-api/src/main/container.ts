@@ -5,6 +5,10 @@ import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { CreatePayin } from '../application/use-cases/create-payin.js';
 import { GetPayer } from '../application/use-cases/get-payer.js';
 import { GetPayin } from '../application/use-cases/get-payin.js';
+import { GetPayinDetails } from '../application/use-cases/get-payin-details.js';
+import { ListAllPayins } from '../application/use-cases/list-all-payins.js';
+import { ListPayers } from '../application/use-cases/list-payers.js';
+import { ListPayins } from '../application/use-cases/list-payins.js';
 import { ReceiveProviderNotification } from '../application/use-cases/receive-provider-notification.js';
 import { ReconcilePayins } from '../application/use-cases/reconcile-payins.js';
 import { RelayOutbox } from '../application/use-cases/relay-outbox.js';
@@ -70,6 +74,16 @@ function buildAccounts(cfg: AppConfig, storage: Storage, { provider, alerts }: A
   };
 }
 
+/** What a user or an admin reads, without any change. */
+const buildReads = ({ unitOfWork, payers }: Storage) => ({
+  getPayer: new GetPayer(payers),
+  getPayin: new GetPayin(unitOfWork),
+  listPayins: new ListPayins(unitOfWork),
+  listAllPayins: new ListAllPayins({ unitOfWork, payers }),
+  getPayinDetails: new GetPayinDetails({ unitOfWork, payers }),
+  listPayers: new ListPayers(payers),
+});
+
 /** Composition root: picks the adapters for each port and builds the use cases. */
 export function buildContainer(cfg: AppConfig, alerts: Alerts) {
   const publisher = createEventPublisher(cfg.kafka);
@@ -97,8 +111,7 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
       returnOrigins: cfg.returnOrigins,
       catchUpPayin: new CatchUpPayin({ unitOfWork, settlePayin, onFailure: alerts.onCatchUpFailure }),
     }),
-    getPayin: new GetPayin(unitOfWork),
-    getPayer: new GetPayer(payers),
+    ...buildReads(storage),
     receiveNotification: new ReceiveProviderNotification({
       unitOfWork,
       provider: payinProvider,

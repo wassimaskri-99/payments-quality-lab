@@ -9,6 +9,7 @@ import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerNoStore } from '../interface/http/no-store.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
 import { accountsRoutes } from '../interface/http/routes/accounts.routes.js';
+import { adminRoutes } from '../interface/http/routes/admin.routes.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
 import { payinsRoutes } from '../interface/http/routes/payins.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
@@ -105,10 +106,11 @@ function registerRoutes(app: FastifyInstance, c: Container, cfg: AppConfig): voi
   accountsRoutes(app, { createAccount: c.createAccount });
   sessionRoutes(app, { signIn: c.signIn, signOut: c.signOut, cookie });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
-  payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin });
+  payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin, listPayins: c.listPayins });
+  adminRoutes(app, c);
   webhookRoutes(app, { receive: c.receiveNotification });
   if (!cfg.testHooks) return;
-  testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
-  const { accounts, unitOfWork } = c.storage;
+  const { accounts, unitOfWork, pendingEvents } = c.storage;
+  testHookRoutes(app, { payers: c.payers, unitOfWork, publisher: c.publisher, pendingEvents });
   testSessionRoutes(app, { accounts, unitOfWork, openSession: c.openSession, cookie });
 }

@@ -38,6 +38,22 @@ const ROUTES: readonly {
     call: (request, { payinId }, headers) => request.get(`/payins/${payinId}`, { headers }),
     expected: { nobody: [401, 'UNAUTHENTICATED'], owner: [200], 'other user': [404, 'NOT_FOUND'], admin: [200] },
   },
+  {
+    route: 'GET /payins',
+    call: (request, _ids, headers) => request.get('/payins', { headers }),
+    expected: { nobody: [401, 'UNAUTHENTICATED'], owner: [200], 'other user': [200], admin: [200] },
+  },
+  ...['/admin/payins', '/admin/payins/{id}', '/admin/payers'].map(path => ({
+    route: `GET ${path}`,
+    call: (request: APIRequestContext, { payinId }: Ids, headers: Record<string, string>) =>
+      request.get(path.replace('{id}', payinId), { headers }),
+    expected: {
+      nobody: [401, 'UNAUTHENTICATED'],
+      owner: [403, 'FORBIDDEN'],
+      'other user': [403, 'FORBIDDEN'],
+      admin: [200],
+    } as const,
+  })),
 ];
 
 interface Ids {

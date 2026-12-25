@@ -173,7 +173,6 @@ paths:
   /payins:
     get:
       operationId: listPayins
-      x-planned-in: PQL-24
       summary: The pay-ins of the signed-in payer (an empty list for an admin)
       security: [{ session: [] }]
       parameters:
@@ -416,7 +415,6 @@ paths:
   /admin/payins:
     get:
       operationId: adminListPayins
-      x-planned-in: PQL-24
       summary: All the pay-ins, with their payer
       description: Every filter given must match.
       security: [{ session: [] }]
@@ -497,7 +495,6 @@ paths:
   /admin/payins/{id}:
     get:
       operationId: adminReadPayin
-      x-planned-in: PQL-24
       summary: One pay-in with its payer and its refunds, the oldest refund first
       security: [{ session: [] }]
       parameters:
@@ -593,7 +590,6 @@ paths:
   /admin/payers:
     get:
       operationId: adminListPayers
-      x-planned-in: PQL-24
       summary: All the payers
       description: >
         The detail of a payer is GET /users/{id}, its history GET /admin/payins?payerId={id}. No search by name or e-mail:

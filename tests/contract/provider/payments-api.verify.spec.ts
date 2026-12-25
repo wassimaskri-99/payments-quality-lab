@@ -48,6 +48,12 @@ test('payments-api honours the checkout-client contract', async ({ baseURL, requ
       next();
     },
     stateHandlers: {
+      'usr_0123456789ab has a successful pay-in pay_0123456789ab of 25.00 EUR': async () => {
+        await payerExists();
+        const amount = { value: 2500, currency: 'EUR' };
+        const res = await post(api, '/__test/payins', { id: 'pay_0123456789ab', payerId: 'usr_0123456789ab', amount });
+        if (!res.ok) throw new Error(`seed failed: ${res.status}`);
+      },
       'nobody is signed in': async () => void (signedIn = undefined),
       'usr_0123456789ab is signed in': async () => {
         await payerExists();

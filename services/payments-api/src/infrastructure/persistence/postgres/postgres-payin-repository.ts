@@ -1,5 +1,6 @@
 import type { RequestContext } from '../../../application/dto/request-context.js';
-import type { PayinRepository, UnsettledWindow } from '../../../application/ports/payin-repository.js';
+import type { PageRequest } from '../../../application/ports/page-request.js';
+import type { PayinFilter, PayinRepository, UnsettledWindow } from '../../../application/ports/payin-repository.js';
 import type { Payin, PayinStatus } from '../../../domain/payin/payin.js';
 import type { PayinId } from '../../../domain/payin/value-objects.js';
 import { samePayin } from '../payin-registration.js';
@@ -34,6 +35,21 @@ const UNSETTLED = `
   LIMIT $5`;
 const COUNT_UNSETTLED = `SELECT count(*)::int AS n FROM app.payins WHERE status = 'CREATED' AND created_at < $1`;
 
+// PostgreSQL plans it with the values of each call: a filter that is NULL disappears, the others can use their index
+const PAGE = `
+  SELECT ${PAYIN_COLUMNS} FROM app.payins
+  WHERE ($1::text IS NULL OR id = $1 OR provider_payin_id = $1)
+    AND ($2::text IS NULL OR payer_id = $2)
+    AND ($3::text IS NULL OR status = $3)
+    AND ($4::text IS NULL OR currency = $4)
+    AND ($5::bigint IS NULL OR amount_cents >= $5)
+    AND ($6::bigint IS NULL OR amount_cents <= $6)
+    AND ($7::timestamptz IS NULL OR created_at >= $7)
+    AND ($8::timestamptz IS NULL OR created_at < $8)
+    AND ($9::timestamptz IS NULL OR (created_at, id) < ($9, $10))
+  ORDER BY created_at DESC, id DESC
+  LIMIT $11`;
+
 export class PostgresPayinRepository implements PayinRepository {
   constructor(private readonly db: SqlSession) {}
 
@@ -61,6 +77,13 @@ export class PostgresPayinRepository implements PayinRepository {
   async changeStatus(payin: Payin, from: PayinStatus, ctx: RequestContext): Promise<boolean> {
     const values = [payin.id, from, payin.status, payin.failureCode ?? null, payin.updatedAt, ctx.requestId];
     return (await this.db.execute(CHANGE_STATUS, values)) === 1;
+  }
+
+  async findPage(filter: PayinFilter, { after, limit }: PageRequest): Promise<readonly Payin[]> {
+    const { id, payerId, status, currency, minAmount, maxAmount, createdFrom, createdTo } = filter;
+    const filters = [id, payerId, status, currency, minAmount, maxAmount, createdFrom, createdTo];
+    const values = [...filters, after?.createdAt, after?.id].map(value => value ?? null);
+    return (await this.db.query<PayinRow>(PAGE, [...values, limit])).map(toPayin);
   }
 
   async findUnsettled({ from, to, after, limit }: UnsettledWindow): Promise<readonly Payin[]> {
