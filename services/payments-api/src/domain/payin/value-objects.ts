@@ -24,7 +24,7 @@ const READ_DIFFERENTLY = /[\\\s\p{Cc}]/u;
 export const PayinId = {
   is: (raw: string): raw is PayinId => PAYIN_ID.test(raw),
   parse(raw: string): PayinId {
-    if (!PayinId.is(raw)) throw new DomainError('payin-id-format', `Invalid pay-in id: ${raw}`);
+    if (!PayinId.is(raw)) throw new DomainError('payin-id-format', 'Invalid pay-in id');
     return raw;
   },
 };

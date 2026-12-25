@@ -34,7 +34,7 @@ test.describe('domain (unit)', () => {
 
   // rule + message: the message is what the client reads in the 400 body
   for (const [label, build, rule, message] of [
-    ['payer id with wrong prefix', () => PayerId.parse('usr_XYZ'), 'payer-id-format', 'Invalid payer id: usr_XYZ'],
+    ['payer id with wrong prefix', () => PayerId.parse('usr_XYZ'), 'payer-id-format', 'Invalid payer id'],
     ['payer id with text before', () => PayerId.parse('xusr_0123456789ab'), 'payer-id-format', /Invalid payer id/],
     ['payer id with text after', () => PayerId.parse('usr_0123456789abX'), 'payer-id-format', /Invalid payer id/],
     ['email without domain dot', () => Email.parse('a@b'), 'email-format', 'Invalid email format'],

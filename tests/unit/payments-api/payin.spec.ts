@@ -84,7 +84,7 @@ test.describe('Pay-in (unit)', () => {
     'xpay_0123456789ab',
   ]) {
     test(`pay-in id "${id}" is refused`, () => {
-      expect(refusal(() => PayinId.parse(id))).toEqual(['payin-id-format', `Invalid pay-in id: ${id}`]);
+      expect(refusal(() => PayinId.parse(id))).toEqual(['payin-id-format', 'Invalid pay-in id']);
     });
   }
 });

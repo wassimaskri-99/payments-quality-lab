@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
+import { requestLine } from '../infrastructure/logging/request-line.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
@@ -20,10 +21,16 @@ export interface LogDestination {
   write(line: string): void;
 }
 
+/** JSON lines (pino), emails masked, request id in every line of a request; bodies and addresses are never logged. */
+const loggerOptions = (destination: LogDestination | undefined) => ({
+  redact: LOG_REDACTION,
+  serializers: { req: requestLine },
+  ...(destination ? { stream: destination } : {}),
+});
+
 export function buildApp(cfg: AppConfig, logDestination?: LogDestination): FastifyInstance {
   const app = Fastify({
-    // JSON lines (pino), emails masked, request id in every line of a request; bodies are never logged
-    logger: cfg.logging ? { redact: LOG_REDACTION, ...(logDestination ? { stream: logDestination } : {}) } : false,
+    logger: cfg.logging && loggerOptions(logDestination),
     genReqId: req => requestIdFrom(req.headers['x-request-id'], randomUUID),
     requestIdLogLabel: 'requestId',
     frameworkErrors: answerUnroutable,

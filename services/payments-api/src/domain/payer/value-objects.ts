@@ -16,7 +16,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const PayerId = {
   parse(raw: string): PayerId {
-    if (!PAYER_ID.test(raw)) throw new DomainError('payer-id-format', `Invalid payer id: ${raw}`);
+    if (!PAYER_ID.test(raw)) throw new DomainError('payer-id-format', 'Invalid payer id');
     return raw as PayerId;
   },
 };

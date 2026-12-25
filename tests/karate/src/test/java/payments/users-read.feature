@@ -20,9 +20,13 @@ Feature: Payers — read (GET /users/{id}) errors
       | id one character too short   | usr_00000000000  |
       | id of another resource       | pay_000000000000 |
 
-  Scenario: the 404 message never repeats personal data, only the id asked for
-    Given path 'users', 'usr_000000000000'
+  Scenario Outline: the 404 message never repeats the id asked for: it can hold personal data
+    Given path 'users', '<id>'
     When method get
     Then status 404
-    And match response.message contains 'usr_000000000000'
-    And match response.message !contains '@'
+    And match response == { code: 'NOT_FOUND', message: 'User not found' }
+
+    Examples:
+      | id               |
+      | usr_000000000000 |
+      | ada@example.com  |

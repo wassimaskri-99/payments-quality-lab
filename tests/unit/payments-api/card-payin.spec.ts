@@ -165,11 +165,11 @@ test.describe('CreatePayin / GetPayin use cases (unit, fake provider)', () => {
   });
 
   for (const id of ['pay_000000000000', 'nope']) {
-    test(`GetPayin "${id}": NOT_FOUND with the id`, async () => {
+    test(`GetPayin "${id}": NOT_FOUND, the id is not repeated`, async () => {
       const { getPayin } = await setUp();
       await expect(getPayin.execute(id)).rejects.toMatchObject({
         code: 'NOT_FOUND',
-        message: `Pay-in ${id} not found`,
+        message: 'Pay-in not found',
       });
     });
   }

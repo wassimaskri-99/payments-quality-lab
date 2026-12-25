@@ -539,4 +539,4 @@ components:
             - INTERNAL_ERROR
         message:
           type: string
-      example: { code: NOT_FOUND, message: User usr_000000000000 not found }
+      example: { code: NOT_FOUND, message: User not found }
