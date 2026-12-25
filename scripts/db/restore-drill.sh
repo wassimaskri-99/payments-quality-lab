@@ -5,16 +5,18 @@
 #   3. a damaged file is refused
 #   4. restore both into a new container; a second restore is refused without --force, accepted with it
 #   5. same row count per table, same constraints, indexes and rights
-#   6. the API started on the restored database is ready, finds the payers and passes the smoke tests
+#   6. the API started on the restored database is ready, lets the payers sign in and read themselves, and passes the smoke tests
 # Needs Docker and `npm ci`. Touches neither your .env, nor ./backups, nor the compose volumes.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+. scripts/person.sh
 IMAGE=postgres:18.7-alpine
 PAYERS=5
 offset=${PQL_PORT_OFFSET:-0}
 api_port=$((3390 + offset)) mock_port=$((4090 + offset))
 api=http://127.0.0.1:$api_port
 work=$(mktemp -d)
+password=$(openssl rand -hex 24) # of the payers
 containers=() pids=()
 
 fail() { echo "FAIL $*" >&2; exit 1; }
@@ -78,8 +80,7 @@ scripts/db/migrate.sh payments up
 scripts/db/migrate.sh ledger up
 start_api
 for i in $(seq 1 "$PAYERS"); do
-  curl -fsS -X POST "$api/users" -H 'Content-Type: application/json' -H "Idempotency-Key: restore-drill-key-$i" \
-    -d "{\"firstName\":\"Drill\",\"lastName\":\"Number $i\",\"email\":\"drill$i@example.com\"}" >"$work/payer-$i.json"
+  sign_up "$api" "drill$i@example.com" "$password" "restore-drill-key-$i" >"$work/payer-$i.json"
 done
 curl -fsS "$api/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=drill&Date=1765980000" >/dev/null
 kill "$api_pid" && wait "$api_pid" || fail "the API did not stop cleanly"
@@ -141,8 +142,8 @@ echo "same rows, $(cat "$work"/structure-* | grep -c .) constraints, indexes and
 echo "--- 6. API on the restored database"
 start_api
 for i in $(seq 1 "$PAYERS"); do
-  id=$(sed 's/.*"id":"\([^"]*\)".*/\1/' "$work/payer-$i.json")
-  curl -fsS "$api/users/$id" | diff "$work/payer-$i.json" - || fail "payer $id changed"
+  cookie=$(sign_in "$api" "drill$i@example.com" "$password") || fail "drill$i cannot sign in any more"
+  read_payer "$api" "$(cat "$work/payer-$i.json")" "$cookie" | diff "$work/payer-$i.json" - || fail "payer $i changed"
 done
 TARGET_URL=$api npx playwright test --project=smoke --reporter=line
 echo "restore drill OK: back in service $((SECONDS - started)) s after the start of the restore"

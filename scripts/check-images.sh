@@ -11,6 +11,7 @@
 #   POSTGRES_PORT         host port of PostgreSQL (default 55432: 5432 is often taken)
 #   API_URL / WORKER_URL  where the published ports answer (default http://127.0.0.1:3000 / :3100)
 set -euo pipefail
+. scripts/person.sh
 
 project=${PQL_IMAGES_PROJECT:-pql-images}
 api_url=${API_URL:-http://127.0.0.1:3000}
@@ -69,14 +70,14 @@ dc logs postgres | grep "chk_payers_id" >/dev/null || { echo "FAIL the refusal i
 if dc logs postgres | grep "leak@example.com" | grep "DETAIL"; then echo "FAIL email in the PostgreSQL log"; exit 1; fi
 echo "ok   PostgreSQL logs a refusal without the row"
 
-# a payer survives the restart of the API
-payer=$(curl -fsS -X POST "$api_url/users" -H 'Content-Type: application/json' -H "Idempotency-Key: restart-$(openssl rand -hex 8)" \
-  -d '{"firstName":"Ada","lastName":"Lovelace","email":"ada@example.com"}')
+# a payer and its session survive the restart of the API
+unique=$(openssl rand -hex 8) password=$(openssl rand -hex 24)
+payer=$(sign_up "$api_url" "restart.$unique@example.com" "$password" "restart-$unique")
+cookie=$(sign_in "$api_url" "restart.$unique@example.com" "$password")
 dc restart payments-api
 for _ in $(seq 1 60); do curl -fsS "$api_url/ready" >/dev/null 2>&1 && break; sleep 1; done
-id=$(sed 's/.*"id":"\([^"]*\)".*/\1/' <<<"$payer")
-[ "$(curl -fsS "$api_url/users/$id")" = "$payer" ] || { echo "FAIL payer $id lost by the restart"; exit 1; }
-echo "ok   payer $id still there after a restart"
+[ "$(read_payer "$api_url" "$payer" "$cookie")" = "$payer" ] || { echo "FAIL payer or session lost by the restart"; exit 1; }
+echo "ok   payer and session still there after a restart"
 
 # webhook -> outbox -> Kafka -> ledger, and the ledger survives the restart of the worker
 resource=payin_images_$(openssl rand -hex 8)
