@@ -47,6 +47,8 @@ export default defineConfig({
   use: { baseURL: target ?? `http://127.0.0.1:${API_PORT}` },
   projects: [
     { name: 'unit', testDir: 'tests/unit' },
+    // the guards of the architecture: the rules of dependency-cruiser and ESLint catch what they forbid
+    { name: 'architecture', testDir: 'tests/architecture' },
     { name: 'smoke', testDir: 'tests/smoke' },
     { name: 'api', testDir: 'tests/integration/api' },
     { name: 'resilience', testDir: 'tests/integration/resilience' },

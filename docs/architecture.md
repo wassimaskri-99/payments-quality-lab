@@ -96,9 +96,17 @@ again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 
 
 ## Enforced, not just written
 
-- `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): domain depends on nothing, application only on domain, adapters never call controllers, controllers never touch adapters, nothing imports `main/`, the pages of the front-end never call the API themselves, Fastify only in interface/main, kafkajs only in infrastructure, pg only in `infrastructure/persistence/postgres`, services never import each other, no cycles.
+- `npm run lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`), for every service, a new one included:
+  domain depends on nothing, application only on domain, adapters never call controllers, controllers never touch adapters
+  (one exception: the test hooks read the recording publisher), nothing imports `main/`, no file beside the layers,
+  Fastify only in interface/main, kafkajs only in infrastructure, pg only in `infrastructure/persistence/postgres`, no
+  development dependency in a service, services never import each other, no cycles. Front-end: the same directions, the pages
+  never call the API themselves, only checkout-client comes from `services/`, and it imports nothing.
+- `npm run lint` (`eslint.config.mjs`), what no import shows: `process.env` only in `main/`, `fetch` and the storage of the browser only in
+  `infrastructure/`, no clock, timer or random value in domain and application.
+- `tests/architecture`: a violation is planted for each of these rules, and must be caught.
 - `npm run typecheck`: `strict` + `noUncheckedIndexedAccess`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`.
-- `npm run lint`: ESLint (typescript-eslint strict + stylistic, max 40 lines per function, complexity ≤ 10, no `any`) + Prettier.
+- `npm run lint` again: ESLint (typescript-eslint strict + stylistic, max 40 lines per function, complexity ≤ 10, no `any`) + Prettier.
 - All of it runs in CI before the tests; `npm run verify` runs it locally.
 
 ## Test pyramid
@@ -106,6 +114,7 @@ again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 
 | Level | Where | What |
 | --- | --- | --- |
 | Unit | `tests/unit` | domain value objects, use cases with fake ports (provider, publisher, metrics, clock, ids), mappers, config, logs, ledger use case, KPI catalogue ↔ code |
+| Architecture | `tests/architecture` | every rule of dependency-cruiser and ESLint about the layers catches its violation |
 | API / contract | `tests/integration/api`, Postman, Karate | every route and status against the OpenAPI schemas; X-Request-Id; readiness. Also run against the deployed test environment: nothing here may need WireMock |
 | Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429 and `Retry-After`, 401, unreadable 200, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay; invalid input refused before any call to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |
