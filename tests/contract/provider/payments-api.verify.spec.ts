@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { Verifier } from '@pact-foundation/pact';
 import { asAdmin, asPayer, type SignedIn } from '@support/sessions';
@@ -23,6 +23,18 @@ const ADA = {
   email: 'ada@example.com',
   password: 'a sentence is easier', // the example of the contract
 };
+
+interface Interaction {
+  readonly request: { readonly headers?: Readonly<Record<string, string>> };
+}
+
+// The provider keeps the keys from one interaction to the next: a key used twice is refused with 422, rightly.
+test('each interaction has its own Idempotency-Key', () => {
+  const { interactions } = JSON.parse(readFileSync(PACT_FILE, 'utf8')) as { interactions: Interaction[] };
+  const keys = interactions.flatMap(({ request }) => request.headers?.['Idempotency-Key'] ?? []);
+  expect(keys.length).toBeGreaterThan(0);
+  expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
+});
 
 test('payments-api honours the checkout-client contract', async ({ baseURL, request }) => {
   test.setTimeout(60_000);
