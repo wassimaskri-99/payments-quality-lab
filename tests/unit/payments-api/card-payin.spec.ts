@@ -22,6 +22,7 @@ import {
   fixedClock,
   inMemoryIdempotencyFor,
   inMemoryStores,
+  interruptedIdempotencyFor,
   noRefundNotifications,
   sequentialIds,
 } from './fakes';
@@ -31,7 +32,8 @@ const CREATION = context('11111111-1111-4111-8111-111111111111');
 const WEBHOOK = context('22222222-2222-4222-8222-222222222222');
 
 /** The use cases of a card payment on the real in-memory storage; only Mangopay and Kafka are fakes. */
-async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOrigins: undefined }) {
+type Changes = Partial<Pick<CreatePayinDeps, 'returnOrigins' | 'idempotency'>>;
+async function setUp(changes: Changes = {}) {
   const provider = new FakePayinProvider();
   const publisher = new FakePublisher();
   const { payers, unitOfWork } = inMemoryStores(publisher);
@@ -49,7 +51,8 @@ async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOr
     idempotency,
     clock: fixedClock(),
     ids: sequentialIds(),
-    ...limits,
+    returnOrigins: undefined,
+    ...changes,
   };
   const owner: Actor = { accountId: AccountId.parse('acc_0123456789ab'), role: 'user', payerId: payer.id };
   const [creation, reading] = [new CreatePayin(deps), new GetPayin(unitOfWork)];
@@ -403,6 +406,28 @@ test.describe('Result notified before the pay-in is stored: its creation answer 
     const { id } = await pay();
     expect((await getPayin.execute(id)).status).toBe('CREATED');
     expect(notCaughtUp).toEqual([[id, 'provider TIMEOUT']]);
+  });
+
+  test('killed once the pay-in is stored, before the answer: the same key gives this pay-in, not a second one', async () => {
+    const { store, endLease } = interruptedIdempotencyFor<Payin>(payinResponseCodec);
+    const { provider, payer, createPayin, getPayin, command, pay } = await setUp({ idempotency: store });
+    // Mangopay gives the same pay-in to the same key (mangopay-client.ts, docs/adr/0012)
+    const answers = new Map<string, ReturnType<typeof provider.createCardPayin>>();
+    const create = provider.createCardPayin.bind(provider);
+    provider.createCardPayin = (request, key, ctx) => {
+      const answer = answers.get(key) ?? create(request, key, ctx);
+      answers.set(key, answer);
+      return answer;
+    };
+    await expect(pay()).rejects.toThrow('process killed');
+    expect(await codeOf(pay())).toBe('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+    endLease();
+    const { payin, replayed } = await createPayin.execute(command, CREATION);
+    expect(replayed).toBe(false);
+    expect(payin).toMatchObject({ id: 'pay_000000000001', payerId: payer.id, providerPayinId: 'payin_m_1' });
+    expect(await getPayin.execute(payin.id)).toEqual(payin);
+    expect(await codeOf(getPayin.execute('pay_000000000002'))).toBe('NOT_FOUND');
+    expect((await createPayin.execute(command, CREATION)).replayed).toBe(true);
   });
 
   test('a replayed creation asks Mangopay nothing more', async () => {

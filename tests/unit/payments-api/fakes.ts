@@ -53,6 +53,29 @@ export const inMemoryIdempotencyFor = <T>(codec: Codec<T>) =>
     policy: { leaseMs: 30_000, ttlMs: 86_400_000, waitMs: 5_000 },
   });
 
+/**
+ * The same algorithm in a process that dies once its first work is stored, before the key is completed; `endLease` lets the
+ * next identical request take the key over.
+ */
+export function interruptedIdempotencyFor<T>(codec: Codec<T>) {
+  const records = new InMemoryIdempotencyRecords();
+  const complete = records.complete.bind(records);
+  records.complete = () => {
+    records.complete = complete;
+    return Promise.reject(new Error('process killed'));
+  };
+  const policy = { leaseMs: 30_000, ttlMs: 86_400_000, waitMs: 0 };
+  let ms = fixedClock().now().getTime();
+  const store = new LeasedIdempotencyStore<T>({
+    records,
+    codec,
+    clock: { now: () => new Date(ms) },
+    sleep: () => Promise.resolve(),
+    policy,
+  });
+  return { store, endLease: () => void (ms += policy.leaseMs) };
+}
+
 export const sequentialIds = (): IdGenerator => {
   let n = 0;
   const next = () => String(++n).padStart(12, '0');

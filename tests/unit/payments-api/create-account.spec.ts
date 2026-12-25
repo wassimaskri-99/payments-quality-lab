@@ -4,6 +4,7 @@ import { ComparePassword } from '@payments-api/application/use-cases/compare-pas
 import { CreateAccount } from '@payments-api/application/use-cases/create-account';
 import { LoginEmail } from '@payments-api/domain/account/value-objects';
 import { registerPayer } from '@payments-api/domain/payer/payer';
+import { payerResponseCodec } from '@payments-api/infrastructure/idempotency/payer-response.codec';
 import { type DomainError } from '@payments-api/domain/shared/domain-error';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import {
@@ -14,6 +15,7 @@ import {
   fixedClock,
   inMemoryIdempotency,
   inMemoryStores,
+  interruptedIdempotencyFor,
   sequentialIds,
 } from './fakes';
 
@@ -23,7 +25,7 @@ const input = { firstName: 'Ada', lastName: 'Lovelace', email: 'Ada@Example.com'
 const command = { ...input, idempotencyKey: KEY as string | undefined };
 
 /** The use case on the real in-memory storage; Mangopay and scrypt are fakes. */
-function setUp(adminsStored = true) {
+function setUp(adminsStored = true, idempotency = inMemoryIdempotency()) {
   const provider = new FakeProvider();
   const hasher = new FakePasswordHasher();
   const { payers, accounts, attempts, unitOfWork } = inMemoryStores();
@@ -33,7 +35,7 @@ function setUp(adminsStored = true) {
     comparePassword: new ComparePassword({ attempts, hasher, clock: fixedClock() }),
     accounts,
     unitOfWork,
-    idempotency: inMemoryIdempotency(),
+    idempotency,
     clock: fixedClock(),
     ids: sequentialIds(),
     adminsUpToDate: () => (adminsStored ? Promise.resolve() : Promise.reject(new Error('admins not stored'))),
@@ -194,6 +196,19 @@ test.describe('CreateAccount use case (unit, fake provider and hasher)', () => {
     expect(await accountOf('ada@example.com')).toBeUndefined();
     provider.failWith = undefined;
     expect((await signUp()).replayed).toBe(false);
+  });
+
+  test('killed once the account is stored, before the answer: the same key says that the e-mail is used, and Mangopay is asked once', async () => {
+    const { store, endLease } = interruptedIdempotencyFor(payerResponseCodec);
+    const { provider, signUp, accountOf } = setUp(true, store);
+    await expect(signUp()).rejects.toThrow('process killed');
+    const account = await accountOf('ada@example.com');
+    expect(account).toMatchObject({ role: 'user', passwordHash: `hashed(${PASSWORD})` });
+    expect(await codeOf(signUp())).toBe('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+    endLease();
+    expect(await codeOf(signUp())).toBe('EMAIL_ALREADY_USED'); // true: the person can sign in
+    expect(await accountOf('ada@example.com')).toEqual(account);
+    expect(provider.calls).toHaveLength(1);
   });
 
   test('a payer that exists already (POST /users with the same key and body) is not given to the account', async () => {
