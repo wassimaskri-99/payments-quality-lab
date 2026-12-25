@@ -1,5 +1,6 @@
 import { Kafka, logLevel, type Consumer, type Producer } from 'kafkajs';
 import type { IncomingMessage } from '../../application/ports/ports.js';
+import { headerOf, HEADERS, replaysIn } from './dead-letter-headers.js';
 
 export interface KafkaRuntimeSettings {
   readonly brokers: readonly string[];
@@ -10,7 +11,7 @@ export interface KafkaRuntimeSettings {
 /** The part of kafkajs used here. */
 export type KafkaClients = Pick<Kafka, 'admin' | 'producer' | 'consumer'>;
 
-const connectTo = (brokers: readonly string[]): KafkaClients =>
+export const connectTo = (brokers: readonly string[]): KafkaClients =>
   new Kafka({ clientId: 'ledger-worker', brokers: [...brokers], logLevel: logLevel.WARN });
 
 /** Owns the Kafka connections of the worker: topics, consumer loop, DLQ producer. */
@@ -46,7 +47,8 @@ export class KafkaRuntime {
           value: message.value?.toString(),
           partition,
           offset: message.offset,
-          requestId: message.headers?.['x-request-id']?.toString(),
+          requestId: headerOf(message.headers, HEADERS.requestId),
+          replays: replaysIn(message.headers),
         });
       },
     });

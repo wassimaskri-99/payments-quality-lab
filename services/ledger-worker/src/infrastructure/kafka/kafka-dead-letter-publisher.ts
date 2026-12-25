@@ -1,5 +1,6 @@
 import type { Producer } from 'kafkajs';
 import type { DeadLetterPublisher, IncomingMessage } from '../../application/ports/ports.js';
+import { HEADERS } from './dead-letter-headers.js';
 
 /** Writes the original message to <topic>.dlq, with the reason and its origin in headers. */
 export class KafkaDeadLetterPublisher implements DeadLetterPublisher {
@@ -16,11 +17,12 @@ export class KafkaDeadLetterPublisher implements DeadLetterPublisher {
           key: message.key ?? null,
           value: message.value ?? null,
           headers: {
-            error: reason,
-            'original-topic': this.sourceTopic,
-            'original-partition': String(message.partition),
-            'original-offset': message.offset,
-            ...(message.requestId === undefined ? {} : { 'x-request-id': message.requestId }),
+            [HEADERS.error]: reason,
+            [HEADERS.sourceTopic]: this.sourceTopic,
+            [HEADERS.sourcePartition]: String(message.partition),
+            [HEADERS.sourceOffset]: message.offset,
+            ...(message.requestId === undefined ? {} : { [HEADERS.requestId]: message.requestId }),
+            ...(message.replays ? { [HEADERS.replays]: String(message.replays) } : {}),
           },
         },
       ],

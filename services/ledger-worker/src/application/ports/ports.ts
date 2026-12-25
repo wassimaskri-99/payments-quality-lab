@@ -8,6 +8,8 @@ export interface IncomingMessage {
   readonly offset: string;
   /** x-request-id header: the request that caused the event (docs/adr/0007-correlation-id.md). */
   readonly requestId?: string | undefined;
+  /** How many times an operator has sent it again after a rejection (npm run dlq:replay). */
+  readonly replays?: number;
 }
 
 export type ValidationResult =
