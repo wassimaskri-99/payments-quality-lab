@@ -1,5 +1,5 @@
 import { type Payin, startPayin } from '../../domain/payin/payin.js';
-import { Money, ReturnUrl } from '../../domain/payin/value-objects.js';
+import { Money, type ReturnOrigin, ReturnUrl } from '../../domain/payin/value-objects.js';
 import { PayerId } from '../../domain/payer/value-objects.js';
 import { ApplicationError } from '../application-error.js';
 import type { CreatePayinCommand, CreatePayinResult } from '../dto/payin.dto.js';
@@ -20,6 +20,8 @@ export interface CreatePayinDeps {
   readonly idempotency: IdempotencyStore<Payin>;
   readonly clock: Clock;
   readonly ids: Pick<IdGenerator, 'newPayinId'>;
+  /** Sites a payer may be sent back to; undefined = all of them. */
+  readonly returnOrigins: readonly ReturnOrigin[] | undefined;
 }
 
 interface PayinRequest {
@@ -37,7 +39,7 @@ export class CreatePayin {
     const request: PayinRequest = {
       payerId: PayerId.parse(cmd.payerId),
       amount: Money.create(cmd.amount.value, cmd.amount.currency),
-      returnUrl: ReturnUrl.parse(cmd.returnUrl),
+      returnUrl: ReturnUrl.parse(cmd.returnUrl, this.deps.returnOrigins),
     };
     const content = ['payin', request.payerId, request.amount.value, request.amount.currency, request.returnUrl];
     const { value, replayed } = await oncePerKey(this.deps.idempotency, key, content, () =>

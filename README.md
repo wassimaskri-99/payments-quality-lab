@@ -5,9 +5,9 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | Skill | Where | Status |
 | --- | --- | --- |
 | OpenAPI / JSON Schema validation | `contracts/`, `tests/support/contract.ts` | ✅ v0.1 |
-| Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
+| Resilience (timeout, retry, idempotency) | `tests/integration/resilience/` + WireMock | ✅ v0.2 |
 | Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
-| Kafka / event-driven | `services/ledger-worker/`, `tests/events/` | ✅ v0.4 |
+| Kafka / event-driven | `services/ledger-worker/`, `tests/integration/events/` | ✅ v0.4 |
 | SQL: schema, constraints, migrations, transactional outbox, backup/restore | `services/*/migrations/`, `tests/persistence/`, `docs/data/` | ✅ W0d |
 | Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
 | Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |
@@ -90,6 +90,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network, unreadable answer). A `401` renews the token once and starts one more round |
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
 | `PROVIDER_RETRY_AFTER_MAX_MS` | payments-api | `2000` (0–60000) | Longest wait accepted from the `Retry-After` of a 429 (used instead of the backoff); `0` ignores it. Lengthens the lease below |
+| `RETURN_URL_ORIGINS` | payments-api | none: any `http(s)` site | Comma-separated origins (`https://shop.example.com,http://localhost:5173`) a payer may be sent back to; another `returnUrl` gets `400` ([ADR 0006](docs/adr/0006-card-web-payin.md)) |
 | `KAFKA_BROKERS` | both | API: none (events go nowhere, development only) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
 | `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |

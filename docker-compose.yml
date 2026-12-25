@@ -24,6 +24,8 @@ services:
       MANGOPAY_CLIENT_ID: ${MANGOPAY_CLIENT_ID:-mock-client}
       MANGOPAY_API_KEY: ${MANGOPAY_API_KEY:-mock-key}
       MANGOPAY_PLATFORM_WALLET_ID: ${MANGOPAY_PLATFORM_WALLET_ID:-}
+      # empty = a payer may be sent back to any site
+      RETURN_URL_ORIGINS: ${RETURN_URL_ORIGINS:-}
       HOST: 0.0.0.0
       PORT: 3000
       TEST_HOOKS: ${TEST_HOOKS:-0}

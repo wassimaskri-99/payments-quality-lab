@@ -47,6 +47,7 @@ export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProble
       unitOfWork,
       provider: payinProvider,
       idempotency: idempotencyFor(payinResponseCodec),
+      returnOrigins: cfg.returnOrigins,
     }),
     getPayin: new GetPayin(unitOfWork),
     getPayer: new GetPayer(payers),

@@ -46,6 +46,31 @@ test.describe('main/config (unit)', () => {
     expect(loadConfig({ KAFKA_BROKERS: ' a:9092 , b:9092 ,' }).kafka?.brokers).toEqual(['a:9092', 'b:9092']);
   });
 
+  test('RETURN_URL_ORIGINS: every origin by default, otherwise the list, trimmed and normalised', () => {
+    expect(loadConfig({}).returnOrigins).toBeUndefined();
+    expect(loadConfig({ RETURN_URL_ORIGINS: '' }).returnOrigins).toBeUndefined(); // docker compose passes it empty
+    const RETURN_URL_ORIGINS = 'http://localhost:5173 , https://Shop.example.com:443/';
+    expect(loadConfig({ RETURN_URL_ORIGINS }).returnOrigins).toEqual([
+      'http://localhost:5173',
+      'https://shop.example.com',
+    ]);
+  });
+
+  // an entry dropped in silence would leave the operator with another protection than the one written
+  for (const [value, entry] of [
+    ['shop.example.com', 'shop.example.com'],
+    ['http://localhost:5173,https://shop.example.com/retour', 'https://shop.example.com/retour'],
+    ['https://*.example.com', 'https://*.example.com'],
+    ['http://localhost:5173,', ''],
+    [' ', ''],
+  ] as const) {
+    test(`refuses RETURN_URL_ORIGINS="${value}" at start-up, and says which entry`, () => {
+      expect(() => loadConfig({ RETURN_URL_ORIGINS: value })).toThrow(
+        `RETURN_URL_ORIGINS must be comma-separated origins like https://shop.example.com, got "${entry}"`,
+      );
+    });
+  }
+
   test.describe('persistence', () => {
     const postgres = { PERSISTENCE: 'postgres', DB_PASSWORD: 'p' };
 

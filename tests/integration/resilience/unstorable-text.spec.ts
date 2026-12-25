@@ -4,7 +4,7 @@ import { newKey } from '@support/keys';
 import { resetWireMock, userCalls } from '@support/wiremock';
 
 // PostgreSQL cannot store U+0000 nor half of a surrogate pair: refused before Mangopay is called, with every storage.
-test.describe('POST /users — text that cannot be stored (api)', () => {
+test.describe('POST /users — text that cannot be stored', () => {
   test.beforeEach(resetWireMock);
   const valid = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' };
 

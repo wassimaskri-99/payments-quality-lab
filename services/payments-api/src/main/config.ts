@@ -1,4 +1,5 @@
 // main/: the only place that reads process.env. Everything is validated once, at start-up.
+import { ReturnOrigin } from '../domain/payin/value-objects.js';
 import { type Env, int, url } from './env.js';
 import {
   type DatabaseConfig,
@@ -17,6 +18,8 @@ export interface AppConfig {
   readonly logging: boolean;
   readonly testHooks: boolean;
   readonly provider: ProviderConfig;
+  /** undefined = a payer may be sent back to any site */
+  readonly returnOrigins: readonly ReturnOrigin[] | undefined;
   readonly kafka: KafkaConfig | undefined;
   /** undefined = PERSISTENCE=memory */
   readonly database: DatabaseConfig | undefined;
@@ -94,6 +97,22 @@ function kafkaConfig(env: Env): KafkaConfig | undefined {
   };
 }
 
+/** One wrong entry stops the start: dropped in silence, it would change the protection without telling anyone. */
+function returnOrigins(env: Env): readonly ReturnOrigin[] | undefined {
+  const list = env['RETURN_URL_ORIGINS'];
+  if (!list) return undefined;
+  return list.split(',').map(item => {
+    const entry = item.trim();
+    try {
+      return ReturnOrigin.parse(entry);
+    } catch {
+      throw new Error(
+        `RETURN_URL_ORIGINS must be comma-separated origins like https://shop.example.com, got "${entry}"`,
+      );
+    }
+  });
+}
+
 export function loadConfig(env: Env = process.env): AppConfig {
   const provider = providerConfig(env);
   const kafka = kafkaConfig(env);
@@ -104,6 +123,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     logging: env['LOG'] !== 'off',
     testHooks: env['TEST_HOOKS'] === '1',
     provider,
+    returnOrigins: returnOrigins(env),
     kafka,
     database: databaseConfig(env, outbox.batchSize * (kafka?.publishTimeoutMs ?? 0)),
     idempotency: idempotencyConfig(env, provider),

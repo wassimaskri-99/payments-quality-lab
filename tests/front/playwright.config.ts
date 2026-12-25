@@ -59,6 +59,7 @@ export default defineConfig({
         PROVIDER_BACKOFF_MS: '50',
         IDEMPOTENCY_WAIT_MS: '300', // a second identical call gets 409 while a slow one runs
         PERSISTENCE: 'memory',
+        RETURN_URL_ORIGINS: front, // as in scripts/front.sh: the payer still comes back
       },
     },
     {
