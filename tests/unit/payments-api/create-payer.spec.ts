@@ -3,6 +3,9 @@ import { ApplicationError } from '@payments-api/application/application-error';
 import type { IdempotencyStore } from '@payments-api/application/ports/idempotency-store';
 import { CreatePayer } from '@payments-api/application/use-cases/create-payer';
 import { GetPayer } from '@payments-api/application/use-cases/get-payer';
+import type { Actor } from '@payments-api/application/dto/actor';
+import { AccountId } from '@payments-api/domain/account/value-objects';
+import { PayerId } from '@payments-api/domain/payer/value-objects';
 import type { Payer } from '@payments-api/domain/payer/payer';
 import { DomainError } from '@payments-api/domain/shared/domain-error';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
@@ -10,6 +13,13 @@ import { FakeProvider, context, failure, fixedClock, inMemoryIdempotency, sequen
 
 const KEY = '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e';
 const input = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
+
+const ADMIN: Actor = { accountId: AccountId.parse('acc_00000000000a'), role: 'admin' };
+const userOf = (payerId: string): Actor => ({
+  accountId: AccountId.parse('acc_00000000000b'),
+  role: 'user',
+  payerId: PayerId.parse(payerId),
+});
 
 function setup(idempotency: IdempotencyStore<Payer> = inMemoryIdempotency()) {
   const provider = new FakeProvider();
@@ -42,7 +52,8 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
       createdAt: '2026-12-17T15:00:00.000Z',
     });
     expect(provider.calls).toEqual([{ identity: input, key: KEY, requestId: context().requestId }]);
-    expect(await getPayer.execute(payer.id)).toEqual(payer);
+    expect(await getPayer.execute(payer.id, userOf(payer.id))).toEqual(payer);
+    expect(await getPayer.execute(payer.id, ADMIN)).toEqual(payer);
   });
 
   test('forwards the request id of the caller to the provider', async () => {
@@ -153,14 +164,19 @@ test.describe('CreatePayer / GetPayer use cases (unit, fake ports)', () => {
     expect(await payers.findById('usr_000000000002' as never)).toBeUndefined();
   });
 
-  test('GetPayer: unknown or malformed id is NOT_FOUND', async () => {
-    const { getPayer } = setup();
-    const unknown = await errorOf(getPayer.execute('usr_000000000000'));
-    expect(unknown.code).toBe('NOT_FOUND');
-    expect(unknown.message).toBe('User usr_000000000000 not found');
-    const malformed = await errorOf(getPayer.execute('../etc/passwd'));
-    expect(malformed.code).toBe('NOT_FOUND');
-    expect(malformed.message).toBe('User ../etc/passwd not found');
+  test('GetPayer: unknown, malformed, or somebody else: the same NOT_FOUND', async () => {
+    const { createPayer, getPayer } = setup();
+    const { payer } = await createPayer.execute({ ...input, idempotencyKey: KEY }, context());
+    for (const [id, actor] of [
+      ['usr_000000000000', ADMIN],
+      ['usr_000000000000', userOf('usr_000000000000')], // its payer is not stored
+      ['../etc/passwd', ADMIN],
+      ['../etc/passwd', userOf(payer.id)],
+      [payer.id, userOf('usr_00000000000b')],
+    ] as const) {
+      const error = await errorOf(getPayer.execute(id, actor));
+      expect([error.code, error.message]).toEqual(['NOT_FOUND', 'User not found']);
+    }
   });
 
   test('application and provider errors are named after their class (the label in logs)', () => {

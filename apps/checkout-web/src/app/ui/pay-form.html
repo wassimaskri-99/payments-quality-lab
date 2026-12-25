@@ -1,0 +1,26 @@
+@if (failure(); as failed) {
+<app-failure-notice attempt="pay" [failure]="failed" [busy]="sending()" (retry)="submit()" />
+}
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate [attr.aria-busy]="sending()">
+  <div>
+    <label for="amount">Montant en euros</label>
+    <input
+      #field
+      id="amount"
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      formControlName="amount"
+      [readonly]="sending()"
+      aria-required="true"
+      [attr.aria-invalid]="message() ? true : null"
+      [attr.aria-describedby]="message() ? 'amount-problem' : 'amount-hint'"
+    />
+    @if (message()) {
+    <p class="problem" id="amount-problem">{{ message() }}</p>
+    } @else {
+    <p class="hint" id="amount-hint">Exemple : 25,00. La carte est demandée ensuite, sur la page de Mangopay.</p>
+    }
+  </div>
+  <button type="submit" [attr.aria-disabled]="sending()">{{ sending() ? 'Ouverture du paiement…' : 'Payer' }}</button>
+</form>
