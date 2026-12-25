@@ -1,0 +1,15 @@
+import type { Outbox } from './outbox.js';
+import type { PayinRepository } from './payin-repository.js';
+import type { WebhookDedupStore } from './webhook-dedup-store.js';
+
+/** Stores whose writes belong to one unit of work. Valid only inside `run`. */
+export interface TransactionalStores {
+  readonly payins: PayinRepository;
+  readonly receipts: WebhookDedupStore;
+  readonly outbox: Outbox;
+}
+
+export interface UnitOfWork {
+  /** Everything `work` writes is stored when it resolves, nothing when it rejects. No network call inside. */
+  run<T>(work: (stores: TransactionalStores) => Promise<T>): Promise<T>;
+}

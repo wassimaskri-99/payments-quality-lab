@@ -1,0 +1,27 @@
+@let result = lookup(); @if (result?.kind === 'found') {
+<h1>Vos coordonnées sont enregistrées</h1>
+<dl>
+  <div>
+    <dt>Nom</dt>
+    <dd>{{ result.payer.firstName }} {{ result.payer.lastName }}</dd>
+  </div>
+  <div>
+    <dt>Adresse e-mail</dt>
+    <dd>{{ result.payer.email }}</dd>
+  </div>
+  <div>
+    <dt>Numéro de dossier</dt>
+    <dd>
+      <code>{{ result.payer.id }}</code>
+    </dd>
+  </div>
+</dl>
+<app-pay-form [payerId]="result.payer.id" />
+} @else if (result?.kind === 'failed') {
+<h1>Votre dossier</h1>
+<app-failure-notice attempt="find" [failure]="result.failure" [busy]="loading()" (retry)="load(id())" />
+<a routerLink="/">Saisir mes coordonnées</a>
+} @else {
+<h1>Votre dossier</h1>
+<p role="status">Chargement de votre dossier…</p>
+}

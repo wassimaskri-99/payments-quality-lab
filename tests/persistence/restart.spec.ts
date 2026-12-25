@@ -1,9 +1,11 @@
-import { ApiProcess } from '@support/api-process';
+import { ApiProcess } from '@support/service-process';
 import { adminSettings, appSettings, sql } from '@support/database';
+import { hookUrl } from '@support/events';
 import { newKey } from '@support/keys';
+import { newPayin } from '@support/payins';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
-import { faults, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
+import { faults, payinIs, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
 
 const payer = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' };
 
@@ -23,7 +25,7 @@ test.describe('API process and stored data (persistence)', () => {
       MANGOPAY_BASE_URL: WIREMOCK,
       PROVIDER_TIMEOUT_MS: '1000',
       PROVIDER_MAX_ATTEMPTS: '1',
-      IDEMPOTENCY_LEASE_MS: '2000',
+      IDEMPOTENCY_LEASE_MS: '3000', // 3 provider calls of 1 s: the shortest one accepted
       IDEMPOTENCY_WAIT_MS: '0',
       IDEMPOTENCY_PURGE_INTERVAL_MS: '100',
     });
@@ -37,6 +39,20 @@ test.describe('API process and stored data (persistence)', () => {
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
       body: JSON.stringify(payer),
     });
+
+  test('a payment started before a restart gets its result after it, in the right row', async ({ playwright }) => {
+    const request = await playwright.request.newContext({ baseURL: api.url });
+    const payin = await newPayin(request);
+    expect(await api.stop()).toBe(0);
+    await api.start();
+
+    await payinIs(payin, { Status: 'FAILED', ResultCode: '101101' });
+    const url = hookUrl({ EventType: 'PAYIN_NORMAL_FAILED', RessourceId: payin.providerPayinId, Date: 1_766_000_090 });
+    expect((await request.get(url)).status()).toBe(200);
+    const read = await (await request.get(`/payins/${payin.id}`)).json();
+    expect(read).toMatchObject({ ...payin, updatedAt: expect.any(String), status: 'FAILED', failureCode: '101101' });
+    await request.dispose();
+  });
 
   test('after a restart the payer is still there and the same key is still a replay', async () => {
     const key = newKey();

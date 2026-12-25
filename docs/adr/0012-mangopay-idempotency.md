@@ -1,0 +1,34 @@
+# ADR 0012 — Idempotency towards Mangopay: derived key, and the original answer after a 409
+
+Status: accepted (2026-12-24). Replaces the last part of the decision of [ADR 0002](0002-idempotency-key.md) ("the key is
+forwarded to Mangopay"). From the official documentation, not yet checked against the sandbox.
+
+**Context.** We assumed that Mangopay answers a repeated `Idempotency-Key` with the same result. It does not: a key seen in
+the last 24 hours gets `409`, whatever the first answer was, and the first answer is read at `GET /responses/{key}`
+([source](https://docs.mangopay.com/api-reference/overview/idempotency)). So a user created just before a timeout was lost:
+our retry got `409`, taken for a refusal (`502 PROVIDER_REJECTED`). Mangopay also takes 16 to 36 letters, digits or dashes
+only, while we accept 16 to 64 characters and `_`. And `POST /users/natural` was stopped on 2025-12-15, replaced by
+`POST /sca/users/natural`, with no SCA step for a `PAYER`.
+
+**Decision.**
+
+- The public contract does not change. The key sent to Mangopay is a UUID **derived** (SHA-256) from the operation, the
+  client's key and the body: the same on every retry, after a restart and on every instance; another one when the body has
+  been corrected, or the `409` would give back the answer to the previous body.
+- After a `409`, `MangopayClient` reads the original answer once:
+
+| Original answer | Result |
+| --- | --- |
+| 2xx | its body, as if the call had just succeeded |
+| 4xx, except 429 | `PROVIDER_REJECTED` |
+| 429, 5xx, unreadable, or key unknown | `PROVIDER_UNAVAILABLE` |
+
+- The lease ([ADR 0009](0009-idempotency-lease.md)) covers a third call: 32.9 s by default instead of 23.6 s.
+
+**Alternatives rejected.** *A new key after a 5xx*: Mangopay may have done the work, so it could create a second user, and
+later a second payment. *Forward the client's key when it fits*: two behaviours to test, and a corrected body would still get
+the old answer. *Restrict our own key to 36 characters*: breaking change of the contract.
+
+**Consequences.** If Mangopay keeps a 429 or a 5xx under the key, the same request stays `502` for 24 hours: the client
+must send it with a new `Idempotency-Key`. To check in the sandbox. Protected by
+`tests/integration/resilience/provider-idempotency.spec.ts`, `tests/persistence/failures.spec.ts` and Karate `@resilience`.

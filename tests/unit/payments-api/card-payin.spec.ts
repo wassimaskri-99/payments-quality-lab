@@ -1,0 +1,245 @@
+import { expect, test } from '@playwright/test';
+import { ApplicationError } from '@payments-api/application/application-error';
+import { CreatePayin } from '@payments-api/application/use-cases/create-payin';
+import { GetPayin } from '@payments-api/application/use-cases/get-payin';
+import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
+import type { Payin } from '@payments-api/domain/payin/payin';
+import { payinResponseCodec } from '@payments-api/infrastructure/idempotency/payin-response.codec';
+import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
+import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
+import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
+import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
+import { aPayer } from '@support/suites/payer-repository.suite';
+import {
+  FakePayinProvider,
+  FakePublisher,
+  context,
+  failure,
+  fixedClock,
+  inMemoryIdempotencyFor,
+  sequentialIds,
+} from './fakes';
+
+const KEY = '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e';
+const CREATION = context('11111111-1111-4111-8111-111111111111');
+const WEBHOOK = context('22222222-2222-4222-8222-222222222222');
+
+/** The use cases of a card payment on the real in-memory storage; only Mangopay and Kafka are fakes. */
+async function setUp() {
+  const provider = new FakePayinProvider();
+  const publisher = new FakePublisher();
+  const payers = new InMemoryPayerRepository();
+  const payer = await payers.save(aPayer());
+  const unitOfWork = new InMemoryUnitOfWork({
+    receipts: new InMemoryReceipts(),
+    outbox: new DirectOutbox(publisher),
+    payins: new Map(),
+    payers,
+  });
+  const idempotency = inMemoryIdempotencyFor<Payin>(payinResponseCodec);
+  const deps = { provider, payers, unitOfWork, idempotency, clock: fixedClock(), ids: sequentialIds() };
+  const createPayin = new CreatePayin(deps);
+  const getPayin = new GetPayin(unitOfWork);
+  const receive = new ReceiveProviderNotification(unitOfWork, provider, fixedClock('2026-12-17T15:01:00.000Z'));
+  const command = {
+    payerId: payer.id as string,
+    amount: { value: 2500, currency: 'EUR' },
+    returnUrl: 'http://localhost:5173/paiements/retour',
+    idempotencyKey: KEY as string | undefined,
+  };
+  const pay = async () => (await createPayin.execute(command, CREATION)).payin;
+  const notify = (eventType: string, resourceId = 'payin_m_1', unixDate = 1_765_980_000) =>
+    receive.execute({ eventType, resourceId, unixDate }, WEBHOOK);
+  return { provider, publisher, payer, createPayin, getPayin, command, pay, notify };
+}
+
+const codeOf = (work: Promise<unknown>) =>
+  work.then(
+    () => 'no error',
+    (e: unknown) => (e instanceof ApplicationError ? e.code : (e as { rule?: string }).rule),
+  );
+
+test.describe('CreatePayin / GetPayin use cases (unit, fake provider)', () => {
+  test('starts the payment of the payer at Mangopay and gives the page to go to', async () => {
+    const { provider, payer, getPayin, command, pay } = await setUp();
+    const payin = await pay();
+    expect(payin).toEqual({
+      id: 'pay_000000000001',
+      payerId: payer.id,
+      amount: command.amount,
+      status: 'CREATED',
+      redirectUrl: 'https://pay.example.com/payin_m_1',
+      returnUrl: command.returnUrl,
+      providerPayinId: 'payin_m_1',
+      createdAt: '2026-12-17T15:00:00.000Z',
+      updatedAt: '2026-12-17T15:00:00.000Z',
+    });
+    const { amount, returnUrl } = command;
+    const request = { providerUserId: payer.providerUserId, amount, returnUrl };
+    expect(provider.created).toEqual([{ request, key: KEY, requestId: CREATION.requestId }]);
+    expect(await getPayin.execute(payin.id)).toEqual(payin);
+  });
+
+  test('same key and same payment: replayed, Mangopay is asked once', async () => {
+    const { provider, createPayin, command } = await setUp();
+    const first = await createPayin.execute(command, CREATION);
+    expect(await createPayin.execute(command, CREATION)).toEqual({ payin: first.payin, replayed: true });
+    expect(first.replayed).toBe(false);
+    expect(provider.created).toHaveLength(1);
+  });
+
+  for (const [what, change] of [
+    ['amount', { amount: { value: 2501, currency: 'EUR' } }],
+    ['currency', { amount: { value: 2500, currency: 'USD' } }],
+    ['return address', { returnUrl: 'http://localhost:5173/other' }],
+    ['payer', { payerId: 'usr_00000000000a' }],
+  ] as const) {
+    test(`same key, other ${what}: IDEMPOTENCY_KEY_REUSED`, async () => {
+      const { createPayin, command, pay } = await setUp();
+      await pay();
+      expect(await codeOf(createPayin.execute({ ...command, ...change }, CREATION))).toBe('IDEMPOTENCY_KEY_REUSED');
+    });
+  }
+
+  for (const [what, change, code] of [
+    ['no key', { idempotencyKey: undefined }, 'IDEMPOTENCY_KEY_REQUIRED'],
+    ['a payer nobody knows', { payerId: 'usr_000000000000' }, 'PAYER_NOT_FOUND'],
+    ['a malformed payer id', { payerId: 'x' }, 'payer-id-format'],
+    ['an amount of 0', { amount: { value: 0, currency: 'EUR' } }, 'money-amount'],
+    ['a currency we do not take', { amount: { value: 1, currency: 'TND' } }, 'money-currency'],
+    ['a return address that is a script', { returnUrl: 'javascript:alert(1)' }, 'return-url'],
+    ['a return address that is not one', { returnUrl: 'nowhere' }, 'return-url'],
+    ['a return address of 221 characters', { returnUrl: `https://a.co/${'x'.repeat(208)}` }, 'return-url'],
+  ] as const) {
+    test(`${what}: ${code}, Mangopay is not asked`, async () => {
+      const { provider, createPayin, command } = await setUp();
+      expect(await codeOf(createPayin.execute({ ...command, ...change }, CREATION))).toBe(code);
+      expect(provider.created).toEqual([]);
+    });
+  }
+
+  test('a return address of 220 characters is accepted', async () => {
+    const { createPayin, command } = await setUp();
+    const returnUrl = `https://a.co/${'x'.repeat(207)}`;
+    expect((await createPayin.execute({ ...command, returnUrl }, CREATION)).payin.returnUrl).toBe(returnUrl);
+  });
+
+  test('Mangopay down: the error is told, nothing is stored, and the same key works later', async () => {
+    const { provider, getPayin, pay } = await setUp();
+    provider.failWith = failure('UNAVAILABLE');
+    expect(await codeOf(pay())).toBe('PROVIDER_UNAVAILABLE');
+    expect(await codeOf(getPayin.execute('pay_000000000001'))).toBe('NOT_FOUND');
+    provider.failWith = undefined;
+    expect((await pay()).status).toBe('CREATED');
+  });
+
+  for (const id of ['pay_000000000000', 'nope']) {
+    test(`GetPayin "${id}": NOT_FOUND with the id`, async () => {
+      const { getPayin } = await setUp();
+      await expect(getPayin.execute(id)).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+        message: `Pay-in ${id} not found`,
+      });
+    });
+  }
+});
+
+test.describe('Result of a pay-in, told by a notification (unit)', () => {
+  test('SUCCEEDED, confirmed by Mangopay: status, date, and an event with our amount and the creation request id', async () => {
+    const { provider, publisher, getPayin, pay, notify } = await setUp();
+    const payin = await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED')).toBe('published');
+    expect(provider.read).toEqual(['payin_m_1']);
+    const updatedAt = '2026-12-17T15:01:00.000Z';
+    expect(await getPayin.execute(payin.id)).toEqual({ ...payin, status: 'SUCCEEDED', updatedAt });
+    expect(publisher.sent).toMatchObject([
+      { type: 'PAYIN_NORMAL_SUCCEEDED', payin: { payinId: payin.id, status: 'SUCCEEDED', amount: payin.amount } },
+    ]);
+    expect(publisher.requestIds).toEqual([CREATION.requestId]);
+  });
+
+  test('FAILED, confirmed by Mangopay: the reason is kept', async () => {
+    const { provider, publisher, getPayin, pay, notify } = await setUp();
+    const { id } = await pay();
+    provider.outcome = { status: 'FAILED', failureCode: '101101' };
+    expect(await notify('PAYIN_NORMAL_FAILED')).toBe('published');
+    expect(await getPayin.execute(id)).toMatchObject({ status: 'FAILED', failureCode: '101101' });
+    expect(publisher.sent[0]?.payin?.status).toBe('FAILED');
+  });
+
+  for (const [what, outcome] of [
+    ['still running', undefined],
+    ['failed', { status: 'FAILED' }],
+  ] as const) {
+    test(`a forged SUCCEEDED while Mangopay says ${what}: refused, nothing changes, the true one is accepted later`, async () => {
+      const { provider, publisher, getPayin, pay, notify } = await setUp();
+      const { id } = await pay();
+      provider.outcome = outcome;
+      await expect(notify('PAYIN_NORMAL_SUCCEEDED')).rejects.toMatchObject({
+        code: 'PROVIDER_UNAVAILABLE',
+        message: 'The provider does not confirm this result yet',
+      });
+      expect((await getPayin.execute(id)).status).toBe('CREATED');
+      expect(publisher.sent).toEqual([]);
+      provider.outcome = { status: 'SUCCEEDED' };
+      expect(await notify('PAYIN_NORMAL_SUCCEEDED')).toBe('published');
+    });
+  }
+
+  test('Mangopay unreachable for the confirmation: not accepted, so that it is sent again', async () => {
+    const { provider, publisher, pay, notify } = await setUp();
+    await pay();
+    provider.failWith = failure('TIMEOUT');
+    expect(await codeOf(notify('PAYIN_NORMAL_SUCCEEDED'))).toBe('PROVIDER_TIMEOUT');
+    expect(publisher.sent).toEqual([]);
+  });
+
+  test('Kafka down: the status is not changed either, and the retry does both', async () => {
+    const { provider, publisher, getPayin, pay, notify } = await setUp();
+    const { id } = await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    publisher.failures = 1;
+    expect(await codeOf(notify('PAYIN_NORMAL_SUCCEEDED'))).toBe('EVENT_BUS_UNAVAILABLE');
+    expect((await getPayin.execute(id)).status).toBe('CREATED');
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED')).toBe('published');
+    expect((await getPayin.execute(id)).status).toBe('SUCCEEDED');
+  });
+
+  test('the same notification 3 times at once: one event; a later one of a settled pay-in asks Mangopay nothing', async () => {
+    const { provider, publisher, pay, notify } = await setUp();
+    await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    const outcomes = await Promise.all([1, 2, 3].map(() => notify('PAYIN_NORMAL_SUCCEEDED')));
+    expect(outcomes.sort()).toEqual(['duplicate', 'duplicate', 'published']);
+    const asked = provider.read.length;
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED', 'payin_m_1', 1_765_980_003)).toBe('published');
+    expect(provider.read).toHaveLength(asked);
+    expect(publisher.sent.map(e => e.payin?.status)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
+  });
+
+  test('two different results at once: the first one stored wins, both events tell it', async () => {
+    const { provider, publisher, getPayin, pay, notify } = await setUp();
+    const { id } = await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    await Promise.all([1, 2].map(n => notify('PAYIN_NORMAL_SUCCEEDED', 'payin_m_1', 1_765_980_000 + n)));
+    expect((await getPayin.execute(id)).status).toBe('SUCCEEDED');
+    expect(publisher.sent.map(e => e.payin?.status)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
+  });
+
+  test('CREATED announces no result: an event with the pay-in, Mangopay is not asked', async () => {
+    const { provider, publisher, pay, notify } = await setUp();
+    await pay();
+    expect(await notify('PAYIN_NORMAL_CREATED')).toBe('published');
+    expect(provider.read).toEqual([]);
+    expect(publisher.sent[0]?.payin?.status).toBe('CREATED');
+  });
+
+  test('a pay-in that is not ours: the event leaves without a payin, with the id of the call', async () => {
+    const { provider, publisher, notify } = await setUp();
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED', 'payin_m_other')).toBe('published');
+    expect(provider.read).toEqual([]);
+    expect(publisher.sent[0]).not.toHaveProperty('payin');
+    expect(publisher.requestIds).toEqual([WEBHOOK.requestId]);
+  });
+});

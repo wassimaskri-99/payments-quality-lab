@@ -23,6 +23,7 @@ services:
       MANGOPAY_BASE_URL: ${MANGOPAY_BASE_URL:-http://mangopay-mock:4010}
       MANGOPAY_CLIENT_ID: ${MANGOPAY_CLIENT_ID:-mock-client}
       MANGOPAY_API_KEY: ${MANGOPAY_API_KEY:-mock-key}
+      MANGOPAY_PLATFORM_WALLET_ID: ${MANGOPAY_PLATFORM_WALLET_ID:-}
       HOST: 0.0.0.0
       PORT: 3000
       TEST_HOOKS: ${TEST_HOOKS:-0}
@@ -41,7 +42,8 @@ services:
       postgres:
         condition: service_healthy
         required: false # only with the profile db
-    stop_grace_period: 15s
+    # the relay finishes its batch: 20 events x 1.5 s at worst (OUTBOX_BATCH_SIZE x KAFKA_PUBLISH_TIMEOUT_MS)
+    stop_grace_period: 45s
 
   ledger-worker:
     build:
@@ -49,6 +51,10 @@ services:
       dockerfile: services/ledger-worker/Dockerfile
     environment:
       KAFKA_BROKERS: redpanda:29092
+      # like payments-api: memory (default) or postgres
+      PERSISTENCE: ${PERSISTENCE:-memory}
+      DB_HOST: postgres
+      DB_PASSWORD: ${LEDGER_APP_PASSWORD:-}
     ports:
       - "3100:3100"
     restart: on-failure
@@ -57,6 +63,9 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false # only with the profile db
     profiles: ["kafka"]
 
   redpanda:

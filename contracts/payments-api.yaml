@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.3.0
+  version: 0.5.0
   description: >
     Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
@@ -29,7 +29,10 @@ paths:
   /ready:
     get:
       operationId: ready
-      summary: Readiness - the service can do its job (event bus reachable when one is configured)
+      summary: Readiness - the service can do its job
+      description: >
+        503 when the storage is unreachable. Kafka unreachable: still 200 with PERSISTENCE=postgres (the outbox keeps the
+        events), 503 with PERSISTENCE=memory (the webhook cannot accept them).
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:
@@ -60,7 +63,9 @@ paths:
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
-          description: Event published, or already published before (duplicate notification)
+          description: >
+            Notification accepted: its event cannot be lost any more ("published"), or it was accepted before
+            ("duplicate", nothing new). See HookAck
           headers:
             X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
@@ -69,8 +74,20 @@ paths:
                 $ref: '#/components/schemas/HookAck'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '502':
+          description: >
+            The result of this pay-in could not be confirmed at Mangopay (PROVIDER_UNAVAILABLE or PROVIDER_REJECTED), so the
+            notification is not accepted: Mangopay will retry
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          $ref: '#/components/responses/EventBusUnavailable'
+          $ref: '#/components/responses/NotificationNotAccepted'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
   /users:
     post:
       operationId: createUser
@@ -135,7 +152,6 @@ paths:
   /payins:
     post:
       operationId: createPayin
-      x-planned-in: PQL-07
       summary: Start a card pay-in (Mangopay Card Web PayIn) for an existing payer
       description: >
         Idempotent like POST /users. No card data ever goes through this API: the payer is sent to
@@ -183,7 +199,6 @@ paths:
   /payins/{id}:
     get:
       operationId: getPayin
-      x-planned-in: PQL-07
       summary: Read a pay-in and its status (CREATED, SUCCEEDED or FAILED)
       parameters:
         - name: id
@@ -306,8 +321,11 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    EventBusUnavailable:
-      description: Event bus unavailable - nothing stored, Mangopay will retry (EVENT_BUS_UNAVAILABLE)
+    NotificationNotAccepted:
+      description: >
+        Notification not accepted: Mangopay will retry. STORAGE_UNAVAILABLE = database down or too slow.
+        EVENT_BUS_UNAVAILABLE = Kafka down with PERSISTENCE=memory only; no longer sent with PERSISTENCE=postgres since
+        W0d-2 (the event waits in the outbox)
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
       content:
@@ -352,6 +370,11 @@ components:
       example: { status: ready, eventBus: kafka }
     HookAck:
       type: object
+      description: >
+        "published" = accepted for publication. With PERSISTENCE=postgres the event is stored with the notification and
+        published on Kafka just after, or when Kafka is back; with PERSISTENCE=memory it is already on Kafka
+        (without KAFKA_BROKERS, development only, it goes nowhere).
+        "duplicate" = this notification was already accepted, nothing new is published.
       additionalProperties: false
       required: [status]
       properties:
@@ -432,7 +455,8 @@ components:
           type: string
           format: uri
           pattern: '^https?://'
-          maxLength: 2048
+          maxLength: 220
+          description: Limit of Mangopay (ReturnURL)
       example:
         payerId: usr_0123456789ab
         amount: { value: 2500, currency: EUR }

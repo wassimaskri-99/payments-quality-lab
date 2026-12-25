@@ -5,6 +5,8 @@ import {
   databaseConfig,
   type IdempotencyConfig,
   idempotencyConfig,
+  type OutboxConfig,
+  outboxConfig,
 } from './persistence-config.js';
 
 export type ProviderMode = 'mock' | 'sandbox';
@@ -19,6 +21,7 @@ export interface AppConfig {
   /** undefined = PERSISTENCE=memory */
   readonly database: DatabaseConfig | undefined;
   readonly idempotency: IdempotencyConfig;
+  readonly outbox: OutboxConfig;
 }
 
 export interface ProviderConfig {
@@ -26,6 +29,8 @@ export interface ProviderConfig {
   readonly baseUrl: string;
   readonly clientId: string;
   readonly apiKey: string;
+  /** undefined = pay-ins cannot be created (they answer 502) */
+  readonly walletId: string | undefined;
   readonly timeoutMs: number;
   readonly maxAttempts: number;
   readonly backoffMs: number;
@@ -36,6 +41,10 @@ export interface KafkaConfig {
   readonly topic: string;
   readonly publishTimeoutMs: number;
 }
+
+/** Not required: without it the API still registers payers. */
+const walletId = (env: Env, mode: ProviderMode): string | undefined =>
+  env['MANGOPAY_PLATFORM_WALLET_ID'] || (mode === 'mock' ? 'wlt_m_platform' : undefined);
 
 function providerConfig(env: Env): ProviderConfig {
   const mode = env['PROVIDER_MODE'] ?? 'mock';
@@ -51,6 +60,7 @@ function providerConfig(env: Env): ProviderConfig {
     baseUrl: url(env, 'MANGOPAY_BASE_URL', defaultUrl),
     clientId: clientId ?? 'mock-client',
     apiKey: apiKey ?? 'mock-key',
+    walletId: walletId(env, mode),
     timeoutMs: int(env, 'PROVIDER_TIMEOUT_MS', 3000, 50, 60_000),
     maxAttempts: int(env, 'PROVIDER_MAX_ATTEMPTS', 3, 1, 10),
     backoffMs: int(env, 'PROVIDER_BACKOFF_MS', 100, 0, 10_000),
@@ -84,14 +94,17 @@ function kafkaConfig(env: Env): KafkaConfig | undefined {
 
 export function loadConfig(env: Env = process.env): AppConfig {
   const provider = providerConfig(env);
+  const kafka = kafkaConfig(env);
+  const outbox = outboxConfig(env);
   return {
     port: int(env, 'PORT', 3000, 1, 65_535),
     host: env['HOST'] ?? '127.0.0.1',
     logging: env['LOG'] !== 'off',
     testHooks: env['TEST_HOOKS'] === '1',
     provider,
-    kafka: kafkaConfig(env),
-    database: databaseConfig(env),
+    kafka,
+    database: databaseConfig(env, outbox.batchSize * (kafka?.publishTimeoutMs ?? 0)),
     idempotency: idempotencyConfig(env, provider),
+    outbox,
   };
 }

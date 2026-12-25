@@ -1,14 +1,29 @@
 import { test, expect } from '@playwright/test';
-import { ApplicationError } from '@payments-api/application/application-error';
+import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
-import { FakePublisher, context, fixedClock } from './fakes';
+import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
+import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
+import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
+import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
+import { FakePayinProvider, FakePublisher, context, fixedClock } from './fakes';
 
 const cmd = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };
 
-test.describe('ReceiveProviderNotification use case (unit, fake publisher)', () => {
-  test('publishes once, then answers duplicate', async () => {
+/** The real storage of PERSISTENCE=memory, in front of a fake event bus. */
+function setup(publisher: PaymentEventPublisher = new FakePublisher()) {
+  const unitOfWork = new InMemoryUnitOfWork({
+    receipts: new InMemoryReceipts(),
+    outbox: new DirectOutbox(publisher),
+    payins: new Map(),
+    payers: new InMemoryPayerRepository(),
+  });
+  return new ReceiveProviderNotification(unitOfWork, new FakePayinProvider(), fixedClock());
+}
+
+test.describe('ReceiveProviderNotification use case (unit, in-memory storage)', () => {
+  test('publishes the event once, then answers duplicate', async () => {
     const publisher = new FakePublisher();
-    const useCase = new ReceiveProviderNotification(publisher, fixedClock());
+    const useCase = setup(publisher);
     expect(await useCase.execute(cmd, context())).toBe('published');
     expect(await useCase.execute(cmd, context())).toBe('duplicate');
     expect(publisher.sent).toHaveLength(1);
@@ -17,28 +32,38 @@ test.describe('ReceiveProviderNotification use case (unit, fake publisher)', () 
 
   test('publishes the event with the request id of the webhook call', async () => {
     const publisher = new FakePublisher();
-    const useCase = new ReceiveProviderNotification(publisher, fixedClock());
     const requestId = '7d9f1e2a-4b6c-4d8e-a0f1-b2c3d4e5f6a7';
-    await useCase.execute(cmd, context(requestId));
+    await setup(publisher).execute(cmd, context(requestId));
     expect(publisher.requestIds).toEqual([requestId]);
   });
 
-  test('concurrent identical notifications publish once', async () => {
+  test('concurrent identical notifications publish one event', async () => {
     const publisher = new FakePublisher();
-    const useCase = new ReceiveProviderNotification(publisher, fixedClock());
+    const useCase = setup(publisher);
     const outcomes = await Promise.all([1, 2, 3, 4].map(() => useCase.execute(cmd, context())));
-    expect(outcomes.filter(o => o === 'published')).toHaveLength(1);
+    expect([...outcomes].sort()).toEqual(['duplicate', 'duplicate', 'duplicate', 'published']);
     expect(publisher.sent).toHaveLength(1);
   });
 
-  test('bus down -> EVENT_BUS_UNAVAILABLE, and the retry is published (not lost as duplicate)', async () => {
+  test('event bus down: EVENT_BUS_UNAVAILABLE with the reason, and the retry is published (not lost as a duplicate)', async () => {
     const publisher = new FakePublisher();
     publisher.failures = 1;
-    const useCase = new ReceiveProviderNotification(publisher, fixedClock());
-    const err = await useCase.execute(cmd, context()).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ApplicationError);
-    expect((err as ApplicationError).code).toBe('EVENT_BUS_UNAVAILABLE');
-    expect((err as ApplicationError).message).toBe('Event not stored, retry later');
+    const useCase = setup(publisher);
+    await expect(useCase.execute(cmd, context())).rejects.toMatchObject({
+      code: 'EVENT_BUS_UNAVAILABLE',
+      details: { reason: 'broker down' },
+    });
+    expect(publisher.sent).toEqual([]);
     expect(await useCase.execute(cmd, context())).toBe('published');
+    expect(publisher.sent).toHaveLength(1);
+  });
+
+  test('event bus down for the first of two identical notifications: the second one is published', async () => {
+    const publisher = new FakePublisher();
+    publisher.failures = 1;
+    const useCase = setup(publisher);
+    const outcomes = await Promise.allSettled([1, 2].map(() => useCase.execute(cmd, context())));
+    expect(outcomes.map(o => o.status)).toEqual(['rejected', 'fulfilled']);
+    expect(publisher.sent).toHaveLength(1);
   });
 });

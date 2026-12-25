@@ -1,0 +1,135 @@
+import type { Payment } from '../domain/payment';
+import { FakeAttempts, FakeGateway } from './fake-gateway';
+import { FollowPayment, type PaymentView } from './follow-payment';
+import { PaymentsFailure } from './payments-gateway';
+import { StartPayment } from './start-payment';
+
+const PAYER = 'usr_000000000001';
+const RETURN_URL = 'https://shop.example.com/paiements/retour';
+const FIRST = { kind: 'started', redirectUrl: 'https://pay/pay_000000000001' };
+const SECOND = { kind: 'started', redirectUrl: 'https://pay/pay_000000000002' };
+
+function setUp() {
+  const gateway = new FakeGateway();
+  const attempts = new FakeAttempts();
+  const pauses: number[] = [];
+  let keys = 0;
+  let onPause: () => void = () => undefined;
+  const wait = (ms: number) => {
+    pauses.push(ms);
+    onPause();
+    return Promise.resolve();
+  };
+  const startPayment = new StartPayment(gateway, attempts, () => `key-${++keys}`, RETURN_URL);
+  const followPayment = new FollowPayment(gateway, attempts, wait);
+  const follow = async (id: string) => {
+    const views: PaymentView[] = [];
+    for await (const view of followPayment.execute(id)) views.push(view);
+    return views;
+  };
+  const settle = (id: string, status: Payment['status'], failureCode?: string) =>
+    gateway.settle(id, { status, failureCode });
+  return { gateway, attempts, pauses, startPayment, follow, settle, during: (work: () => void) => (onPause = work) };
+}
+
+describe('StartPayment', () => {
+  it('starts the payment and gives the page to go to', async () => {
+    const { gateway, startPayment } = setUp();
+    expect(startPayment.paymentInProgress()).toBeUndefined();
+    expect(await startPayment.execute(PAYER, '25,00')).toEqual(FIRST);
+    expect(gateway.orders).toEqual([{ payerId: PAYER, amountInCents: 2500, returnUrl: RETURN_URL }]);
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+  });
+
+  it('calls nobody for an amount that cannot be accepted', async () => {
+    const { gateway, startPayment } = setUp();
+    expect(await startPayment.execute(PAYER, '0')).toEqual({ kind: 'invalid', problem: 'tooSmall' });
+    expect(gateway.keys).toEqual([]);
+  });
+
+  it('sends the same key again after a lost answer, even from a reloaded page', async () => {
+    const { gateway, attempts, startPayment } = setUp();
+    const failure = new PaymentsFailure('unreachable');
+    gateway.failNext(failure);
+    expect(await startPayment.execute(PAYER, '25')).toEqual({ kind: 'failed', failure });
+    const reloaded = new StartPayment(gateway, attempts, () => 'other-key', RETURN_URL);
+    expect(await reloaded.execute(PAYER, '25,00')).toEqual(FIRST);
+    expect(gateway.keys).toEqual(['key-1', 'key-1']);
+  });
+
+  it('"back" from the payment page, then pay again: the same payment goes on', async () => {
+    const { gateway, startPayment } = setUp();
+    await startPayment.execute(PAYER, '25');
+    expect(await startPayment.execute(PAYER, '25')).toEqual(FIRST);
+    expect(gateway.orders).toHaveLength(1);
+  });
+
+  it('"back" after having paid, then pay again: the payment made is shown, the money is not asked twice', async () => {
+    const { gateway, startPayment, settle } = setUp();
+    await startPayment.execute(PAYER, '25');
+    settle('pay_000000000001', 'SUCCEEDED');
+    expect(await startPayment.execute(PAYER, '25')).toEqual({ kind: 'alreadyPaid', paymentId: 'pay_000000000001' });
+    expect(gateway.orders).toHaveLength(1);
+  });
+
+  it.each([
+    ['another amount', PAYER, '30'],
+    ['another payer', 'usr_000000000002', '25'],
+  ])('%s is another payment', async (_, payerId, amount) => {
+    const { gateway, startPayment } = setUp();
+    await startPayment.execute(PAYER, '25');
+    expect(await startPayment.execute(payerId, amount)).toEqual(SECOND);
+    expect(gateway.keys).toEqual(['key-1', 'key-2']);
+  });
+
+  it('after a payment that failed, the same amount is a new payment', async () => {
+    const { startPayment, settle } = setUp();
+    await startPayment.execute(PAYER, '25');
+    settle('pay_000000000001', 'FAILED');
+    expect(await startPayment.execute(PAYER, '25')).toEqual(SECOND);
+  });
+
+  it('takes a new key when the API says that this one was used for something else', async () => {
+    const { gateway, startPayment } = setUp();
+    gateway.failNext(new PaymentsFailure('keyReused'));
+    await startPayment.execute(PAYER, '25');
+    await startPayment.execute(PAYER, '25');
+    expect(gateway.keys).toEqual(['key-1', 'key-2']);
+  });
+});
+
+describe('FollowPayment', () => {
+  it('waits for the result, then stops and lets the same amount be paid again', async () => {
+    const { startPayment, follow, settle, during, pauses } = setUp();
+    await startPayment.execute(PAYER, '25');
+    during(() => pauses.length === 2 && settle('pay_000000000001', 'SUCCEEDED'));
+    const views = await follow('pay_000000000001');
+    expect(views.map(view => view.kind === 'found' && [view.payment.status, view.waiting])).toEqual([
+      ['CREATED', true],
+      ['CREATED', true],
+      ['SUCCEEDED', false],
+    ]);
+    expect(pauses).toEqual([2000, 2000]);
+    expect(await startPayment.execute(PAYER, '25')).toEqual(SECOND);
+  });
+
+  it('asks 10 times at most', async () => {
+    const { gateway, startPayment, follow } = setUp();
+    await startPayment.execute(PAYER, '25');
+    const views = await follow('pay_000000000001');
+    expect(gateway.paymentReads).toBe(10);
+    expect(views.at(-1)).toMatchObject({ kind: 'found', waiting: false, payment: { status: 'CREATED' } });
+  });
+
+  it('stops at a failure, and keeps the payment of another tab in progress', async () => {
+    const { startPayment, follow, gateway, settle } = setUp();
+    await startPayment.execute(PAYER, '25');
+    await startPayment.execute(PAYER, '30');
+    settle('pay_000000000001', 'FAILED', '101101');
+    await follow('pay_000000000001');
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000002');
+    expect(await follow('unknown')).toMatchObject([{ kind: 'failed', failure: { kind: 'notFound' } }]);
+    gateway.failNext(new PaymentsFailure('unavailable'));
+    expect(await follow('pay_000000000002')).toMatchObject([{ kind: 'failed', failure: { kind: 'unavailable' } }]);
+  });
+});

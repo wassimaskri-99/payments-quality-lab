@@ -23,5 +23,5 @@
       "@support/*": ["tests/support/*"]
     }
   },
-  "include": ["services", "tests", "playwright.config.ts"]
+  "include": ["services", "tests", "mocks", "playwright.config.ts"]
 }

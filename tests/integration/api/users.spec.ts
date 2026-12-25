@@ -32,6 +32,7 @@ test.describe('Users API — contract checks', () => {
   for (const [label, data] of [
     ['missing email', { firstName: 'A', lastName: 'B' }],
     ['invalid email', { firstName: 'A', lastName: 'B', email: 'not-an-email' }],
+    ['a number as first name', { firstName: 42, lastName: 'B', email: 'a@b.co' }],
     ['empty first name', { firstName: '', lastName: 'B', email: 'a@b.co' }],
     ['unknown field', { firstName: 'A', lastName: 'B', email: 'a@b.co', iban: 'FR76...' }],
   ] as const) {

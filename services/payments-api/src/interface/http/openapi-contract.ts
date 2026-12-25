@@ -24,7 +24,16 @@ const doc = yaml.load(readFileSync(CONTRACT_PATH, 'utf8')) as OpenApiDoc;
 export function bodySchema(name: string): JsonSchema {
   const schema = doc.components.schemas[name];
   if (!schema) throw new Error(`Schema ${name} is missing in ${CONTRACT_PATH}`);
-  return schema;
+  return withoutRefs(schema) as JsonSchema;
+}
+
+/** Fastify validates one schema at a time: the ones it refers to are written in its place. */
+function withoutRefs(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(withoutRefs);
+  if (typeof node !== 'object' || node === null) return node;
+  const ref = (node as { $ref?: unknown }).$ref;
+  if (typeof ref === 'string') return bodySchema(ref.slice(ref.lastIndexOf('/') + 1));
+  return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, withoutRefs(value)]));
 }
 
 /** JSON schema of an operation's query string, built from its OpenAPI parameters. */

@@ -4,7 +4,9 @@ import { LANE } from './ports';
 
 export const WIREMOCK = process.env.WIREMOCK_URL ?? `http://127.0.0.1:${LANE.wiremock}`;
 export const PRISM = process.env.PRISM_URL ?? `http://127.0.0.1:${LANE.prism}`;
-export const USERS_PATH = '/v2.01/[^/]+/users/natural';
+export const USERS_PATH = '/v2.01/[^/]+/sca/users/natural';
+export const PAYINS_PATH = '/v2.01/[^/]+/payins/card/web';
+const RESPONSES_PATH = '/v2.01/[^/]+/responses/[^/]+';
 
 async function admin(path: string, init?: RequestInit) {
   const res = await fetch(`${WIREMOCK}/__admin${path}`, init);
@@ -29,21 +31,54 @@ export async function stub(mapping: object) {
   });
 }
 
+interface ProviderCall {
+  readonly body: string;
+  readonly url: string;
+  readonly headers: Record<string, string>;
+}
+
 /** Requests that reached the Mangopay "create natural user" endpoint, oldest first. */
-export async function userCalls(): Promise<{ headers: Record<string, string> }[]> {
+export const userCalls = () => callsTo('POST', USERS_PATH);
+
+/** Requests that asked Mangopay for a card pay-in, oldest first. */
+export const payinCalls = () => callsTo('POST', PAYINS_PATH);
+
+/** Requests that asked Mangopay for the state of this pay-in. */
+export const payinReads = (providerPayinId: string) => callsTo('GET', `/v2.01/[^/]+/payins/${providerPayinId}`);
+
+/** Mangopay now says this of the pay-in (GET /payins/{id}). */
+export const payinIs = (
+  { providerPayinId, amount }: { providerPayinId: string; amount: { value: number; currency: string } },
+  state: { Status: string; ResultCode?: string },
+) =>
+  stub({
+    priority: 1,
+    request: { method: 'GET', urlPathPattern: `/v2.01/[^/]+/payins/${providerPayinId}` },
+    response: {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+      jsonBody: { Id: providerPayinId, DebitedFunds: { Currency: amount.currency, Amount: amount.value }, ...state },
+    },
+  });
+
+/** Requests that asked Mangopay for the original answer of an Idempotency-Key, oldest first. */
+export const lookupCalls = () => callsTo('GET', RESPONSES_PATH);
+
+async function callsTo(method: string, urlPathPattern: string): Promise<ProviderCall[]> {
   const body = (await admin('/requests/find', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method: 'POST', urlPathPattern: USERS_PATH }),
-  })) as { requests: { headers: Record<string, string>; loggedDate: number }[] };
+    body: JSON.stringify({ method, urlPathPattern }),
+  })) as { requests: (ProviderCall & { loggedDate: number })[] };
   return body.requests.sort((a, b) => a.loggedDate - b.loggedDate);
 }
 
 const onUsers = (extra: object = {}) => ({ method: 'POST', urlPathPattern: USERS_PATH, ...extra });
 
 export const faults = {
-  /** Every call to create a user fails with this status. */
-  always: (status: number) => stub({ priority: 1, request: onUsers(), response: { status } }),
+  /** Every call to create a user (or to another path) fails with this status. */
+  always: (status: number, urlPathPattern = USERS_PATH) =>
+    stub({ priority: 1, request: { method: 'POST', urlPathPattern }, response: { status } }),
 
   /** The first `n` calls fail with `status`, then calls go through to Prism. */
   failThenRecover: async (n: number, status = 503) => {
@@ -69,6 +104,39 @@ export const faults = {
   /** Every call answers after `ms` milliseconds (longer than the API timeout = a timeout). */
   slow: (ms: number) =>
     stub({ priority: 1, request: onUsers(), response: { proxyBaseUrl: PRISM, fixedDelayMilliseconds: ms } }),
+
+  /** Mangopay creates the user and answers after `ms`; the same key then gets 409, and its answer can be looked up. */
+  processedOnce: async (ms: number, original: { StatusCode: string; Resource: object }) => {
+    const step = (state: string, response: object) =>
+      stub({
+        priority: 1,
+        scenarioName: 'processed-once',
+        requiredScenarioState: state,
+        newScenarioState: 'processed',
+        request: onUsers(),
+        response,
+      });
+    await step('Started', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+      jsonBody: original.Resource,
+      fixedDelayMilliseconds: ms,
+    });
+    await step('processed', { status: 409 });
+    await faults.keyAlreadyUsedBy(original);
+  },
+
+  /** What the lookup of any Idempotency-Key answers. */
+  keyAlreadyUsedBy: (original: { StatusCode: string; Resource: object }) =>
+    stub({
+      priority: 1,
+      request: { method: 'GET', urlPathPattern: RESPONSES_PATH },
+      response: { status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody: original },
+    }),
+
+  /** The lookup of any Idempotency-Key answers that the key is unknown. */
+  lookupUnknown: () =>
+    stub({ priority: 1, request: { method: 'GET', urlPathPattern: RESPONSES_PATH }, response: { status: 400 } }),
 
   /** The connection is dropped without any HTTP answer. */
   connectionReset: () => stub({ priority: 1, request: onUsers(), response: { fault: 'CONNECTION_RESET_BY_PEER' } }),
