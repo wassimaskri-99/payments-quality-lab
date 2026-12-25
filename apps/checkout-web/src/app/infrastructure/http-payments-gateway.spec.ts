@@ -47,7 +47,8 @@ describe('HttpPaymentsGateway', () => {
     const order = { payerId: 'usr_0123456789ab', amount: { value: 2500, currency: 'EUR' }, returnUrl };
     const payin = { ...order, id: 'pay_0123456789ab', status: 'CREATED', redirectUrl: 'https://pay.example.com/1' };
     const { id, payerId, redirectUrl } = payin;
-    const payment = { id, payerId, amountInCents: 2500, status: 'CREATED', failureCode: undefined, redirectUrl };
+    const euros = { amountInCents: 2500, currency: 'EUR' };
+    const payment = { id, payerId, ...euros, status: 'CREATED', failureCode: undefined, redirectUrl };
     const fetch = answerWith(201, { ...payin, providerPayinId: 'payin_m_1' });
     expect(await gateway.startPayment({ payerId, amountInCents: 2500, returnUrl }, 'a-key')).toEqual(payment);
     const sent = fetch.mock.calls[0];
@@ -55,6 +56,9 @@ describe('HttpPaymentsGateway', () => {
 
     answerWith(200, { ...payin, status: 'FAILED', failureCode: '101101' });
     expect(await gateway.findPayment(id)).toEqual({ ...payment, status: 'FAILED', failureCode: '101101' });
+
+    answerWith(200, { ...payin, amount: { value: 2500, currency: 'GBP' } });
+    expect(await gateway.findPayment(id)).toMatchObject({ amountInCents: 2500, currency: 'GBP' });
   });
 
   it('keeps the reference of the request and the time to wait', async () => {
@@ -77,5 +81,17 @@ describe('HttpPaymentsGateway', () => {
   it('no answer at all is "unreachable"', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(gateway.find('usr_0123456789ab')).rejects.toMatchObject({ kind: 'unreachable' });
+  });
+
+  it('an answer that takes too long is "unreachable": the payment may exist, so its key must be kept', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error));
+        }),
+    );
+    const impatient = new HttpPaymentsGateway(new PaymentsClient('/api', 1));
+    const order = { payerId: 'usr_0123456789ab', amountInCents: 2500, returnUrl: 'https://shop.example.com' };
+    await expect(impatient.startPayment(order, 'a-key')).rejects.toMatchObject({ kind: 'unreachable' });
   });
 });

@@ -19,20 +19,30 @@ Coordonnées corrigées = nouvelle clé. La clé vit en mémoire : recharger la 
 
 ## Ne jamais faire payer deux fois
 
-La tentative (payeur, montant, clé, id du paiement) reste dans `sessionStorage` jusqu'au résultat, sans nom ni e-mail.
+Chaque tentative (payeur, montant, clé, id du paiement) reste dans `sessionStorage` jusqu'à ce que son résultat soit affiché,
+sans nom ni e-mail. Une par payeur et par montant, les 10 dernières.
 
 | La personne | Ce qui se passe |
 |---|---|
 | double-clique, ou réessaie après une réponse perdue, même page rechargée | même clé, un seul paiement |
 | revient en arrière depuis Mangopay et valide le même montant | retour au même paiement |
-| a payé sans voir le résultat, revient en arrière et valide le même montant | le paiement déjà fait s'affiche |
-| réessaie après une erreur de l'API ou de Mangopay, avant toute page de paiement | nouvelle clé, aucun paiement n'a commencé |
+| a payé sans voir le résultat, revient en arrière et valide le même montant, même après en avoir commencé un autre | le paiement déjà fait s'affiche |
+| quitte le formulaire avant la réponse | la réponse tardive ne l'emmène nulle part ; le même montant retrouve ce paiement |
+| réessaie après une erreur de l'API ou de Mangopay, avant toute page de paiement | nouvelle clé ; aucune page de paiement n'a été donnée, donc rien ne peut être débité (un paiement inutilisé peut rester chez Mangopay) |
+| retrouve une tentative dont l'API ne connaît plus le paiement | tentative oubliée, nouveau paiement |
 | a vu le résultat, ou change le montant | nouveau paiement |
 
-La protection vaut pour un onglet.
+La protection vaut pour un onglet. Le retour de Mangopay affiche le paiement dont la page a été ouverte en dernier.
 
 L'adresse de retour (`/paiements/retour?transactionId=…`) n'est jamais crue : n'importe qui peut l'écrire. Le résultat vient
 de l'API, qui l'a relu chez Mangopay.
+
+## Ce que la personne tape et voit
+
+- Montant : `25`, `25,5`, `25.50`, `1 000,00 €`. Un espace, même insécable, ne sert qu'à séparer les milliers : `25 50` est
+  refusé, il pourrait vouloir dire 25,50. Le formulaire demande des euros ; un paiement créé ailleurs s'affiche dans sa devise.
+- Adresse avec un numéro inconnu ou impossible : « Dossier introuvable » ou « Paiement introuvable ».
+- Clavier : « Réessayer » garde le focus pendant l'appel et après un nouvel échec ; s'il disparaît, le focus va au message.
 
 ## Couches (vérifiées par `npm run lint:arch`)
 

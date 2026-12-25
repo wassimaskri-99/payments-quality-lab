@@ -51,7 +51,10 @@ export class PaymentsApiError extends Error {
   }
 }
 
-/** Longer than the slowest answer of the API: every call to Mangopay with all its retries (about 28 s). */
+/**
+ * Nobody should wait longer. The slowest answers of the API take more than a minute (every call to Mangopay with all
+ * its retries): giving up before them is safe, as long as the next try sends the same key.
+ */
 const DEFAULT_TIMEOUT_MS = 35_000;
 
 function errorOf(res: Response, body: unknown): PaymentsApiError {

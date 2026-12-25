@@ -6,8 +6,10 @@ import { StartPayment } from './start-payment';
 
 const PAYER = 'usr_000000000001';
 const RETURN_URL = 'https://shop.example.com/paiements/retour';
-const FIRST = { kind: 'started', redirectUrl: 'https://pay/pay_000000000001' };
-const SECOND = { kind: 'started', redirectUrl: 'https://pay/pay_000000000002' };
+const startedAt = (paymentId: string) => ({ kind: 'started', paymentId, redirectUrl: `https://pay/${paymentId}` });
+const FIRST = startedAt('pay_000000000001');
+const SECOND = startedAt('pay_000000000002');
+const THIRD = startedAt('pay_000000000003');
 
 function setUp() {
   const gateway = new FakeGateway();
@@ -108,6 +110,93 @@ describe('StartPayment', () => {
     expect(gateway.keys).toEqual(['key-1', 'key-2']);
   });
 
+  it('paid, then another amount begun and left, then the first amount again: the payment made is shown', async () => {
+    const { gateway, startPayment, settle } = setUp();
+    await startPayment.execute(PAYER, '25');
+    settle('pay_000000000001', 'SUCCEEDED'); // the way back to the shop was lost: the person has not seen it
+    await startPayment.execute(PAYER, '30');
+    expect(await startPayment.execute(PAYER, '25')).toEqual({ kind: 'alreadyPaid', paymentId: 'pay_000000000001' });
+    expect(gateway.orders).toHaveLength(2);
+  });
+
+  it('remembers the 10 latest payments, and no more', async () => {
+    const { attempts, gateway, startPayment } = setUp();
+    for (let euros = 1; euros <= 11; euros++) await startPayment.execute(PAYER, String(euros));
+    expect(attempts.read().map(({ amountInCents }) => amountInCents / 100)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    await startPayment.execute(PAYER, '2');
+    expect(gateway.orders).toHaveLength(11);
+  });
+
+  it.each(['notFound', 'refused'] as const)(
+    'an attempt whose payment the API does not know (%s) is forgotten: a new payment',
+    async kind => {
+      const { gateway, attempts, startPayment } = setUp();
+      attempts.write([{ payerId: PAYER, amountInCents: 2500, key: 'old-key', paymentId: 'pay_gone' }]);
+      gateway.failNext(new PaymentsFailure(kind));
+      expect(await startPayment.execute(PAYER, '25')).toEqual(FIRST);
+      expect(gateway.keys).toEqual(['key-1']);
+      expect(attempts.read()).toEqual([
+        { payerId: PAYER, amountInCents: 2500, key: 'key-1', paymentId: 'pay_000000000001' },
+      ]);
+    },
+  );
+
+  it('a late answer completes its own attempt: the one begun since stays the latest', async () => {
+    const { gateway, startPayment } = setUp();
+    const release = gateway.holdNext();
+    const late = startPayment.execute(PAYER, '25');
+    expect(await startPayment.execute(PAYER, '30')).toEqual(FIRST);
+    release();
+    expect(await late).toEqual(SECOND);
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+    expect(await startPayment.execute(PAYER, '25')).toEqual(SECOND);
+    expect(gateway.orders).toHaveLength(2);
+  });
+
+  it('a late failure forgets its own attempt only', async () => {
+    const { gateway, startPayment } = setUp();
+    const release = gateway.holdNext(new PaymentsFailure('unavailable'));
+    const late = startPayment.execute(PAYER, '25');
+    await startPayment.execute(PAYER, '30');
+    release();
+    expect(await late).toMatchObject({ kind: 'failed' });
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+    await startPayment.execute(PAYER, '25');
+    expect(gateway.keys).toEqual(['key-1', 'key-2', 'key-3']);
+  });
+
+  it('a late answer to an attempt already replaced does not take its place back', async () => {
+    const { gateway, attempts, startPayment } = setUp();
+    const release = gateway.holdNext();
+    const late = startPayment.execute(PAYER, '25');
+    gateway.failNext(new PaymentsFailure('unavailable')); // the same request, sent again from the form: over
+    await startPayment.execute(PAYER, '25');
+    expect(await startPayment.execute(PAYER, '25')).toEqual(FIRST);
+    release();
+    await late;
+    expect(attempts.read()).toMatchObject([{ key: 'key-2', paymentId: 'pay_000000000001' }]);
+  });
+
+  it('comes back from the payment whose page was opened last', async () => {
+    const { startPayment } = setUp();
+    await startPayment.execute(PAYER, '25');
+    await startPayment.execute(PAYER, '30');
+    await startPayment.execute(PAYER, '25');
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000002');
+    startPayment.opened('pay_000000000001');
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+    startPayment.opened('pay_unknown');
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+  });
+
+  it('a payment that never got an answer does not hide the one the person comes back from', async () => {
+    const { gateway, startPayment } = setUp();
+    await startPayment.execute(PAYER, '25');
+    gateway.failNext(new PaymentsFailure('unreachable'));
+    await startPayment.execute(PAYER, '30');
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+  });
+
   it('after a payment that failed, the same amount is a new payment', async () => {
     const { startPayment, settle } = setUp();
     await startPayment.execute(PAYER, '25');
@@ -154,6 +243,7 @@ describe('FollowPayment', () => {
     settle('pay_000000000001', 'FAILED', '101101');
     await follow('pay_000000000001');
     expect(startPayment.paymentInProgress()).toBe('pay_000000000002');
+    expect(await startPayment.execute(PAYER, '25')).toEqual(THIRD);
     expect(await follow('unknown')).toMatchObject([{ kind: 'failed', failure: { kind: 'notFound' } }]);
   });
 

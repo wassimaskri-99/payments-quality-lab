@@ -1,10 +1,17 @@
 import { expect, type Page } from '@playwright/test';
-import { faults, payinCalls, PAYINS_PATH, resetWireMock } from '../support/wiremock';
+import { faults, payinCalls, PAYINS_PATH, PRISM, resetWireMock, stub } from '../support/wiremock';
 import { aPayer, REGISTERED, test } from './checkout-page';
 
 const SIMULATOR = 'Simulateur de paiement'; // mocks/mangopay, in the place of the page of Mangopay
 const amount = (page: Page) => page.getByLabel('Montant en euros');
 const payButton = (page: Page) => page.getByRole('button', { name: 'Payer' });
+/** Mangopay answers this late to a payment that starts. */
+const slowPayins = (ms: number) =>
+  stub({
+    priority: 1,
+    request: { method: 'POST', urlPathPattern: PAYINS_PATH },
+    response: { proxyBaseUrl: PRISM, fixedDelayMilliseconds: ms },
+  });
 
 test.beforeEach(async ({ checkout }) => {
   await checkout.fill(aPayer());
@@ -173,4 +180,133 @@ test('the return page without a payment in this tab, and an unknown payment', as
   await page.goto('/paiements/pay_000000000000');
   await expect(page.getByRole('alert')).toContainText('Paiement introuvable');
   await checkout.expectAccessible();
+});
+
+test('an answer that comes after the person has left the form: nobody is sent to Mangopay', async ({
+  page,
+  checkout,
+}) => {
+  await slowPayins(400);
+  await amount(page).fill('25');
+  await payButton(page).click();
+  const answered = page.waitForResponse('**/api/payins');
+  await page.goBack();
+  await expect(checkout.heading('Vos coordonnées')).toBeVisible();
+  await answered;
+  await expect(page.waitForURL(/secure-mode/, { timeout: 1500 })).rejects.toThrow('Timeout');
+});
+
+test('left the form while 25 was being sent, came back and asked for 30: the page of Mangopay asks for 30', async ({
+  page,
+  checkout,
+}) => {
+  await slowPayins(700);
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await page.goBack();
+  await expect(checkout.heading('Vos coordonnées')).toBeVisible();
+  await page.goForward();
+  await amount(page).fill('30');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  await expect(page.getByText('30.00 EUR')).toBeVisible();
+  await payButton(page).click(); // and the person comes back to the 30, not to the 25
+  await expect(checkout.heading('Paiement réussi')).toBeVisible();
+  await expect(page.getByText(/30,00\s€/)).toBeVisible();
+});
+
+test('the registration answered after the person has left: nobody changes page', async ({ page, checkout }) => {
+  const earlier = page.url();
+  await page.goBack();
+  await faults.slow(400);
+  await checkout.fill(aPayer());
+  await checkout.submit();
+  const answered = page.waitForResponse('**/api/users');
+  await page.goForward();
+  await expect(checkout.heading(REGISTERED)).toBeVisible();
+  await answered;
+  await expect(page.waitForURL(url => url.href !== earlier, { timeout: 1000 })).rejects.toThrow('Timeout');
+});
+
+test('25 paid without seeing the result, 30 begun, then 25 again: the payment made is shown', async ({
+  page,
+  checkout,
+}) => {
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  expect((await page.request.post(`${page.url()}/pay`, { maxRedirects: 0 })).status()).toBe(303);
+  await page.waitForTimeout(2500); // the mock notifies 1.5 s later
+  for (const typed of ['30', '25']) {
+    await page.goBack();
+    await expect(checkout.heading(REGISTERED)).toBeVisible();
+    await amount(page).fill(typed);
+    await payButton(page).click();
+    if (typed === '30') await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  }
+  await expect(checkout.heading('Paiement réussi')).toBeVisible();
+  await expect(page.getByText(/25,00\s€/)).toBeVisible();
+  expect(await payinCalls()).toHaveLength(2);
+});
+
+for (const [currency, shown] of [
+  ['USD', /25,00\s\$US/],
+  ['GBP', /25,00\s£GB/],
+] as const) {
+  test(`a payment in ${currency} is not shown in euros`, async ({ page, checkout }) => {
+    const { origin, pathname } = new URL(page.url());
+    const res = await page.request.post('/api/payins', {
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      data: {
+        payerId: pathname.split('/').at(-1),
+        amount: { value: 2500, currency },
+        returnUrl: `${origin}/paiements/retour`,
+      },
+    });
+    expect(res.status()).toBe(201);
+    await page.goto(`/paiements/${((await res.json()) as { id: string }).id}`);
+    await expect(checkout.heading('Paiement en attente')).toBeVisible();
+    await expect(page.getByText(shown)).toBeVisible();
+    await expect(page.getByText(/25,00\s€/)).toHaveCount(0);
+  });
+}
+
+for (const [path, title] of [
+  ['paiements/pay_', 'Paiement introuvable'],
+  ['payeurs/usr_', 'Dossier introuvable'],
+] as const) {
+  test(`an address with an id that is too long, ${path}…: "${title}", nothing about a name or an e-mail`, async ({
+    page,
+  }) => {
+    await page.goto(`/${path}${'a'.repeat(120)}`);
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(title);
+    await expect(alert).not.toContainText('e-mail');
+  });
+}
+
+test('retried with the keyboard and failed again: the focus is not lost', async ({ page, checkout }) => {
+  await page.route('**/api/payins', route => route.abort());
+  await amount(page).fill('25');
+  await payButton(page).click();
+  const retry = page.getByRole('button', { name: 'Réessayer' });
+  await retry.focus();
+  const refused = page.waitForEvent('requestfailed');
+  await page.keyboard.press('Enter');
+  await refused;
+  await expect(retry).toBeEnabled();
+  await expect(retry).toBeFocused();
+  expect(checkout.calls.filter(call => call === 'POST /api/payins')).toHaveLength(2);
+});
+
+test('retried with the keyboard, and there is nothing left to retry: the focus goes to the message', async ({
+  page,
+}) => {
+  await page.route('**/api/users/*', route => route.abort());
+  await page.goto('/payeurs/usr_000000000000');
+  await page.getByRole('button', { name: 'Réessayer' }).focus();
+  await page.unroute('**/api/users/*');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Dossier introuvable');
+  await expect(page.getByRole('alert')).toBeFocused();
 });

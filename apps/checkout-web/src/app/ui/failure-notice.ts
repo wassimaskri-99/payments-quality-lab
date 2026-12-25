@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  afterRenderEffect,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  input,
+  output,
+  viewChild,
+} from '@angular/core';
 import type { PaymentsFailure } from '../application/payments-gateway';
 import { type Attempt, failureNotice } from './messages';
 
@@ -6,7 +15,7 @@ import { type Attempt, failureNotice } from './messages';
   selector: 'app-failure-notice',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="notice" role="alert">
+    <div #box class="notice" role="alert" tabindex="-1">
       <h2>{{ notice().title }}</h2>
       <p>{{ notice().text }}</p>
       @if (failure().details.reference; as reference) {
@@ -15,7 +24,7 @@ import { type Attempt, failureNotice } from './messages';
         </p>
       }
       @if (notice().canRetry) {
-        <button type="button" class="secondary" [disabled]="busy()" (click)="retry.emit()">Réessayer</button>
+        <button type="button" class="secondary" [attr.aria-disabled]="busy()" (click)="tryAgain()">Réessayer</button>
       }
     </div>
   `,
@@ -26,4 +35,20 @@ export class FailureNotice {
   readonly busy = input(false);
   readonly retry = output();
   protected readonly notice = computed(() => failureNotice(this.failure(), this.attempt()));
+  private readonly box = viewChild.required<ElementRef<HTMLElement>>('box');
+  private retried = false;
+
+  constructor() {
+    // the button that had the focus is gone: the keyboard must not start again from the top of the page
+    afterRenderEffect(() => {
+      if (!this.notice().canRetry && this.retried) this.box().nativeElement.focus();
+    });
+  }
+
+  /** `aria-disabled` and not `disabled` while it runs: a disabled button loses the focus. */
+  protected tryAgain(): void {
+    if (this.busy()) return;
+    this.retried = true;
+    this.retry.emit();
+  }
 }

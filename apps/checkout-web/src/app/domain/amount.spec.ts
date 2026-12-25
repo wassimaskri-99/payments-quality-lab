@@ -9,6 +9,7 @@ describe('checkAmount', () => {
     ['0,01', 1],
     [' 1 000,00 € ', 100_000],
     ['1\u202f000', 100_000],
+    ['10\u00a0000,00\u00a0€', 1_000_000],
     ['10000', 1_000_000],
   ])('reads "%s" as %i cents', (typed, cents) => {
     expect(checkAmount(typed)).toEqual({ ok: true, cents });
@@ -25,6 +26,18 @@ describe('checkAmount', () => {
     ['25,505', 'invalid'],
     ['1e3', 'invalid'],
     ['1.000,00', 'invalid'],
+    ['25 50', 'invalid'],
+    ['1 2', 'invalid'],
+    ['1 0000', 'invalid'],
+    ['1000 000', 'invalid'],
+    ['1 000 00', 'invalid'],
+    ['1  000', 'invalid'],
+    ['0 100', 'invalid'],
+    ['1 000 ,50', 'invalid'],
+    ['25, 50', 'invalid'],
+    ['1\t000', 'invalid'],
+    ['1 000 000', 'tooLarge'],
+    ['€', 'missing'],
     ['vingt', 'invalid'],
     [',5', 'invalid'],
   ])('refuses "%s": %s', (typed, problem) => {
