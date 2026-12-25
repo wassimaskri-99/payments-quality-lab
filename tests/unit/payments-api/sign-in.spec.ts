@@ -147,6 +147,12 @@ test.describe('SignIn use case (unit, fake hasher)', () => {
     expect(await failureOf(login())).toMatchObject({ code: 'TOO_MANY_ATTEMPTS' });
   });
 
+  test('the storage fails while the account is read: told as such, not as a wrong password', async () => {
+    const { accounts, login } = await setUp();
+    accounts.findByEmail = () => Promise.reject(new ApplicationError('STORAGE_UNAVAILABLE', 'down'));
+    expect(await failureOf(login())).toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+  });
+
   test('the account is disabled or gets another password while the password is compared: refused', async () => {
     const { login, hasher, syncAdmins } = await setUp();
     const email = LoginEmail.parse('root@example.com');
