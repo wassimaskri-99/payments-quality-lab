@@ -132,6 +132,7 @@ erDiagram
     char currency
     text direction
     timestamptz recorded_at
+    text refund_id UK
   }
   processed_events ||--o| ledger_entries : "moves money"
 ```
@@ -147,7 +148,7 @@ erDiagram
 - `refunds.payin_id` → `payins` et `refunds.requested_by` → `accounts` : vraies FK. La somme des remboursements d'un pay-in ne
   tient pas dans une contrainte : elle est vérifiée sous le verrou de la ligne du pay-in (`create-refund.ts`).
 - `webhook_receipts` et `outbox` n'ont pas de FK vers `payins` : Mangopay peut notifier une ressource inconnue de l'API.
-- `ledger_entries.payin_id` est un **lien logique**, sans FK : le pay-in est dans la base d'un autre service.
+- `ledger_entries.payin_id` et `refund_id` sont des **liens logiques**, sans FK : le pay-in est dans la base d'un autre service.
 - `ledger_entries.event_id` → `processed_events` : vraie FK (`ON DELETE RESTRICT`) ; les deux lignes sont écrites par la
   même instruction SQL (`postgres-ledger-repository.ts`).
 
@@ -238,6 +239,7 @@ erDiagram
 | `ledger_entries` | `currency` | `character(3)` | non | Devise ISO 4217 |
 | `ledger_entries` | `direction` | `text` | non | `credit` ou `debit` |
 | `ledger_entries` | `recorded_at` | `timestamp with time zone` | non | Date d'écriture |
+| `ledger_entries` | `refund_id` | `text` | oui | Lien logique vers `refunds` (autre base) ; vide pour un crédit |
 
 ## Contraintes
 
@@ -263,6 +265,8 @@ erDiagram
 | `ledger_entries` | `chk_ledger_entries_amount_cents` | `CHECK ((amount_cents > 0))` | Toujours positif : `direction` donne le sens |
 | `ledger_entries` | `chk_ledger_entries_currency` | `CHECK ((currency = ANY (ARRAY['EUR'::bpchar, 'USD'::bpchar, 'GBP'::bpchar])))` | Devises du contrat |
 | `ledger_entries` | `chk_ledger_entries_direction` | `CHECK ((direction = ANY (ARRAY['credit'::text, 'debit'::text])))` | Deux sens seulement |
+| `ledger_entries` | `chk_ledger_entries_direction_refund_id` | `CHECK (((direction = 'debit'::text) = (refund_id IS NOT NULL)))` | Un débit rembourse toujours, un crédit jamais |
+| `ledger_entries` | `chk_ledger_entries_refund_id` | `CHECK ((refund_id ~ '^ref_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`RefundId`) |
 | `ledger_entries` | `chk_ledger_entries_event_id` | `CHECK ((event_id ~ '^evt_[a-f0-9]{24}$'::text))` | Même format que le schéma de l'événement |
 | `ledger_entries` | `chk_ledger_entries_payin_id` | `CHECK ((payin_id ~ '^pay_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`PayinId`) |
 | `ledger_entries` | `fk_ledger_entries_event_id` | `FOREIGN KEY (event_id) REFERENCES app.processed_events(event_id) ON DELETE RESTRICT` | Pas d'écriture sans l'événement qui la justifie |
@@ -339,6 +343,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | `payers` | `ix_payers_created_at` | `btree (created_at, id)` | `GET /admin/payers` : les payeurs les plus récents, page par page |
 | `payins` | `ix_payins_created_at` | `btree (created_at, id)` | `GET /admin/payins` : les pay-ins les plus récents, page par page |
 | `payins` | `ix_payins_payer_id_created_at` | `btree (payer_id, created_at, id)` | `GET /payins`, `GET /admin/payins?payerId=…` : ceux d'un payeur, page par page |
+| `ledger_entries` | `uq_ledger_entries_refund_debit` | `UNIQUE btree (refund_id) WHERE (direction = 'debit'::text)` | **Débit unique** : un remboursement est débité une seule fois |
 | `payins` | `ix_payins_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les pay-ins encore sans résultat, du plus ancien au plus récent ([ADR 0013](../adr/0013-payin-reconciliation.md)) |
 | `refunds` | `ix_refunds_payin_id` | `btree (payin_id, created_at, id)` | Ce qui reste d'un pay-in, son détail, son montant remboursé, le filtre `refundStatus` |
 | `webhook_receipts` | `ix_webhook_receipts_resource_id` | `btree (resource_id)` | À chaque pay-in créé : son résultat a-t-il été notifié avant son écriture ? |

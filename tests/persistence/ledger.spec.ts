@@ -14,12 +14,13 @@ test.beforeAll(({ ledgerDatabase }) => {
 test.afterAll(() => ledger.close());
 
 const entriesOf = (eventId: string) =>
-  sql<LedgerEntry>(
+  sql<LedgerEntry & { refundId: string | null }>(
     adminSettings(databaseName),
-    `SELECT event_id AS "eventId", payin_id AS "payinId", amount_cents::int AS "amountCents", currency, direction
+    `SELECT event_id AS "eventId", payin_id AS "payinId", refund_id AS "refundId", amount_cents::int AS "amountCents",
+            currency, direction
      FROM app.ledger_entries WHERE event_id = $1`,
     [eventId],
-  );
+  ).then(rows => rows.map(({ refundId, ...entry }) => (refundId === null ? entry : { ...entry, refundId })));
 ledgerRepositorySuite(test, 'PostgreSQL', () => ledger, entriesOf);
 
 test.describe('Ledger storage failures (persistence)', () => {

@@ -40,7 +40,7 @@ async function handle(message: IncomingMessage): Promise<void> {
   const about =
     outcome.action === 'dead-lettered'
       ? { msg: 'dead letter', reason: outcome.reason }
-      : { msg: 'pay-in already credited by another event, no second credit' };
+      : { msg: `${outcome.action} by another event, no second entry` };
   console.error(JSON.stringify({ level: 'warn', ...about, partition, offset, requestId }));
 }
 

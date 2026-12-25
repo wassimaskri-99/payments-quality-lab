@@ -1,7 +1,9 @@
 import { Pool, type PoolConfig } from 'pg';
 import {
+  alreadyBooked,
   EventRefused,
   type LedgerRepository,
+  type LedgerTotal,
   MAX_LISTED,
   type ProcessedEvent,
   type RecordedEvent,
@@ -22,10 +24,12 @@ interface ProcessedEventRow {
   readonly offset: string; // bigint
   readonly amount_cents: string | null; // bigint, at most 1 000 000
   readonly currency: string | null;
+  readonly direction: LedgerEntry['direction'] | null;
 }
 
 // One statement, so event and entry are written together or not at all. Nothing for a duplicate. A second credit of the
-// same pay-in is skipped by the index uq_ledger_entries_payin_credit, also between two workers.
+// same pay-in, or debit of the same refund, is skipped by the indexes uq_ledger_entries_payin_credit and _refund_debit, also
+// between two workers.
 const RECORD = `
   WITH recorded AS (
     INSERT INTO app.processed_events (event_id, type, resource_id, occurred_at, partition, "offset")
@@ -33,17 +37,22 @@ const RECORD = `
     ON CONFLICT (event_id) DO NOTHING
     RETURNING event_id
   ), entry AS (
-    INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, direction)
-    SELECT event_id, $7, $8, $9, $10 FROM recorded WHERE $7::text IS NOT NULL
-    ON CONFLICT (payin_id) WHERE direction = 'credit' DO NOTHING
+    INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, direction, refund_id)
+    SELECT event_id, $7, $8, $9, $10, $11 FROM recorded WHERE $7::text IS NOT NULL
+    ON CONFLICT DO NOTHING
     RETURNING event_id
   )
   SELECT (SELECT count(*)::int FROM recorded) AS events, (SELECT count(*)::int FROM entry) AS entries`;
 const LIST = `
-  SELECT event_id, type, resource_id, occurred_at, partition, "offset", amount_cents, currency FROM (
+  SELECT event_id, type, resource_id, occurred_at, partition, "offset", amount_cents, currency, direction FROM (
     SELECT * FROM app.processed_events WHERE $1::text IS NULL OR resource_id = $1
     ORDER BY processed_at DESC LIMIT ${MAX_LISTED}
   ) AS latest LEFT JOIN app.ledger_entries USING (event_id) ORDER BY processed_at`;
+
+const TOTALS = `
+  SELECT currency, coalesce(sum(amount_cents) FILTER (WHERE direction = 'credit'), 0)::float8 AS credits,
+         coalesce(sum(amount_cents) FILTER (WHERE direction = 'debit'), 0)::float8 AS debits
+  FROM app.ledger_entries GROUP BY currency ORDER BY currency`; // exact up to 2^53 cents
 
 // SQLSTATE classes that no retry can fix: 22 data exception, 23 constraint violation
 const PERMANENT = /^(22|23)/;
@@ -69,9 +78,9 @@ const toRecordedEvent = (row: ProcessedEventRow): RecordedEvent => ({
   occurredAt: row.occurred_at,
   partition: row.partition,
   offset: row.offset,
-  ...(row.amount_cents === null || row.currency === null
+  ...(row.amount_cents === null || row.currency === null || row.direction === null
     ? {}
-    : { amount: { value: Number(row.amount_cents), currency: row.currency } }),
+    : { amount: { value: Number(row.amount_cents), currency: row.currency }, direction: row.direction }),
 });
 
 export class PostgresLedgerRepository implements LedgerRepository {
@@ -93,14 +102,18 @@ export class PostgresLedgerRepository implements LedgerRepository {
   async record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome> {
     const [written] = await this.query<{ events: number; entries: number }>(RECORD, [
       ...[event.eventId, event.type, event.resourceId, event.occurredAt, event.partition, event.offset],
-      ...[entry?.payinId, entry?.amountCents, entry?.currency, entry?.direction],
+      ...[entry?.payinId, entry?.amountCents, entry?.currency, entry?.direction, entry?.refundId],
     ]);
     if (written?.events !== 1) return 'duplicate';
-    return entry && written.entries === 0 ? 'already-credited' : 'recorded';
+    return entry && written.entries === 0 ? alreadyBooked(entry) : 'recorded';
   }
 
   async list(resourceId?: string): Promise<readonly RecordedEvent[]> {
     return (await this.query<ProcessedEventRow>(LIST, [resourceId])).map(toRecordedEvent);
+  }
+
+  totals(): Promise<readonly LedgerTotal[]> {
+    return this.query<LedgerTotal>(TOTALS, []);
   }
 
   close(): Promise<void> {

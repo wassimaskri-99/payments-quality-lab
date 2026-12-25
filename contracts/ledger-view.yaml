@@ -67,7 +67,6 @@ paths:
   /totals:
     get:
       operationId: ledgerTotals
-      x-planned-in: PQL-27
       summary: Sums of the ledger since the beginning
       responses:
         '200':
@@ -132,7 +131,6 @@ components:
             value: { type: integer, minimum: 1, maximum: 1000000 }
             currency: { type: string, enum: [EUR, USD, GBP] }
         direction:
-          x-planned-in: PQL-27
           description: With `amount` - credit = pay-in, debit = refund
           type: string
           enum: [credit, debit]

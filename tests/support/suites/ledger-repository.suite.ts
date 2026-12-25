@@ -21,6 +21,13 @@ export const aCredit = (eventId: string): LedgerEntry => ({
   direction: 'credit',
 });
 
+export const aDebit = (eventId: string): LedgerEntry => ({
+  ...aCredit(eventId),
+  refundId: `ref_${randomBytes(6).toString('hex')}`,
+  amountCents: 1000,
+  direction: 'debit',
+});
+
 // One suite for the port LedgerRepository, against memory (unit) and PostgreSQL (persistence).
 export function ledgerRepositorySuite(
   test: typeof baseTest,
@@ -39,7 +46,47 @@ export function ledgerRepositorySuite(
     test('an event that made a credit is listed with its amount', async () => {
       const event = aProcessedEvent();
       await ledger().record(event, aCredit(event.eventId));
-      expect(await ledger().list(event.resourceId)).toEqual([{ ...event, amount: { value: 2500, currency: 'EUR' } }]);
+      expect(await ledger().list(event.resourceId)).toEqual([
+        { ...event, amount: { value: 2500, currency: 'EUR' }, direction: 'credit' },
+      ]);
+    });
+
+    test('a debit is stored with its refund, and listed as one', async () => {
+      const event = aProcessedEvent({ type: 'PAYIN_REFUND_SUCCEEDED' });
+      const debit = aDebit(event.eventId);
+      expect(await ledger().record(event, debit)).toBe('recorded');
+      expect(await entriesOf(event.eventId)).toEqual([debit]);
+      const amount = { value: 1000, currency: 'EUR' };
+      expect(await ledger().list(event.resourceId)).toEqual([{ ...event, amount, direction: 'debit' }]);
+    });
+
+    test('three different events for one refund, at once: all stored, one debit', async () => {
+      const events = [aProcessedEvent(), aProcessedEvent(), aProcessedEvent()];
+      const debit = aDebit(events[0]!.eventId);
+      const outcomes = await Promise.all(events.map(e => ledger().record(e, { ...debit, eventId: e.eventId })));
+      expect([...outcomes].sort()).toEqual(['already-debited', 'already-debited', 'recorded']);
+      const entries = await Promise.all(events.map(e => entriesOf(e.eventId)));
+      expect(entries.flat()).toHaveLength(1);
+    });
+
+    test('several refunds of one pay-in, before its credit: all are stored', async () => {
+      const [a, b, c] = [aProcessedEvent(), aProcessedEvent(), aProcessedEvent()];
+      const first = aDebit(a.eventId);
+      const { payinId } = first;
+      expect(await ledger().record(a, first)).toBe('recorded');
+      expect(await ledger().record(b, { ...aDebit(b.eventId), payinId })).toBe('recorded');
+      expect(await ledger().record(c, { ...aCredit(c.eventId), payinId })).toBe('recorded');
+    });
+
+    test('totals: credits and debits of each currency', async () => {
+      const gbp = async () => (await ledger().totals()).find(t => t.currency === 'GBP') ?? { credits: 0, debits: 0 };
+      const before = await gbp();
+      const [a, b] = [aProcessedEvent(), aProcessedEvent()];
+      await ledger().record(a, { ...aCredit(a.eventId), currency: 'GBP' });
+      await ledger().record(b, { ...aDebit(b.eventId), currency: 'GBP' });
+      expect(await gbp()).toEqual({ currency: 'GBP', credits: before.credits + 2500, debits: before.debits + 1000 });
+      const currencies = (await ledger().totals()).map(t => t.currency);
+      expect(currencies).toEqual([...new Set(currencies)].sort());
     });
 
     test('an event with a credit is stored with its entry', async () => {

@@ -13,6 +13,7 @@ const hex = (bytes: number) => randomBytes(bytes).toString('hex');
 
 const PAYER = 'usr_000000000001';
 const PAYIN = 'pay_000000000001';
+const REFUND = 'ref_000000000001';
 const payin = (changes: Row = {}): Row => ({
   id: `pay_${hex(6)}`,
   payer_id: PAYER,
@@ -137,6 +138,9 @@ const refused: [Table, Row, constraint: string][] = [
   ['ledger_entries', { amount_cents: 0 }, 'chk_ledger_entries_amount_cents'],
   ['ledger_entries', { currency: 'CHF' }, 'chk_ledger_entries_currency'],
   ['ledger_entries', { direction: 'refund' }, 'chk_ledger_entries_direction'],
+  ['ledger_entries', { direction: 'debit' }, 'chk_ledger_entries_direction_refund_id'],
+  ['ledger_entries', { refund_id: REFUND }, 'chk_ledger_entries_direction_refund_id'],
+  ['ledger_entries', { direction: 'debit', refund_id: 'refund_m_1' }, 'chk_ledger_entries_refund_id'],
 ];
 
 test.describe('Constraints of the payment tables (persistence)', () => {
@@ -194,7 +198,7 @@ test.describe('Constraints of the payment tables (persistence)', () => {
     });
   });
 
-  test('ledger: one entry for each event, one credit for each pay-in; debits are not limited', async ({
+  test('ledger: one entry for each event, one credit for each pay-in, one debit for each refund', async ({
     database,
     ledgerDatabase,
   }) => {
@@ -210,8 +214,9 @@ test.describe('Constraints of the payment tables (persistence)', () => {
       [{ event_id: first, payin_id }, undefined],
       [{ event_id: first }, 'uq_ledger_entries_event_id'],
       [{ event_id: second, payin_id }, 'uq_ledger_entries_payin_credit'],
-      [{ event_id: second, payin_id, direction: 'debit', currency: 'USD' }, undefined],
-      [{ event_id: third, payin_id, direction: 'debit' }, undefined],
+      [{ event_id: second, payin_id, direction: 'debit', refund_id: REFUND }, undefined],
+      [{ event_id: third, payin_id, direction: 'debit', refund_id: REFUND }, 'uq_ledger_entries_refund_debit'],
+      [{ event_id: third, payin_id, direction: 'debit', refund_id: 'ref_000000000002' }, undefined],
     ] as const) {
       const answer = constraint && { code: UNIQUE, constraint };
       expect(await refusalOf('ledger_entries', changes, { database, ledgerDatabase })).toEqual(answer);

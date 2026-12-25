@@ -137,6 +137,66 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
   });
 });
 
+test.describe('Refunds in the ledger (unit)', () => {
+  const amount = (value: number) => ({ value, currency: 'EUR' });
+  const payin = { payinId: 'pay_0123456789ab', status: 'SUCCEEDED', amount: amount(2500) };
+  const refund = { refundId: 'ref_0123456789ab', status: 'SUCCEEDED', amount: amount(1000) };
+  const refunded = (n: number, changes: object = {}) => {
+    const eventId = `evt_${String(n).padStart(24, '0')}`;
+    const value = { ...event, eventId, type: 'PAYIN_REFUND_SUCCEEDED', resourceId: 'refund_1', payin, refund };
+    return message({ ...value, ...changes }, 'refund_1', String(n));
+  };
+
+  test('three events for one refund: one debit; it can come before the credit of its pay-in', async () => {
+    const { ledger, useCase } = setup();
+    expect(await useCase.execute(refunded(1))).toEqual({ action: 'recorded' });
+    expect(await useCase.execute(refunded(2))).toEqual({ action: 'already-debited' });
+    expect(await useCase.execute(refunded(3))).toEqual({ action: 'already-debited' });
+    expect(await useCase.execute(message({ ...event, payin }))).toEqual({ action: 'recorded' });
+    const { payinId } = payin;
+    expect(ledger.entries).toEqual([
+      {
+        eventId: 'evt_000000000000000000000001',
+        payinId,
+        refundId: refund.refundId,
+        amountCents: 1000,
+        currency: 'EUR',
+        direction: 'debit',
+      },
+      { eventId: event.eventId, payinId, amountCents: 2500, currency: 'EUR', direction: 'credit' },
+    ]);
+    expect(await ledger.totals()).toEqual([{ currency: 'EUR', credits: 2500, debits: 1000 }]);
+  });
+
+  test('two refunds of one pay-in: two debits', async () => {
+    const { ledger, useCase } = setup();
+    await useCase.execute(refunded(1));
+    await useCase.execute(refunded(2, { refund: { ...refund, refundId: 'ref_00000000000b' } }));
+    expect(await ledger.totals()).toEqual([{ currency: 'EUR', credits: 0, debits: 2000 }]);
+  });
+
+  for (const [what, changes] of [
+    ['that failed', { type: 'PAYIN_REFUND_FAILED', refund: { ...refund, status: 'FAILED' } }],
+    ['announced as done, but not confirmed', { refund: { ...refund, status: 'CREATED' } }],
+    ['that is not ours', { refund: undefined, payin: undefined }],
+    ['of a pay-in event', { type: 'PAYIN_NORMAL_FAILED' }],
+  ] as const) {
+    test(`a refund ${what}: recorded, no money moves`, async () => {
+      const { ledger, useCase } = setup();
+      expect(await useCase.execute(refunded(1, changes))).toEqual({ action: 'recorded' });
+      expect(ledger.entries).toEqual([]);
+    });
+  }
+
+  test('a refund without its pay-in: DLQ, nothing recorded', async () => {
+    const { ledger, dlq, useCase } = setup();
+    const outcome = await useCase.execute(refunded(1, { payin: undefined }));
+    expect(outcome).toEqual({ action: 'dead-lettered', reason: 'refund without its payin' });
+    expect(dlq.sent).toHaveLength(1);
+    expect(await ledger.list()).toEqual([]);
+  });
+});
+
 test.describe('entryFor (unit): which events move money', () => {
   const fact = (type: string, status?: 'CREATED' | 'SUCCEEDED' | 'FAILED'): PaymentEventFact => ({
     eventId: event.eventId,

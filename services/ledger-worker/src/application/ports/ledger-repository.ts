@@ -13,13 +13,22 @@ export interface ProcessedEvent {
 /** What the ledger tells of an event: with the amount it booked, when it booked one. */
 export interface RecordedEvent extends ProcessedEvent {
   readonly amount?: { readonly value: number; readonly currency: string };
+  /** With `amount`: credit = pay-in, debit = refund. */
+  readonly direction?: LedgerEntry['direction'];
 }
 
 /**
- * `duplicate`: this eventId is already stored, nothing written. `already-credited`: the event is stored, but another
- * event had already credited the same pay-in, so no entry is written.
+ * `duplicate`: this eventId is already stored, nothing written. `already-credited`, `already-debited`: the event is stored,
+ * but another event had already credited the same pay-in, or debited the same refund, so no entry is written.
  */
-export type RecordOutcome = 'recorded' | 'already-credited' | 'duplicate';
+export type RecordOutcome = 'recorded' | 'already-credited' | 'already-debited' | 'duplicate';
+
+/** Sums since the beginning, in integer cents. */
+export interface LedgerTotal {
+  readonly currency: string;
+  readonly credits: number;
+  readonly debits: number;
+}
 
 /** Storage of the ledger. Append-only: nothing is ever changed or deleted. */
 export interface LedgerRepository {
@@ -30,7 +39,13 @@ export interface LedgerRepository {
   record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome>;
   /** The latest events (MAX_LISTED at most), oldest first. */
   list(resourceId?: string): Promise<readonly RecordedEvent[]>;
+  /** One item for each currency with at least one entry, in alphabetical order. */
+  totals(): Promise<readonly LedgerTotal[]>;
 }
+
+/** The outcome of an entry that another event has already made. */
+export const alreadyBooked = ({ direction }: LedgerEntry): RecordOutcome =>
+  direction === 'credit' ? 'already-credited' : 'already-debited';
 
 export const MAX_LISTED = 1000;
 

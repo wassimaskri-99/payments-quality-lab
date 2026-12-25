@@ -17,10 +17,12 @@ export class AjvEventValidator implements EventValidator {
 
   validate(json: unknown): ValidationResult {
     if (!this.check(json)) return { ok: false, reason: this.ajv.errorsText(this.check.errors) };
-    const { eventId, type, resourceId, payin } = json;
+    const { eventId, type, resourceId, payin, refund } = json;
     const occurredAt = new Date(json.occurredAt);
     // the format accepts a leap second (23:59:60), Date does not
     if (Number.isNaN(occurredAt.getTime())) return { ok: false, reason: 'occurredAt is not a usable date' };
-    return { ok: true, event: { eventId, type, resourceId, occurredAt, ...(payin ? { payin } : {}) } };
+    if (refund && !payin) return { ok: false, reason: 'refund without its payin' };
+    const known = { ...(payin ? { payin } : {}), ...(refund ? { refund } : {}) };
+    return { ok: true, event: { eventId, type, resourceId, occurredAt, ...known } };
   }
 }

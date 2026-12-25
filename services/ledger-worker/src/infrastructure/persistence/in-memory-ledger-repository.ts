@@ -1,5 +1,7 @@
 import {
+  alreadyBooked,
   type LedgerRepository,
+  type LedgerTotal,
   MAX_LISTED,
   type ProcessedEvent,
   type RecordedEvent,
@@ -15,13 +17,30 @@ export class InMemoryLedgerRepository implements LedgerRepository {
   record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome> {
     if (this.events.has(event.eventId)) return Promise.resolve('duplicate');
     this.events.set(event.eventId, event);
-    if (entry && this.isCredited(entry.payinId)) return Promise.resolve('already-credited');
+    if (entry && this.isBooked(entry)) return Promise.resolve(alreadyBooked(entry));
     if (entry) this.entries.push(entry);
     return Promise.resolve('recorded');
   }
 
-  private isCredited(payinId: string): boolean {
-    return this.entries.some(e => e.payinId === payinId && e.direction === 'credit');
+  /** One credit for each pay-in, one debit for each refund. */
+  private isBooked({ direction, payinId, refundId }: LedgerEntry): boolean {
+    const booked = this.entries.filter(e => e.direction === direction);
+    return booked.some(e => (direction === 'credit' ? e.payinId === payinId : e.refundId === refundId));
+  }
+
+  totals(): Promise<readonly LedgerTotal[]> {
+    const currencies = [...new Set(this.entries.map(e => e.currency))].sort();
+    const sum = (currency: string, direction: LedgerEntry['direction']) =>
+      this.entries
+        .filter(e => e.currency === currency && e.direction === direction)
+        .reduce((total, e) => total + e.amountCents, 0);
+    return Promise.resolve(
+      currencies.map(currency => ({
+        currency,
+        credits: sum(currency, 'credit'),
+        debits: sum(currency, 'debit'),
+      })),
+    );
   }
 
   list(resourceId?: string): Promise<readonly RecordedEvent[]> {
@@ -31,6 +50,8 @@ export class InMemoryLedgerRepository implements LedgerRepository {
 
   private withAmount(event: ProcessedEvent): RecordedEvent {
     const entry = this.entries.find(e => e.eventId === event.eventId);
-    return entry ? { ...event, amount: { value: entry.amountCents, currency: entry.currency } } : event;
+    if (!entry) return event;
+    const { amountCents: value, currency, direction } = entry;
+    return { ...event, amount: { value, currency }, direction };
   }
 }

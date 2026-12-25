@@ -3,7 +3,7 @@ import type { LedgerRepository } from '../../application/ports/ledger-repository
 import type { ProcessingStats } from '../../application/use-cases/process-payment-event.js';
 
 export interface LedgerViewDeps {
-  readonly ledger: Pick<LedgerRepository, 'list'>;
+  readonly ledger: Pick<LedgerRepository, 'list' | 'totals'>;
   readonly stats: () => ProcessingStats;
 }
 
@@ -29,6 +29,8 @@ async function answer(target: string, { ledger, stats }: LedgerViewDeps): Promis
       // PostgreSQL cannot store U+0000, so no entry can have it
       if (resourceId?.includes('\0')) return badRequest('resourceId has a character that is not allowed');
       return { status: 200, body: await ledger.list(resourceId) };
+    case '/totals':
+      return { status: 200, body: await ledger.totals() };
     default:
       return { status: 404, body: { code: 'NOT_FOUND', message: 'unknown route' } };
   }
@@ -39,7 +41,7 @@ const UNAVAILABLE: Answer = {
   body: { code: 'STORAGE_UNAVAILABLE', message: 'Storage unavailable, retry later' },
 };
 
-/** Read-only HTTP view for tests and humans: GET /health, /stats, /entries?resourceId=... */
+/** Read-only HTTP view for tests and humans: GET /health, /stats, /entries?resourceId=..., /totals */
 export function startLedgerView(deps: LedgerViewDeps, port: number, host: string): Server {
   return createServer((req, res) => {
     void answer(req.url ?? '/', deps)
