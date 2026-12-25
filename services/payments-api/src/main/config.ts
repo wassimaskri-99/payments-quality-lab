@@ -34,6 +34,7 @@ export interface ProviderConfig {
   readonly timeoutMs: number;
   readonly maxAttempts: number;
   readonly backoffMs: number;
+  readonly retryAfterMaxMs: number;
 }
 
 export interface KafkaConfig {
@@ -64,6 +65,7 @@ function providerConfig(env: Env): ProviderConfig {
     timeoutMs: int(env, 'PROVIDER_TIMEOUT_MS', 3000, 50, 60_000),
     maxAttempts: int(env, 'PROVIDER_MAX_ATTEMPTS', 3, 1, 10),
     backoffMs: int(env, 'PROVIDER_BACKOFF_MS', 100, 0, 10_000),
+    retryAfterMaxMs: int(env, 'PROVIDER_RETRY_AFTER_MAX_MS', 2000, 0, 60_000),
   };
 }
 

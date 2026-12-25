@@ -26,6 +26,30 @@ test.describe('Idempotency as Mangopay does it', () => {
     expect(lookups[0]!.url).toContain(`/responses/${first}`);
   });
 
+  test('created at Mangopay but its 200 is not valid JSON: the retry finds the user, none is created twice', async ({
+    request,
+  }) => {
+    await faults.processedUnreadable({ StatusCode: '200', Resource: { Id: 'user_m_01JUNREADABLE00000000000' } });
+    const res = await create(request);
+    expect(res.status(), await res.text()).toBe(201);
+    expect((await res.json()).providerUserId).toBe('user_m_01JUNREADABLE00000000000');
+    expect(new Set(await keysSent()).size).toBe(1);
+  });
+
+  test('created at Mangopay but answered without Id: the same request again finds the user', async ({ request }) => {
+    const key = newKey();
+    await faults.alwaysAnswers('{}');
+    expect((await create(request, key)).status()).toBe(502);
+    const [first] = await keysSent();
+    await resetWireMock();
+    await faults.always(409);
+    await faults.keyAlreadyUsedBy({ StatusCode: '200', Resource: { Id: 'user_m_01JWITHOUTID0000000000000' } });
+    const retry = await create(request, key);
+    expect(retry.status(), await retry.text()).toBe(201);
+    expect((await retry.json()).providerUserId).toBe('user_m_01JWITHOUTID0000000000000');
+    expect(await keysSent()).toEqual([first]);
+  });
+
   for (const [StatusCode, code] of [
     ['400', 'PROVIDER_REJECTED'],
     ['429', 'PROVIDER_UNAVAILABLE'],

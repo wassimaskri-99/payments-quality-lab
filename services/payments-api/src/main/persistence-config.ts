@@ -1,3 +1,4 @@
+import { longestCallMs, type RetryPolicy } from '../infrastructure/mangopay/resilient-http.js';
 import { type Env, int } from './env.js';
 
 export interface DatabaseConfig {
@@ -24,13 +25,6 @@ export interface IdempotencyConfig {
   readonly ttlMs: number;
   readonly waitMs: number;
   readonly purgeIntervalMs: number;
-}
-
-/** The part of the provider settings that bounds the duration of a call. */
-interface ProviderTimings {
-  readonly timeoutMs: number;
-  readonly maxAttempts: number;
-  readonly backoffMs: number;
 }
 
 const HOUR_MS = 3_600_000;
@@ -68,18 +62,15 @@ export function databaseConfig(env: Env, longestBatchMs: number): DatabaseConfig
   };
 }
 
-/** Token, the call itself, then the lookup of its original answer after a 409 (mangopay-client.ts). */
-const CALLS_PER_USE_CASE = 3;
-
-/** Longest time one use case can spend calling Mangopay: every call with all its retries. */
-export function providerBudgetMs(p: ProviderTimings): number {
-  const backoffs = p.backoffMs * (2 ** (p.maxAttempts - 1) - 1);
-  return CALLS_PER_USE_CASE * (p.maxAttempts * p.timeoutMs + backoffs);
-}
+/**
+ * At worst: token, the call (its last attempt gets 401), new token, the call again (409), the lookup of its original
+ * answer (mangopay-client.ts).
+ */
+const CALLS_PER_USE_CASE = 5;
 
 /** The lease must outlive the slowest provider call, or two calls could run for the same key. */
-export function idempotencyConfig(env: Env, provider: ProviderTimings): IdempotencyConfig {
-  const budget = providerBudgetMs(provider);
+export function idempotencyConfig(env: Env, provider: RetryPolicy): IdempotencyConfig {
+  const budget = CALLS_PER_USE_CASE * longestCallMs(provider);
   const leaseMs = int(env, 'IDEMPOTENCY_LEASE_MS', budget + LEASE_MARGIN_MS, budget, 24 * HOUR_MS);
   const ttlMs = int(env, 'IDEMPOTENCY_TTL_HOURS', 24, 1, 720) * HOUR_MS;
   if (ttlMs <= leaseMs) throw new Error('IDEMPOTENCY_TTL_HOURS must be longer than IDEMPOTENCY_LEASE_MS');

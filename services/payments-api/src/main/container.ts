@@ -32,7 +32,7 @@ export function buildContainer(cfg: AppConfig, onStorageProblem: OnStorageProble
       policy: cfg.idempotency,
     });
   const idempotency = idempotencyFor(payerResponseCodec);
-  const mangopay = new MangopayClient(cfg.provider, systemClock);
+  const mangopay = new MangopayClient(cfg.provider, { clock: systemClock, sleep });
   const payinProvider = new MangopayPayinGateway(mangopay, cfg.provider.walletId);
   const { unitOfWork } = storage;
   const shared = { payers, clock: systemClock, ids: randomIds };

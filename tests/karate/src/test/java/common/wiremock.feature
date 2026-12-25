@@ -48,15 +48,22 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
   Scenario: every call answers with an HTTP status (argument: status)
     * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: '#(failure(status))' } }
 
+  @alwaysAnswers
+  Scenario: every call answers 200 with this text, JSON or not (argument: text)
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { status: 200, headers: { 'Content-Type': 'application/json' }, body: '#(text)' } } }
+
   @failThenRecover
-  Scenario: the first n calls fail with a status, then calls reach Prism (arguments: n, status)
+  Scenario: the first n calls fail with a status, then calls reach Prism (arguments: n, status; optional: retryAfter)
+    * def retryAfter = karate.get('retryAfter', null)
     * def build =
       """
       function() {
         var out = [];
+        var failed = failure(status);
+        if (retryAfter) failed.headers['Retry-After'] = retryAfter;
         for (var i = 0; i < n; i++) {
           out.push({ priority: 1, scenarioName: 'flaky-provider', requiredScenarioState: i == 0 ? 'Started' : 'failed-' + i,
-            newScenarioState: 'failed-' + (i + 1), request: onUsers, response: failure(status) });
+            newScenarioState: 'failed-' + (i + 1), request: onUsers, response: failed });
         }
         out.push({ priority: 1, scenarioName: 'flaky-provider', requiredScenarioState: 'failed-' + n, request: onUsers,
           response: { proxyBaseUrl: prismUrl } });
