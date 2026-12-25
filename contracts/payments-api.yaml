@@ -1,13 +1,24 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.3.0
+  version: 0.7.0
   description: >
     Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
     (missing, malformed) is replaced by a new UUID; the id is in every log line, sent to Mangopay and in the
     x-request-id header of the Kafka messages (docs/adr/0007-correlation-id.md).
+    Every error is { code, message }. An address or a method that is not below answers 404 NOT_FOUND, an address that
+    cannot be decoded 400 VALIDATION_ERROR, and the address is never repeated.
+    A request that takes more than 10 s to arrive gets 408, one with headers too large 431, both with the code
+    VALIDATION_ERROR.
     Operations marked `x-planned-in` are part of the contract but not served yet (contract first).
+    Access (docs/adr/0014-accounts-sessions-authorisation.md): an operation with `security` needs the cookie given by
+    POST /session, else 401 UNAUTHENTICATED. /admin/* also needs the role admin, else 403 FORBIDDEN. What belongs to
+    somebody else answers exactly like what does not exist. A POST, a PUT or a DELETE sent by the page of another site
+    (Sec-Fetch-Site) gets 403 FORBIDDEN. Every answer carries Cache-Control: no-store.
+    The operations served before 0.6.0 refuse a request without a session from PQL-23 only.
+    Lists: the newest first, `limit` items at most (default 20); `nextCursor` is present when there are others: send it back
+    as `cursor` with the same filters. An unknown query parameter of a list is refused with 400.
 servers:
   - url: http://localhost:3000
 paths:
@@ -29,7 +40,10 @@ paths:
   /ready:
     get:
       operationId: ready
-      summary: Readiness - the service can do its job (event bus reachable when one is configured)
+      summary: Readiness - the service can do its job
+      description: >
+        503 when the storage is unreachable. Kafka unreachable: still 200 with PERSISTENCE=postgres (the outbox keeps the
+        events), 503 with PERSISTENCE=memory (the webhook cannot accept them).
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:
@@ -60,7 +74,9 @@ paths:
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
-          description: Event published, or already published before (duplicate notification)
+          description: >
+            Notification accepted: its event cannot be lost any more ("published"), or it was accepted before
+            ("duplicate", nothing new). See HookAck
           headers:
             X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
@@ -69,13 +85,27 @@ paths:
                 $ref: '#/components/schemas/HookAck'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '502':
+          description: >
+            The result of this pay-in could not be confirmed at Mangopay (PROVIDER_UNAVAILABLE or PROVIDER_REJECTED), so the
+            notification is not accepted: Mangopay will retry
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          $ref: '#/components/responses/EventBusUnavailable'
+          $ref: '#/components/responses/NotificationNotAccepted'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
   /users:
     post:
       operationId: createUser
+      deprecated: true
       summary: Create a payer user (creates a Natural User at Mangopay)
       description: >
+        Replaced by POST /accounts from PQL-21: nobody can sign in as a payer created here.
         Idempotent. The same Idempotency-Key with the same body replays the first result
         (header Idempotent-Replayed: true) and Mangopay is called once. The same key with another body is refused (422).
       parameters:
@@ -99,6 +129,8 @@ paths:
                 $ref: '#/components/schemas/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/IdempotencyRequestInProgress'
         '422':
@@ -112,6 +144,8 @@ paths:
   /users/{id}:
     get:
       operationId: getUser
+      summary: Read a payer - its own profile for a user, any payer for an admin
+      security: [{ session: [] }]
       parameters:
         - name: id
           in: path
@@ -128,14 +162,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/StorageUnavailable'
   /payins:
+    get:
+      operationId: listPayins
+      summary: The pay-ins of the signed-in payer (an empty list for an admin)
+      security: [{ session: [] }]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 'Only this status'
+          schema: { type: string, enum: [CREATED, SUCCEEDED, FAILED] }
+        - name: limit
+          in: query
+          required: false
+          description: '1 to 100, default 20'
+          schema: { type: string, pattern: '^([1-9][0-9]?|100)$' }
+        - name: cursor
+          in: query
+          required: false
+          description: '`nextCursor` of the previous page, not to be read or built by the client'
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: One page of pay-ins
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayinPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
     post:
       operationId: createPayin
-      x-planned-in: PQL-07
+      security: [{ session: [] }]
       summary: Start a card pay-in (Mangopay Card Web PayIn) for an existing payer
       description: >
         Idempotent like POST /users. No card data ever goes through this API: the payer is sent to
@@ -163,11 +237,16 @@ paths:
                 $ref: '#/components/schemas/Payin'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/IdempotencyRequestInProgress'
         '422':
           description: >
-            IDEMPOTENCY_KEY_REUSED (same key, other body) or PAYER_NOT_FOUND (no payer with this payerId)
+            IDEMPOTENCY_KEY_REUSED (same key, other body) or PAYER_NOT_FOUND (payerId is not the payer of this session: unknown,
+            somebody else's, or the caller is an admin)
           headers:
             X-Request-Id: { $ref: '#/components/headers/RequestId' }
           content:
@@ -183,7 +262,7 @@ paths:
   /payins/{id}:
     get:
       operationId: getPayin
-      x-planned-in: PQL-07
+      security: [{ session: [] }]
       summary: Read a pay-in and its status (CREATED, SUCCEEDED or FAILED)
       parameters:
         - name: id
@@ -201,11 +280,440 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payin'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/StorageUnavailable'
+  /accounts:
+    post:
+      operationId: createAccount
+      summary: Sign up - creates the payer at Mangopay and the account to sign in with
+      description: >
+        Idempotent like POST /users. Opens no session: the client then calls POST /session. The password is stored as a
+        scrypt hash only, and never comes back. An e-mail is compared in lower case.
+        A payer created before by POST /users with the same e-mail is not attached to the account.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        '201':
+          description: Account and payer created (or replayed)
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >
+            EMAIL_ALREADY_USED (an account has this e-mail: sign in), or IDEMPOTENCY_REQUEST_IN_PROGRESS with Retry-After
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/IdempotencyKeyReused'
+        '429':
+          $ref: '#/components/responses/TooManyAttempts'
+        '502':
+          $ref: '#/components/responses/ProviderFailed'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
+  /account/password:
+    put:
+      operationId: changePassword
+      summary: Change the password of the signed-in user
+      description: >
+        Needs the current password: a session left open is not enough. Every other session of the account is closed, this
+        one stays open. The password of an admin comes from the environment and is not changed here (403).
+        No answer received: the change may be done, then the current password is the new one.
+      security: [{ session: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: The current password is wrong (INVALID_CREDENTIALS), or there is no session (UNAUTHENTICATED)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Asked by an admin, or sent by the page of another site (FORBIDDEN)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyAttempts'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /session:
+    post:
+      operationId: signIn
+      summary: Sign in - always opens a new session
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '200':
+          description: Signed in
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: >
+            Unknown e-mail, wrong password or disabled account, without saying which (INVALID_CREDENTIALS)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyAttempts'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+    get:
+      operationId: readSession
+      summary: Who is signed in
+      security: [{ session: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The session of this cookie
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+    delete:
+      operationId: signOut
+      summary: Sign out - the session no longer exists, also when there was none
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '204':
+          description: Signed out, cookie removed
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /admin/payins:
+    get:
+      operationId: adminListPayins
+      summary: All the pay-ins, with their payer
+      description: Every filter given must match.
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: false
+          description: 'Exactly this pay-in, by our id (pay_...) or by the id of Mangopay'
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        - name: payerId
+          in: query
+          required: false
+          description: 'Only the pay-ins of this payer'
+          schema: { type: string, pattern: '^usr_[a-z0-9]{12}$' }
+        - name: status
+          in: query
+          required: false
+          description: 'Only this status'
+          schema: { type: string, enum: [CREATED, SUCCEEDED, FAILED] }
+        - name: refundStatus
+          in: query
+          required: false
+          description: 'Only the pay-ins with at least one refund in this status'
+          schema: { type: string, enum: [CREATED, SUCCEEDED, FAILED] }
+        - name: currency
+          in: query
+          required: false
+          description: 'Only this currency'
+          schema: { type: string, enum: [EUR, USD, GBP] }
+        - name: minAmount
+          in: query
+          required: false
+          description: 'Integer cents, included'
+          schema: { type: string, pattern: '^[1-9][0-9]{0,6}$' }
+        - name: maxAmount
+          in: query
+          required: false
+          description: 'Integer cents, included'
+          schema: { type: string, pattern: '^[1-9][0-9]{0,6}$' }
+        - name: createdFrom
+          in: query
+          required: false
+          description: 'Included'
+          schema: { type: string, format: date-time }
+        - name: createdTo
+          in: query
+          required: false
+          description: 'Excluded'
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          required: false
+          description: '1 to 100, default 20'
+          schema: { type: string, pattern: '^([1-9][0-9]?|100)$' }
+        - name: cursor
+          in: query
+          required: false
+          description: '`nextCursor` of the previous page, not to be read or built by the client'
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: One page of pay-ins
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPayinPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /admin/payins/{id}:
+    get:
+      operationId: adminReadPayin
+      summary: One pay-in with its payer and its refunds, the oldest refund first
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Pay-in found
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPayin'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /admin/payins/{id}/refunds:
+    post:
+      operationId: createRefund
+      summary: Refund a successful pay-in, fully or in part
+      description: >
+        Idempotent: the same Idempotency-Key with the same pay-in and amount gives the refund as it is now
+        (Idempotent-Replayed: true) and never a second one; with anything else it is refused (422).
+        201 means that the refund is recorded, not that it is done: read `status`. SUCCEEDED or FAILED = final, CREATED = Mangopay
+        has not told the result yet, which GET /admin/payins/{id} shows later. A Mangopay failure is therefore never a 502
+        here (docs/adr/0015-refunds.md).
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+      responses:
+        '201':
+          description: Refund recorded (or replayed)
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The pay-in has not succeeded, so there is nothing to refund (PAYIN_NOT_REFUNDABLE)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: >
+            REFUND_EXCEEDS_PAYIN (more than what is left, refunds without a result included, or another currency) or
+            IDEMPOTENCY_KEY_REUSED
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /admin/payers:
+    get:
+      operationId: adminListPayers
+      summary: All the payers
+      description: >
+        The detail of a payer is GET /users/{id}, its history GET /admin/payins?payerId={id}. No search by name or e-mail:
+        a query string ends in the logs of proxies.
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: false
+          description: 'Exactly this payer'
+          schema: { type: string, pattern: '^usr_[a-z0-9]{12}$' }
+        - name: limit
+          in: query
+          required: false
+          description: '1 to 100, default 20'
+          schema: { type: string, pattern: '^([1-9][0-9]?|100)$' }
+        - name: cursor
+          in: query
+          required: false
+          description: '`nextCursor` of the previous page, not to be read or built by the client'
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: One page of payers
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /admin/dashboard:
+    get:
+      operationId: adminDashboard
+      summary: Totals of a period, what waits for a result, comparison with the ledger, alerts
+      description: Without dates, the last 24 hours. 90 days at most.
+      security: [{ session: [] }]
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: 'Included'
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          description: 'Excluded'
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The dashboard, also when the ledger does not answer
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
 components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+      description: Opaque token given by POST /session. HttpOnly, SameSite=Lax, Secure outside local
   parameters:
     RequestId:
       name: X-Request-Id
@@ -234,6 +742,11 @@ components:
       schema:
         type: string
         enum: ['true', 'false']
+    SessionCookie:
+      description: The cookie `session` (HttpOnly, Path=/, SameSite=Lax, Secure outside local), or its removal (Max-Age=0)
+      schema:
+        type: string
+        pattern: '^session='
     RetryAfter:
       description: Seconds to wait before sending the same request again
       schema:
@@ -257,6 +770,31 @@ components:
       description: Not found (NOT_FOUND)
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthenticated:
+      description: No session, or one that is over (UNAUTHENTICATED)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role admin needed, or request sent by the page of another site (FORBIDDEN)
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyAttempts:
+      description: Too many attempts for this e-mail, or too many at once on the server (TOO_MANY_ATTEMPTS). Same answer for an unknown e-mail
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:
         application/json:
           schema:
@@ -306,8 +844,11 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    EventBusUnavailable:
-      description: Event bus unavailable - nothing stored, Mangopay will retry (EVENT_BUS_UNAVAILABLE)
+    NotificationNotAccepted:
+      description: >
+        Notification not accepted: Mangopay will retry. STORAGE_UNAVAILABLE = database down or too slow.
+        EVENT_BUS_UNAVAILABLE = Kafka down with PERSISTENCE=memory only; no longer sent with PERSISTENCE=postgres since
+        W0d-2 (the event waits in the outbox)
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
       content:
@@ -352,6 +893,11 @@ components:
       example: { status: ready, eventBus: kafka }
     HookAck:
       type: object
+      description: >
+        "published" = accepted for publication. With PERSISTENCE=postgres the event is stored with the notification and
+        published on Kafka just after, or when Kafka is back; with PERSISTENCE=memory it is already on Kafka
+        (without KAFKA_BROKERS, development only, it goes nowhere).
+        "duplicate" = this notification was already accepted, nothing new is published.
       additionalProperties: false
       required: [status]
       properties:
@@ -432,7 +978,11 @@ components:
           type: string
           format: uri
           pattern: '^https?://'
-          maxLength: 2048
+          maxLength: 220
+          description: >
+            Where Mangopay sends the payer back; 220 characters is the limit of Mangopay (ReturnURL).
+            An environment can limit it to a list of origins (scheme, host and port): any other one is
+            refused with 400 VALIDATION_ERROR.
       example:
         payerId: usr_0123456789ab
         amount: { value: 2500, currency: EUR }
@@ -467,6 +1017,9 @@ components:
         providerPayinId:
           type: string
           minLength: 1
+        # from PQL-25: what was given back so far, absent when nothing was. The status stays SUCCEEDED, updatedAt does not move
+        refundedAmount:
+          $ref: '#/components/schemas/Money'
         createdAt:
           type: string
           format: date-time
@@ -483,6 +1036,339 @@ components:
         providerPayinId: payin_m_01JMOCK0000000000000000001
         createdAt: '2026-12-17T15:00:00.000Z'
         updatedAt: '2026-12-17T15:00:00.000Z'
+    CreateAccountRequest:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, password]
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          description: Counted after Unicode NFKC. No other rule
+      example: { firstName: Ada, lastName: Lovelace, email: ada@example.com, password: a sentence is easier }
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+          description: Counted after Unicode NFKC. No other rule
+      example: { currentPassword: a sentence is easier, newPassword: another sentence to remember }
+    CreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+      example: { email: ada@example.com, password: a sentence is easier }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [accountId, role, email, expiresAt]
+      properties:
+        accountId:
+          type: string
+          pattern: '^acc_[a-z0-9]{12}$'
+        role:
+          type: string
+          enum: [user, admin]
+        email:
+          type: string
+          format: email
+        payerId:
+          type: string
+          pattern: '^usr_[a-z0-9]{12}$'
+          description: Always present for a user, never for an admin
+        expiresAt:
+          type: string
+          format: date-time
+      example:
+        accountId: acc_0123456789ab
+        role: user
+        email: ada@example.com
+        payerId: usr_0123456789ab
+        expiresAt: '2026-12-17T23:00:00.000Z'
+    PayinPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Payin'
+        nextCursor:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,200}$'
+      example:
+        items:
+          - { id: pay_0123456789ab, payerId: usr_0123456789ab, amount: { value: 2500, currency: EUR }, status: SUCCEEDED, redirectUrl: 'http://127.0.0.1:4010/secure-mode/1', returnUrl: 'http://localhost:5173/payins/return', providerPayinId: payin_m_01JMOCK0000000000000000001, createdAt: '2026-12-17T15:00:00.000Z', updatedAt: '2026-12-17T15:01:00.000Z' }
+        nextCursor: b3BhcXVl
+    UserPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/User'
+        nextCursor:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,200}$'
+      example:
+        items:
+          - { id: usr_0123456789ab, firstName: Ada, lastName: Lovelace, email: ada@example.com, providerUserId: user_m_01JMOCK0000000000000000001, createdAt: '2026-12-17T15:00:00.000Z' }
+        nextCursor: b3BhcXVl
+    AdminPayin:
+      type: object
+      additionalProperties: false
+      required: [payin, payer, refunds]
+      properties:
+        payin:
+          $ref: '#/components/schemas/Payin'
+        payer:
+          $ref: '#/components/schemas/User'
+        refunds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Refund'
+      example:
+        payin: { id: pay_0123456789ab, payerId: usr_0123456789ab, amount: { value: 2500, currency: EUR }, status: SUCCEEDED, redirectUrl: 'http://127.0.0.1:4010/secure-mode/1', returnUrl: 'http://localhost:5173/payins/return', providerPayinId: payin_m_01JMOCK0000000000000000001, createdAt: '2026-12-17T15:00:00.000Z', updatedAt: '2026-12-17T15:01:00.000Z', refundedAmount: { value: 1000, currency: EUR } }
+        payer: { id: usr_0123456789ab, firstName: Ada, lastName: Lovelace, email: ada@example.com, providerUserId: user_m_01JMOCK0000000000000000001, createdAt: '2026-12-17T15:00:00.000Z' }
+        refunds:
+          - { id: ref_0123456789ab, payinId: pay_0123456789ab, amount: { value: 1000, currency: EUR }, status: SUCCEEDED, providerRefundId: refund_m_1, requestedBy: { accountId: acc_0123456789ab, email: admin@example.com }, createdAt: '2026-12-18T09:00:00.000Z', updatedAt: '2026-12-18T09:00:01.000Z' }
+    AdminPayinSummary:
+      type: object
+      additionalProperties: false
+      required: [payin, payer]
+      properties:
+        payin:
+          $ref: '#/components/schemas/Payin'
+        payer:
+          $ref: '#/components/schemas/User'
+    AdminPayinPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AdminPayinSummary'
+        nextCursor:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,200}$'
+      example:
+        items:
+          - payin: { id: pay_0123456789ab, payerId: usr_0123456789ab, amount: { value: 2500, currency: EUR }, status: SUCCEEDED, redirectUrl: 'http://127.0.0.1:4010/secure-mode/1', returnUrl: 'http://localhost:5173/payins/return', providerPayinId: payin_m_01JMOCK0000000000000000001, createdAt: '2026-12-17T15:00:00.000Z', updatedAt: '2026-12-17T15:01:00.000Z' }
+            payer: { id: usr_0123456789ab, firstName: Ada, lastName: Lovelace, email: ada@example.com, providerUserId: user_m_01JMOCK0000000000000000001, createdAt: '2026-12-17T15:00:00.000Z' }
+        nextCursor: b3BhcXVl
+    CreateRefundRequest:
+      type: object
+      additionalProperties: false
+      required: [amount]
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
+      example: { amount: { value: 1000, currency: EUR } }
+    Refund:
+      type: object
+      additionalProperties: false
+      required: [id, payinId, amount, status, requestedBy, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          pattern: '^ref_[a-z0-9]{12}$'
+        payinId:
+          type: string
+          pattern: '^pay_[a-z0-9]{12}$'
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum: [CREATED, SUCCEEDED, FAILED]
+        failureCode:
+          type: string
+          description: Mangopay ResultCode when the status is FAILED. Absent when Mangopay refused the request itself
+          pattern: '^[0-9]{6}$'
+        providerRefundId:
+          type: string
+          minLength: 1
+          description: Absent as long as Mangopay has not answered
+        requestedBy:
+          type: object
+          additionalProperties: false
+          description: The admin who asked for it
+          required: [accountId, email]
+          properties:
+            accountId:
+              type: string
+              pattern: '^acc_[a-z0-9]{12}$'
+            email:
+              type: string
+              format: email
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      example:
+        id: ref_0123456789ab
+        payinId: pay_0123456789ab
+        amount: { value: 1000, currency: EUR }
+        status: SUCCEEDED
+        providerRefundId: refund_m_01JMOCK0000000000000000001
+        requestedBy: { accountId: acc_0123456789ab, email: admin@example.com }
+        createdAt: '2026-12-18T09:00:00.000Z'
+        updatedAt: '2026-12-18T09:00:01.000Z'
+    Total:
+      type: object
+      additionalProperties: false
+      description: A number of operations and their sum in integer cents
+      required: [count, value]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+        value:
+          type: integer
+          minimum: 0
+      example: { count: 2, value: 5000 }
+    Waiting:
+      type: object
+      additionalProperties: false
+      description: Operations without a result, whatever the period of the dashboard
+      required: [count, abandoned]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Later than normal, still read again at Mangopay (pay-ins after 20 minutes, refunds after 5)
+        abandoned:
+          type: integer
+          minimum: 0
+          description: Not read any more, somebody must look at them (7 days; 23 hours for a refund without an id at Mangopay)
+      example: { count: 1, abandoned: 0 }
+    LedgerComparison:
+      type: object
+      additionalProperties: false
+      description: Integer cents since the beginning, whatever the period of the dashboard
+      required: [currency, credits, debits, gap]
+      properties:
+        currency:
+          type: string
+          enum: [EUR, USD, GBP]
+        credits:
+          type: integer
+          minimum: 0
+        debits:
+          type: integer
+          minimum: 0
+        gap:
+          type: integer
+          description: (successful pay-ins - successful refunds) - (credits - debits). 0 when everything is recorded
+      example: { currency: EUR, credits: 5000, debits: 1000, gap: 0 }
+    Dashboard:
+      type: object
+      additionalProperties: false
+      required: [from, to, totals, payinsWithoutResult, refundsWithoutResult, alerts]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        totals:
+          type: array
+          description: >
+            One item per currency used. Pay-ins by their date of creation and their status now; `refunded` = the SUCCEEDED refunds
+            created in the period
+          items:
+            type: object
+            additionalProperties: false
+            required: [currency, created, succeeded, failed, refunded]
+            properties:
+              currency:
+                type: string
+                enum: [EUR, USD, GBP]
+              created:
+                $ref: '#/components/schemas/Total'
+              succeeded:
+                $ref: '#/components/schemas/Total'
+              failed:
+                $ref: '#/components/schemas/Total'
+              refunded:
+                $ref: '#/components/schemas/Total'
+        failureRate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: failed / (succeeded + failed), all currencies. Absent when no pay-in of the period is finished
+        payinsWithoutResult:
+          $ref: '#/components/schemas/Waiting'
+        refundsWithoutResult:
+          $ref: '#/components/schemas/Waiting'
+        ledger:
+          type: array
+          description: Absent when the ledger does not answer
+          items:
+            $ref: '#/components/schemas/LedgerComparison'
+        alerts:
+          type: array
+          description: >
+            FAILURE_RATE_HIGH: above 10 % with at least 10 finished pay-ins. PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT: a count or
+            an abandoned above 0. LEDGER_GAP: in one currency, a gap larger than what was settled in the last 5 minutes, which the ledger
+            may not have recorded yet: above the pay-ins, or below minus the refunds. LEDGER_UNAVAILABLE: no comparison possible
+          items:
+            type: string
+            enum: [FAILURE_RATE_HIGH, PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT, LEDGER_GAP, LEDGER_UNAVAILABLE]
+      example:
+        from: '2026-12-17T00:00:00.000Z'
+        to: '2026-12-18T00:00:00.000Z'
+        totals:
+          - currency: EUR
+            created: { count: 1, value: 2500 }
+            succeeded: { count: 2, value: 5000 }
+            failed: { count: 1, value: 2500 }
+            refunded: { count: 1, value: 1000 }
+        failureRate: 0.3333
+        payinsWithoutResult: { count: 0, abandoned: 0 }
+        refundsWithoutResult: { count: 0, abandoned: 0 }
+        ledger:
+          - { currency: EUR, credits: 5000, debits: 1000, gap: 0 }
+        alerts: []
     Error:
       type: object
       additionalProperties: false
@@ -497,6 +1383,13 @@ components:
             - IDEMPOTENCY_REQUEST_IN_PROGRESS
             - NOT_FOUND
             - PAYER_NOT_FOUND
+            - UNAUTHENTICATED
+            - INVALID_CREDENTIALS
+            - FORBIDDEN
+            - EMAIL_ALREADY_USED
+            - TOO_MANY_ATTEMPTS
+            - PAYIN_NOT_REFUNDABLE
+            - REFUND_EXCEEDS_PAYIN
             - PROVIDER_UNAVAILABLE
             - PROVIDER_REJECTED
             - PROVIDER_TIMEOUT
@@ -506,4 +1399,4 @@ components:
             - INTERNAL_ERROR
         message:
           type: string
-      example: { code: NOT_FOUND, message: User usr_000000000000 not found }
+      example: { code: NOT_FOUND, message: User not found }

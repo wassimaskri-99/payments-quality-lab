@@ -1,42 +1,63 @@
-import type { Ledger } from '../../domain/ledger.js';
+import { entryFor, type PaymentEventFact } from '../../domain/ledger.js';
+import { EventRefused, type LedgerRepository, type RecordOutcome } from '../ports/ledger-repository.js';
 import type { DeadLetterPublisher, EventValidator, IncomingMessage } from '../ports/ports.js';
+import { checkMessage } from './check-message.js';
 
 export type ProcessOutcome =
-  | { readonly action: 'recorded' }
-  | { readonly action: 'duplicate' }
-  | { readonly action: 'dead-lettered'; readonly reason: string };
+  { readonly action: RecordOutcome } | { readonly action: 'dead-lettered'; readonly reason: string };
 
-/** Use case: one message from payments.events -> ledger, or the dead-letter queue with the reason. */
+/** Counters since the worker started. */
+export interface ProcessingStats {
+  readonly processed: number;
+  readonly duplicates: number;
+  readonly deadLettered: number;
+}
+
+/**
+ * Use case: one message from payments.events -> ledger, or the dead-letter queue with the reason.
+ * Rejects when the ledger is temporarily unavailable: the message must then be read again.
+ */
 export class ProcessPaymentEvent {
+  private counters: ProcessingStats = { processed: 0, duplicates: 0, deadLettered: 0 };
+
   constructor(
-    private readonly ledger: Ledger,
+    private readonly ledger: LedgerRepository,
     private readonly validator: EventValidator,
     private readonly deadLetters: DeadLetterPublisher,
   ) {}
 
-  async execute(message: IncomingMessage): Promise<ProcessOutcome> {
-    const reason = this.rejectionReason(message);
-    if (reason.rejected) {
-      await this.deadLetters.send(message, reason.why);
-      this.ledger.noteDeadLetter();
-      return { action: 'dead-lettered', reason: reason.why };
-    }
-    const outcome = this.ledger.record({ ...reason.event, partition: message.partition, offset: message.offset });
-    return { action: outcome };
+  get stats(): ProcessingStats {
+    return this.counters;
   }
 
-  private rejectionReason(message: IncomingMessage) {
-    let json: unknown;
+  async execute(message: IncomingMessage): Promise<ProcessOutcome> {
+    const checked = checkMessage(message, this.validator);
+    if (!checked.ok) return this.deadLetter(message, checked.reason);
     try {
-      json = JSON.parse(message.value ?? '');
-    } catch {
-      return { rejected: true as const, why: 'invalid JSON' };
+      return await this.record(checked.event, message);
+    } catch (error) {
+      if (error instanceof EventRefused) return this.deadLetter(message, error.message);
+      throw error;
     }
-    const result = this.validator.validate(json);
-    if (!result.ok) return { rejected: true as const, why: result.reason };
-    if (message.key !== result.event.resourceId) {
-      return { rejected: true as const, why: 'message key must equal resourceId' };
-    }
-    return { rejected: false as const, event: result.event };
+  }
+
+  private async record(event: PaymentEventFact, { partition, offset }: IncomingMessage): Promise<ProcessOutcome> {
+    const { eventId, type, resourceId, occurredAt } = event;
+    const action = await this.ledger.record(
+      { eventId, type, resourceId, occurredAt, partition, offset },
+      entryFor(event),
+    );
+    this.count(action === 'duplicate' ? 'duplicates' : 'processed');
+    return { action };
+  }
+
+  private async deadLetter(message: IncomingMessage, reason: string): Promise<ProcessOutcome> {
+    await this.deadLetters.send(message, reason);
+    this.count('deadLettered');
+    return { action: 'dead-lettered', reason };
+  }
+
+  private count(name: keyof ProcessingStats): void {
+    this.counters = { ...this.counters, [name]: this.counters[name] + 1 };
   }
 }

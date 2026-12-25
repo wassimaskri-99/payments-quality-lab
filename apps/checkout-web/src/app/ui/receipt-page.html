@@ -1,0 +1,42 @@
+<h1>Reçu de paiement</h1>
+@let result = receipt.result(); @if (result?.kind === 'failed') {
+<app-failure-notice attempt="receipt" [failure]="result.failure" [busy]="receipt.loading()" (retry)="receipt.retry()" />
+<a routerLink="/espace">Voir mes paiements</a>
+} @else if (!result) {
+<p role="status">Chargement de votre reçu…</p>
+} @else if (result.value) { @let payment = result.value.payment; @let payer = result.value.payer;
+<dl>
+  <div>
+    <dt>Numéro de paiement</dt>
+    <dd>
+      <code>{{ payment.id }}</code>
+    </dd>
+  </div>
+  <div>
+    <dt>Payé le</dt>
+    <dd>{{ payment.updatedAt | date: "d MMMM y 'à' HH:mm" : '' : 'fr' }}</dd>
+  </div>
+  <div>
+    <dt>Payeur</dt>
+    <dd>{{ payer.firstName }} {{ payer.lastName }}</dd>
+    <dd>{{ payer.email }}</dd>
+  </div>
+  <div>
+    <dt>Montant payé</dt>
+    <dd class="amount">{{ payment.amountInCents | money: payment.currency }}</dd>
+  </div>
+  @if (payment.refundedInCents > 0) {
+  <div>
+    <dt>Remboursé depuis</dt>
+    <dd>{{ payment.refundedInCents | money: payment.currency }}</dd>
+  </div>
+  }
+</dl>
+<div class="actions screen-only">
+  <button type="button" (click)="print()">Imprimer</button>
+  <a [routerLink]="['/espace/paiements', payment.id]">Revenir au paiement</a>
+</div>
+} @else {
+<p class="lead">Il n'y a pas de reçu : ce paiement n'a pas abouti, ou sa confirmation n'est pas encore arrivée.</p>
+<a [routerLink]="['/espace/paiements', id()]">Voir le paiement</a>
+}

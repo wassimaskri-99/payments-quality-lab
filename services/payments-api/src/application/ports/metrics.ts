@@ -4,10 +4,13 @@
  * an id, an email or a free text can never become a label (no high cardinality, no personal data).
  */
 export type PayinStatusLabel = 'CREATED' | 'SUCCEEDED' | 'FAILED';
-export type ProviderOperation = 'token' | 'create_payer' | 'create_payin' | 'get_payin';
+export type ProviderOperation =
+  'token' | 'create_payer' | 'create_payin' | 'get_payin' | 'create_refund' | 'get_refund';
 export type HttpRoute =
   '/health' | '/ready' | '/hooks/mangopay' | '/users' | '/users/{id}' | '/payins' | '/payins/{id}' | 'unmatched';
 export type WebhookEventLabel = 'PAYIN_NORMAL_CREATED' | 'PAYIN_NORMAL_SUCCEEDED' | 'PAYIN_NORMAL_FAILED' | 'OTHER';
+
+type NoLabels = Readonly<Record<never, never>>;
 
 export interface MetricLabels {
   readonly payins_total: { readonly status: PayinStatusLabel };
@@ -23,14 +26,21 @@ export interface MetricLabels {
   };
   readonly idempotent_replays_total: { readonly operation: 'create_payer' | 'create_payin' };
   readonly webhooks_deduplicated_total: { readonly event_type: WebhookEventLabel };
+  readonly outbox_pending: NoLabels;
+  readonly outbox_oldest_age_seconds: NoLabels;
+  readonly outbox_published_total: NoLabels;
   readonly reconciliation_gap: { readonly currency: 'EUR' | 'USD' | 'GBP' };
 }
 
 export type MetricName = keyof MetricLabels;
 export type CounterName =
-  'payins_total' | 'provider_attempts_total' | 'idempotent_replays_total' | 'webhooks_deduplicated_total';
+  | 'payins_total'
+  | 'provider_attempts_total'
+  | 'idempotent_replays_total'
+  | 'webhooks_deduplicated_total'
+  | 'outbox_published_total';
 export type HistogramName = 'payin_settlement_seconds' | 'http_request_duration_seconds';
-export type GaugeName = 'reconciliation_gap';
+export type GaugeName = 'reconciliation_gap' | 'outbox_pending' | 'outbox_oldest_age_seconds';
 
 export interface Metrics {
   /** Adds 1 to a counter. */
@@ -54,5 +64,8 @@ export const KPI_CATALOGUE: { readonly [N in MetricName]: CatalogueEntry<N> } = 
   provider_attempts_total: { type: 'counter', labels: ['operation', 'outcome'] },
   idempotent_replays_total: { type: 'counter', labels: ['operation'] },
   webhooks_deduplicated_total: { type: 'counter', labels: ['event_type'] },
+  outbox_pending: { type: 'gauge', labels: [] },
+  outbox_oldest_age_seconds: { type: 'gauge', labels: [] },
+  outbox_published_total: { type: 'counter', labels: [] },
   reconciliation_gap: { type: 'gauge', labels: ['currency'] },
 };
