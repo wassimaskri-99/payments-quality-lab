@@ -7,6 +7,9 @@ import type { Password } from '../../domain/account/value-objects.js';
 export interface PasswordHasher {
   /** Another hash at each call. */
   hash(password: Password): Promise<string>;
-  /** `hash` undefined = nobody to compare with: the same work, then false, so that the time tells nothing. */
-  verify(password: Password, hash: string | undefined): Promise<boolean>;
+  /**
+   * `hash` undefined = nobody to compare with: the same work, then false, so that the time tells nothing. `onTurn` runs just
+   * before the work, never for a call that is refused; when it fails, nothing is compared and its error is the answer.
+   */
+  verify(password: Password, hash: string | undefined, onTurn: () => Promise<void>): Promise<boolean>;
 }

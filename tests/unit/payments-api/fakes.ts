@@ -211,8 +211,9 @@ export class FakePasswordHasher implements PasswordHasher {
     return Promise.resolve(`hashed(${password})`);
   }
 
-  async verify(password: Password, hash: string | undefined): Promise<boolean> {
+  async verify(password: Password, hash: string | undefined, onTurn: () => Promise<void>): Promise<boolean> {
     if (this.failWith) throw this.failWith;
+    await onTurn();
     this.verified++;
     await this.onVerify?.();
     return hash === `hashed(${password})`;

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { ApplicationError } from '@payments-api/application/application-error';
+import { ComparePassword } from '@payments-api/application/use-cases/compare-password';
 import { CreateAccount } from '@payments-api/application/use-cases/create-account';
 import { LoginEmail } from '@payments-api/domain/account/value-objects';
 import { registerPayer } from '@payments-api/domain/payer/payer';
@@ -25,10 +26,11 @@ const command = { ...input, idempotencyKey: KEY as string | undefined };
 function setUp(adminsStored = true) {
   const provider = new FakeProvider();
   const hasher = new FakePasswordHasher();
-  const { payers, accounts, unitOfWork } = inMemoryStores();
+  const { payers, accounts, attempts, unitOfWork } = inMemoryStores();
   const createAccount = new CreateAccount({
     provider,
     hasher,
+    comparePassword: new ComparePassword({ attempts, hasher, clock: fixedClock() }),
     accounts,
     unitOfWork,
     idempotency: inMemoryIdempotency(),
@@ -116,6 +118,27 @@ test.describe('CreateAccount use case (unit, fake provider and hasher)', () => {
     await expect(reused).rejects.toThrow('This Idempotency-Key was already used with a different body');
     expect(await codeOf(reused)).toBe('IDEMPOTENCY_KEY_REUSED');
     expect(await accountOf('ada@example.com')).toMatchObject({ passwordHash: `hashed(${PASSWORD})` });
+  });
+
+  test('same key, 10 other passwords: then 429 even with the right one, and nothing is compared any more', async () => {
+    const { hasher, signUp } = setUp();
+    await signUp();
+    for (let i = 0; i < 10; i++) {
+      expect(await codeOf(signUp({ password: `another sentence ${i}` }))).toBe('IDEMPOTENCY_KEY_REUSED');
+    }
+    await expect(signUp()).rejects.toMatchObject({ code: 'TOO_MANY_ATTEMPTS', details: { retryAfterSeconds: 900 } });
+    expect(hasher.verified).toBe(10);
+  });
+
+  test('a replay with the right password forgets the attempts on this e-mail', async () => {
+    const { signUp } = setUp();
+    await signUp();
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 9; i++) {
+        expect(await codeOf(signUp({ password: 'another sentence' }))).toBe('IDEMPOTENCY_KEY_REUSED');
+      }
+      expect((await signUp()).replayed).toBe(true);
+    }
   });
 
   test('same key and another password at the same time: one account, the other call is refused', async () => {

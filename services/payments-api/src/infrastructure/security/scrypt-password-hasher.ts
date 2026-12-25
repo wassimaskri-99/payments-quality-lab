@@ -33,10 +33,13 @@ export class ScryptPasswordHasher implements PasswordHasher {
     return [PREFIX, salt.toString('base64url'), key.toString('base64url')].join(':');
   }
 
-  async verify(password: Password, hash: string = NOBODY): Promise<boolean> {
+  async verify(password: Password, hash: string = NOBODY, onTurn?: () => Promise<void>): Promise<boolean> {
     if (!isPasswordHash(hash)) throw new Error('Stored password hash is unreadable');
     const [salt = '', expected = ''] = hash.split(':').slice(-2);
-    const key = await this.queue.run(() => derive(password, Buffer.from(salt, 'base64url')));
+    const key = await this.queue.run(async () => {
+      await onTurn?.();
+      return derive(password, Buffer.from(salt, 'base64url'));
+    });
     return timingSafeEqual(key, Buffer.from(expected, 'base64url'));
   }
 }

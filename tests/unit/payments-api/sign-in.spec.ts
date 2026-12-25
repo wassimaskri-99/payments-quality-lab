@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { ApplicationError } from '@payments-api/application/application-error';
+import { ComparePassword } from '@payments-api/application/use-cases/compare-password';
 import { OpenSession } from '@payments-api/application/use-cases/open-session';
 import { ReadSession } from '@payments-api/application/use-cases/read-session';
 import { SignIn } from '@payments-api/application/use-cases/sign-in';
@@ -31,7 +32,8 @@ async function setUp() {
   let tokens = 0;
   const newToken = () => `token-${++tokens}`;
   const openSession = new OpenSession({ sessions, clock, newToken, ttlMs: 480 * MINUTE });
-  const signIn = new SignIn({ accounts, attempts, hasher, openSession, clock, adminsUpToDate });
+  const comparePassword = new ComparePassword({ attempts, hasher, clock });
+  const signIn = new SignIn({ accounts, comparePassword, openSession, adminsUpToDate });
   const readSession = new ReadSession({ sessions, clock, adminsUpToDate });
   const signOut = new SignOut(sessions);
   const syncAdmins = new SyncAdmins({ unitOfWork, clock, ids: sequentialIds() });
@@ -141,10 +143,21 @@ test.describe('SignIn use case (unit, fake hasher)', () => {
     }
   });
 
-  test('the queue of scrypt is full: TOO_MANY_ATTEMPTS, no session', async () => {
-    const { hasher, login } = await setUp();
-    hasher.failWith = new ApplicationError('TOO_MANY_ATTEMPTS', 'busy', { retryAfterSeconds: 2 });
-    expect(await failureOf(login())).toMatchObject({ code: 'TOO_MANY_ATTEMPTS' });
+  test('the queue of scrypt is full: TOO_MANY_ATTEMPTS, no session, and nothing is counted', async () => {
+    const { hasher, login, attempts } = await setUp();
+    const counted: string[] = [];
+    const count = attempts.count.bind(attempts);
+    attempts.count = (emailHash, ...rest) => {
+      counted.push(emailHash);
+      return count(emailHash, ...rest);
+    };
+    const busy = { code: 'TOO_MANY_ATTEMPTS', message: 'busy', details: { retryAfterSeconds: 2 } };
+    hasher.failWith = new ApplicationError('TOO_MANY_ATTEMPTS', busy.message, busy.details);
+    for (let i = 0; i < 12; i++) expect(await failureOf(login())).toEqual(busy);
+    expect(counted).toEqual([]);
+    hasher.failWith = undefined;
+    expect((await login()).session.role).toBe('user');
+    expect(counted).toHaveLength(1);
   });
 
   test('the storage fails while the account is read: told as such, not as a wrong password', async () => {

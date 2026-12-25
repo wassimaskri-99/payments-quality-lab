@@ -27,8 +27,10 @@ the personal data of everybody. No e-mail is sent by this project, so an address
 - **CSRF.** No `GET` changes anything, except the webhook, which ignores sessions. A `POST` or `DELETE` whose `Sec-Fetch-Site` is present and neither `same-origin`
   nor `none` gets `403`, login included. With `SameSite=Lax`, JSON bodies only and no CORS, no token is needed.
 - **Brute force.** `login_attempts`, one row per SHA-256 of the e-mail, known or not: 10 attempts per 15 minutes, then `429` +
-  `Retry-After`, even with the right password. Counted in one atomic statement **before** the hash, so it holds for
-  simultaneous calls and several instances; deleted by a success.
+  `Retry-After`, even with the right password. The replay of `POST /accounts` compares a password too: same count. Counted in
+  one atomic statement when the call has its turn, just **before** the hash, so it holds for simultaneous calls and several
+  instances. A call refused because 20 are waiting is not counted and writes no row: an overload locks nobody, and the table
+  grows at the pace of scrypt only. Deleted by a success; the rows that are over are purged with the keys.
 - **Admins come from the environment only**: `ADMIN_ACCOUNTS=email=hash,email=hash`, hashes made by `npm run password:hash` (reads
   stdin). At start-up the listed admins are created or updated; an admin no longer listed is disabled; a disabled admin or
   a changed hash loses its sessions. Empty = no admin and a warning, never a default one. An address that already is a user

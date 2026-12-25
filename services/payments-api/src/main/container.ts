@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CatchUpPayin } from '../application/use-cases/catch-up-payin.js';
+import { ComparePassword } from '../application/use-cases/compare-password.js';
 import { CreateAccount } from '../application/use-cases/create-account.js';
 import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { CreatePayin } from '../application/use-cases/create-payin.js';
@@ -70,15 +71,16 @@ function buildAccounts(cfg: AppConfig, storage: Storage, { provider, alerts }: A
   const { sessionTtlMs: ttlMs } = cfg.accounts;
   const openSession = new OpenSession({ sessions, clock: systemClock, newToken: randomToken, ttlMs });
   const hasher = new ScryptPasswordHasher();
+  const comparePassword = new ComparePassword({ attempts, hasher, clock: systemClock });
   const idempotency = idempotencyFor(payerResponseCodec, storage, cfg);
   return {
     adminsUpToDate,
     openSession,
     createAccount: new CreateAccount({
-      ...{ provider, hasher, accounts, unitOfWork, idempotency, adminsUpToDate },
+      ...{ provider, hasher, comparePassword, accounts, unitOfWork, idempotency, adminsUpToDate },
       ...system,
     }),
-    signIn: new SignIn({ accounts, attempts, hasher, openSession, clock: systemClock, adminsUpToDate }),
+    signIn: new SignIn({ accounts, comparePassword, openSession, adminsUpToDate }),
     readSession: new ReadSession({ sessions, clock: systemClock, adminsUpToDate }),
     signOut: new SignOut(sessions),
   };

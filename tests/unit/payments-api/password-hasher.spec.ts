@@ -30,6 +30,23 @@ test.describe('ScryptPasswordHasher (unit, real scrypt)', () => {
     expect(new Set(await Promise.all(waiting))).toEqual(new Set([false]));
   });
 
+  test('what runs at the turn of a call: before its scrypt, never for a refused call, and its failure is the answer', async () => {
+    const hasher = new ScryptPasswordHasher();
+    const turns: number[] = [];
+    const verify = (i: number) => hasher.verify(PASSWORD, undefined, async () => void turns.push(i));
+    const accepted = Array.from({ length: 22 }, (_, i) => verify(i));
+    await expect(verify(22)).rejects.toMatchObject({ code: 'TOO_MANY_ATTEMPTS' });
+    expect(turns).toEqual([0, 1]); // the others wait
+    await Promise.all(accepted);
+    expect(turns).toEqual(Array.from({ length: 22 }, (_, i) => i));
+    const refused = Array.from({ length: 5 }, () =>
+      hasher.verify(PASSWORD, undefined, () => Promise.reject(new Error('not allowed'))),
+    );
+    for (const { status } of await Promise.allSettled(refused)) expect(status).toBe('rejected');
+    await expect(refused[0]).rejects.toThrow('not allowed');
+    expect(await verify(23)).toBe(false); // their places are free again
+  });
+
   test('a stored hash that is not one is our fault: an error that does not repeat it', async () => {
     const reading = new ScryptPasswordHasher().verify(PASSWORD, 'plain-text-password');
     await expect(reading).rejects.toThrow(/^Stored password hash is unreadable$/);

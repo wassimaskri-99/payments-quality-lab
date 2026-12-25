@@ -12,12 +12,14 @@ import type { PasswordHasher } from '../ports/password-hasher.js';
 import type { PaymentProvider } from '../ports/payment-provider.js';
 import type { Clock, IdGenerator } from '../ports/system.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
+import type { ComparePassword } from './compare-password.js';
 import { keyReused, oncePerKey, requireKey } from './once-per-key.js';
 import { fromProvider } from './provider-call.js';
 
 export interface CreateAccountDeps {
   readonly provider: PaymentProvider;
-  readonly hasher: PasswordHasher;
+  readonly hasher: Pick<PasswordHasher, 'hash'>;
+  readonly comparePassword: Pick<ComparePassword, 'execute' | 'forgetAttempts'>;
   readonly accounts: Pick<AccountRepository, 'findByEmail'>;
   readonly unitOfWork: UnitOfWork;
   readonly idempotency: IdempotencyStore<Payer>;
@@ -77,8 +79,12 @@ export class CreateAccount {
     });
   }
 
+  /** A guess like a sign-in: it counts as one. */
   private async isTheirPassword({ email, password }: Credentials): Promise<boolean> {
-    const account = await this.deps.accounts.findByEmail(email);
-    return account !== undefined && this.deps.hasher.verify(password, account.passwordHash);
+    const { accounts, comparePassword } = this.deps;
+    const account = await accounts.findByEmail(email);
+    if (!account || !(await comparePassword.execute(email, password, account.passwordHash))) return false;
+    await comparePassword.forgetAttempts(email);
+    return true;
   }
 }

@@ -92,6 +92,18 @@ test.describe('Sessions and admins (persistence)', () => {
     expect((await signIn(second, email)).statusCode).toBe(429);
   });
 
+  test('40 e-mails at once: one row for each compared password, none for a refused call', async ({ freshDatabase }) => {
+    const app = await start();
+    const answers = await Promise.all(
+      Array.from({ length: 40 }, () => signIn(app, `${randomUUID()}@example.com`, 'a guess')),
+    );
+    const compared = answers.filter(res => res.statusCode === 401).length;
+    expect(answers.filter(res => res.statusCode === 429)).toHaveLength(40 - compared);
+    expect(compared).toBeLessThan(40);
+    const rows = await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.login_attempts');
+    expect(rows).toEqual([{ n: compared }]);
+  });
+
   test('an expired session: 401, and the running API purges it, and the old attempts', async ({ freshDatabase }) => {
     const db = adminSettings(freshDatabase);
     const app = await start();
