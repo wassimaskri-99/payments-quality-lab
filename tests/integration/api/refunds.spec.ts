@@ -4,7 +4,7 @@ import { newKey } from '@support/keys';
 import { newPaidPayin, refund } from '@support/payins';
 import { asAdmin } from '@support/sessions';
 
-test.describe('POST /admin/payins/{id}/refunds — contract checks', () => {
+test.describe('POST /admin/payins/{id}/refunds — contract checks', { tag: '@test-session' }, () => {
   test('a part, then the rest: the pay-in shows what was given back, to its payer too', async ({ request }) => {
     const { payin, owner } = await newPaidPayin(request);
     const { headers, accountId } = await asAdmin(request);

@@ -44,7 +44,7 @@ test.describe('X-Request-Id correlation', () => {
     expect(res.headers()['x-request-id']).toBe(id);
   });
 
-  test('returns the id on a 404 for an unknown payer', async ({ request }) => {
+  test('returns the id on a 404 for an unknown payer', { tag: '@test-session' }, async ({ request }) => {
     const id = randomUUID();
     const { headers } = await asAdmin(request);
     const res = await request.get('/users/usr_000000000000', { headers: { ...headers, 'X-Request-Id': id } });

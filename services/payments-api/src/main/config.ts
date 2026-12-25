@@ -20,6 +20,8 @@ export interface AppConfig {
   /** Stop: time left to the running requests, then their connections are cut. */
   readonly shutdownRequestsTimeoutMs: number;
   readonly testHooks: boolean;
+  /** Sessions without a password for the tests, also of an admin: never on an environment that others can reach. */
+  readonly testSessions: boolean;
   readonly provider: ProviderConfig;
   /** undefined = a payer may be sent back to any site */
   readonly returnOrigins: readonly ReturnOrigin[] | undefined;
@@ -131,6 +133,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     logging: env['LOG'] !== 'off',
     shutdownRequestsTimeoutMs: int(env, 'SHUTDOWN_REQUESTS_TIMEOUT_MS', 80_000, 100, 600_000),
     testHooks: env['TEST_HOOKS'] === '1',
+    testSessions: env['TEST_HOOKS'] === '1' && env['TEST_SESSIONS'] === '1',
     provider,
     returnOrigins: returnOrigins(env),
     kafka,

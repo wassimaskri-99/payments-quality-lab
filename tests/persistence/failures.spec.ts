@@ -36,7 +36,8 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
         DB_QUERY_TIMEOUT_MS: '300',
         MANGOPAY_BASE_URL: WIREMOCK,
         IDEMPOTENCY_WAIT_MS: '0',
-        TEST_HOOKS: '1', // for the session
+        TEST_HOOKS: '1',
+        TEST_SESSIONS: '1', // for the session
       }),
       { write: line => void logs.push(line) },
     );

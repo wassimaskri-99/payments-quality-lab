@@ -112,5 +112,6 @@ function registerRoutes(app: FastifyInstance, c: Container, cfg: AppConfig): voi
   if (!cfg.testHooks) return;
   const { accounts, unitOfWork, pendingEvents } = c.storage;
   testHookRoutes(app, { payers: c.payers, unitOfWork, publisher: c.publisher, pendingEvents });
+  if (!cfg.testSessions) return;
   testSessionRoutes(app, { accounts, unitOfWork, openSession: c.openSession, cookie });
 }

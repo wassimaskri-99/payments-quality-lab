@@ -26,7 +26,7 @@ mkdir "$work/backups"
 for name in POSTGRES PAYMENTS_MIGRATOR PAYMENTS_APP LEDGER_MIGRATOR LEDGER_APP; do
   echo "${name}_PASSWORD=$(openssl rand -hex 24)"
 done >"$work/env"
-export TEST_HOOKS=1 # Postman and Karate cut the event bus of the API
+export TEST_HOOKS=1 TEST_SESSIONS=1 # Postman and Karate cut the event bus of the API; Karate needs an admin
 export PERSISTENCE=postgres API_KAFKA_BROKERS=redpanda:29092 POSTGRES_PORT=${POSTGRES_PORT:-55432}
 export BACKUP_DIR=$work/backups BACKUP_UID=$(id -u) BACKUP_GID=$(id -g)
 dc() { docker compose -p "$project" --env-file "$work/env" "${files[@]}" --profile kafka --profile db "$@"; }

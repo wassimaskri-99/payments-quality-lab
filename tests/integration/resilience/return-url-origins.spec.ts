@@ -18,7 +18,8 @@ test.describe('POST /payins with RETURN_URL_ORIGINS', () => {
       loadConfig({
         PERSISTENCE: 'memory',
         LOG: 'off',
-        TEST_HOOKS: '1', // for the session
+        TEST_HOOKS: '1',
+        TEST_SESSIONS: '1', // for the session
         MANGOPAY_BASE_URL: WIREMOCK,
         RETURN_URL_ORIGINS: 'http://localhost:5173,https://shop.example.com',
       }),

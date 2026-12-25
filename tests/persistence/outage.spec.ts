@@ -37,7 +37,8 @@ test.describe('Database outage (persistence)', () => {
         MANGOPAY_BASE_URL: WIREMOCK,
         PROVIDER_TIMEOUT_MS: '2000',
         IDEMPOTENCY_WAIT_MS: '0',
-        TEST_HOOKS: '1', // for the session
+        TEST_HOOKS: '1',
+        TEST_SESSIONS: '1', // for the session
       }),
       { write: line => void logs.push(line) },
     );

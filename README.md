@@ -84,6 +84,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `LOG` | payments-api | on | `off` disables the JSON logs |
 | `SHUTDOWN_REQUESTS_TIMEOUT_MS` | payments-api | `80000` (100–600000) | On SIGTERM, time left to the running requests; then their connections are cut and the storage and Kafka are closed. Longer than the slowest request (77 s); with the 30 s of the relay, shorter than `stop_grace_period` (120 s) |
 | `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch). Never in preprod/prod |
+| `TEST_SESSIONS` | payments-api | `0` | `1`, with `TEST_HOOKS=1`: `POST /__test/sessions` gives anybody a session, of an admin too. Set only by the local and CI runs, never in a deployed environment, `test` included |
 | `PROVIDER_MODE` | payments-api | `mock` | `mock` (Prism) or `sandbox` (real Mangopay sandbox, needs the keys) |
 | `MANGOPAY_BASE_URL` | payments-api | mock: `http://127.0.0.1:4010` | Mangopay base URL |
 | `MANGOPAY_CLIENT_ID` / `MANGOPAY_API_KEY` | payments-api | mock values | **Secrets**, required in sandbox mode |
@@ -197,7 +198,9 @@ the webhook stay open. `GET /payins` lists the pay-ins of the person; `GET /admi
 ledger and alerts. `POST /admin/payins/{id}/refunds` gives money back
 ([ADR 0015](docs/adr/0015-refunds.md)): stored before Mangopay is asked, never above the pay-in, and `CREATED` as long as the result
 is unknown. Pages follow each other with `nextCursor`; an unknown query parameter is refused. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
-sessions with `tests/support/sessions.ts`, without a password (`POST /__test/sessions`, only with `TEST_HOOKS=1`).
+sessions with `tests/support/sessions.ts`, without a password (`POST /__test/sessions`, only with
+`TEST_HOOKS=1` and `TEST_SESSIONS=1`). No deployed environment has it: with `TARGET_URL`, users sign up and sign in like anybody, and
+the tests tagged `@test-session` (an admin, a payer of `POST /users`) are not run.
 
 ```bash
 read -rs P && printf %s "$P" | npm run -s password:hash; unset P   # the hash of a password, typed without echo
@@ -230,7 +233,7 @@ npm run test:front   # unit tests, then a browser on the real chain (once: npx p
 npm run test:karate                 # API + Prism mock (PERSISTENCE=postgres for a real database)
 npm run test:karate:resilience      # + WireMock fault injection
 npm run test:karate:kafka           # + ledger-worker on a broker (KAFKA_BROKERS, default localhost:9092)
-mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # an API already running (+ -Dpersistence=memory|postgres with TEST_HOOKS=1)
+mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # an API already running (+ -Dpersistence=memory|postgres with TEST_HOOKS=1 TEST_SESSIONS=1)
 open tests/karate/target/karate-reports/karate-summary.html
 ```
 

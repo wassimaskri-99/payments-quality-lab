@@ -87,59 +87,65 @@ test.describe('Who can use what', () => {
   }
 
   for (const { route, call, expected } of ROUTES) {
-    test(`${route}: ${WHO.map(who => `${who} ${expected[who][0]}`).join(', ')}`, async ({
-      request,
-      playwright,
-      baseURL,
-    }) => {
-      const nobody = await asNobody(playwright, baseURL);
-      const { ids, headers } = await people(request);
-      for (const who of WHO) {
-        const res = await call(who === 'nobody' ? nobody : request, ids, headers[who]);
-        const [status, code] = expected[who];
-        const body = (await res.json()) as { code?: string };
-        expect.soft([res.status(), body.code], who).toEqual([status, code]);
-        if (code) expect.soft(validateAgainst('Error', body)).toEqual([]);
-      }
-      await nobody.dispose();
-    });
+    test(
+      `${route}: ${WHO.map(who => `${who} ${expected[who][0]}`).join(', ')}`,
+      { tag: '@test-session' },
+      async ({ request, playwright, baseURL }) => {
+        const nobody = await asNobody(playwright, baseURL);
+        const { ids, headers } = await people(request);
+        for (const who of WHO) {
+          const res = await call(who === 'nobody' ? nobody : request, ids, headers[who]);
+          const [status, code] = expected[who];
+          const body = (await res.json()) as { code?: string };
+          expect.soft([res.status(), body.code], who).toEqual([status, code]);
+          if (code) expect.soft(validateAgainst('Error', body)).toEqual([]);
+        }
+        await nobody.dispose();
+      },
+    );
   }
 
-  test('what belongs to somebody else answers like what does not exist, byte for byte', async ({ request }) => {
-    const { ids, headers } = await people(request);
-    const as = headers['other user'];
-    const seen = async (res: APIResponse) => {
-      const headers = Object.entries(res.headers()).filter(([name]) => !['x-request-id', 'date'].includes(name));
-      return [res.status(), headers, await res.text()];
-    };
-    const [payin, noPayin] = [`/payins/${ids.payinId}`, '/payins/pay_000000000000'];
-    expect(await seen(await request.get(payin, { headers: as }))).toEqual(
-      await seen(await request.get(noPayin, { headers: as })),
-    );
-    const [payer, noPayer] = [`/users/${ids.payerId}`, '/users/usr_000000000000'];
-    expect(await seen(await request.get(payer, { headers: as }))).toEqual(
-      await seen(await request.get(noPayer, { headers: as })),
-    );
-    // the refused payerId is repeated: the one that was sent, known or not
-    const refused = async (payerId: string) =>
-      JSON.stringify(await seen(await pay(request, aPayment(payerId), as))).replaceAll(payerId, 'ID');
-    expect(await refused(ids.payerId)).toBe(await refused('usr_000000000000'));
-  });
+  test(
+    'what belongs to somebody else answers like what does not exist, byte for byte',
+    { tag: '@test-session' },
+    async ({ request }) => {
+      const { ids, headers } = await people(request);
+      const as = headers['other user'];
+      const seen = async (res: APIResponse) => {
+        const headers = Object.entries(res.headers()).filter(([name]) => !['x-request-id', 'date'].includes(name));
+        return [res.status(), headers, await res.text()];
+      };
+      const [payin, noPayin] = [`/payins/${ids.payinId}`, '/payins/pay_000000000000'];
+      expect(await seen(await request.get(payin, { headers: as }))).toEqual(
+        await seen(await request.get(noPayin, { headers: as })),
+      );
+      const [payer, noPayer] = [`/users/${ids.payerId}`, '/users/usr_000000000000'];
+      expect(await seen(await request.get(payer, { headers: as }))).toEqual(
+        await seen(await request.get(noPayer, { headers: as })),
+      );
+      // the refused payerId is repeated: the one that was sent, known or not
+      const refused = async (payerId: string) =>
+        JSON.stringify(await seen(await pay(request, aPayment(payerId), as))).replaceAll(payerId, 'ID');
+      expect(await refused(ids.payerId)).toBe(await refused('usr_000000000000'));
+    },
+  );
 
-  test('the Idempotency-Key and the body of somebody else: 422 PAYER_NOT_FOUND, never their payment', async ({
-    request,
-  }) => {
-    const [owner, other] = [await asNewUser(request), await asNewUser(request)];
-    const [payment, key] = [aPayment(owner.payerId), newKey()];
-    const { id } = await (await pay(request, payment, { ...owner.headers, 'Idempotency-Key': key })).json();
-    for (const { headers } of [other, await asAdmin(request)]) {
-      const stolen = await pay(request, payment, { ...headers, 'Idempotency-Key': key });
-      expect([stolen.status(), (await stolen.json()).code]).toEqual([422, 'PAYER_NOT_FOUND']);
-      expect(await stolen.text()).not.toContain(id);
-    }
-    const replay = await pay(request, payment, { ...owner.headers, 'Idempotency-Key': key });
-    expect([replay.status(), (await replay.json()).id]).toEqual([201, id]);
-  });
+  test(
+    'the Idempotency-Key and the body of somebody else: 422 PAYER_NOT_FOUND, never their payment',
+    { tag: '@test-session' },
+    async ({ request }) => {
+      const [owner, other] = [await asNewUser(request), await asNewUser(request)];
+      const [payment, key] = [aPayment(owner.payerId), newKey()];
+      const { id } = await (await pay(request, payment, { ...owner.headers, 'Idempotency-Key': key })).json();
+      for (const { headers } of [other, await asAdmin(request)]) {
+        const stolen = await pay(request, payment, { ...headers, 'Idempotency-Key': key });
+        expect([stolen.status(), (await stolen.json()).code]).toEqual([422, 'PAYER_NOT_FOUND']);
+        expect(await stolen.text()).not.toContain(id);
+      }
+      const replay = await pay(request, payment, { ...owner.headers, 'Idempotency-Key': key });
+      expect([replay.status(), (await replay.json()).id]).toEqual([201, id]);
+    },
+  );
 
   test('without a session, a body that is not valid is not even read: 401', async ({ request }) => {
     const res = await request.post('/payins', { data: { amount: 'everything' } });

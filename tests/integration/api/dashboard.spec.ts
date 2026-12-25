@@ -9,7 +9,7 @@ interface Totals {
   readonly refunded: { readonly count: number; readonly value: number };
 }
 
-test.describe('GET /admin/dashboard — contract checks', () => {
+test.describe('GET /admin/dashboard — contract checks', { tag: '@test-session' }, () => {
   test('a paid pay-in and its refund are in the last 24 hours', async ({ request }) => {
     const { headers } = await asAdmin(request);
     const read = async () => {

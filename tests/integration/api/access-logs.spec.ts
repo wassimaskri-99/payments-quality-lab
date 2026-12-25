@@ -14,6 +14,7 @@ async function started(answers: ScriptedAnswer[]) {
   const mangopay = await startScriptedMangopay(answers);
   const { app, lines } = appWithCapturedLogs({
     TEST_HOOKS: '1',
+    TEST_SESSIONS: '1',
     MANGOPAY_BASE_URL: mangopay.url,
     PROVIDER_MAX_ATTEMPTS: '1',
   });

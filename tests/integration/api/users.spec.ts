@@ -15,7 +15,7 @@ test.describe('Users API — contract checks', () => {
     expect(validateAgainst('Health', await res.json())).toEqual([]);
   });
 
-  test('POST /users creates a user that matches the User schema', async ({ request }) => {
+  test('POST /users creates a user that matches the User schema', { tag: '@test-session' }, async ({ request }) => {
     const res = await request.post('/users', {
       headers: { 'Idempotency-Key': newKey() },
       data: { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' },
@@ -58,7 +58,7 @@ test.describe('Users API — contract checks', () => {
     expect([res.status(), (await res.json()).code]).toEqual([400, 'VALIDATION_ERROR']);
   });
 
-  test('GET unknown user returns 404 Error', async ({ request }) => {
+  test('GET unknown user returns 404 Error', { tag: '@test-session' }, async ({ request }) => {
     const res = await request.get('/users/usr_000000000000', await asAdmin(request));
     expect(res.status()).toBe(404);
     expect(validateAgainst('Error', await res.json())).toEqual([]);

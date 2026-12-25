@@ -89,7 +89,7 @@ test.describe('What a request leaves in the logs (unit, real app, captured logs)
   const HOOK = '/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&Date=1765980000&RessourceId=';
   const PAYIN = 'payin_m_01JMOCK0000000000000000001';
   const logsOf = async (url: string) => {
-    const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1' });
+    const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1', TEST_SESSIONS: '1' });
     const headers = await signedInOn(app, { role: 'admin' });
     lines.length = 0;
     const res = await app.inject({ method: 'GET', url, headers, remoteAddress: '203.0.113.7' });

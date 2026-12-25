@@ -61,7 +61,7 @@ case "$mode" in
     options+=(-Dtags=@kafka "-DledgerUrl=http://127.0.0.1:$worker" -DreportDir=target/karate-reports-kafka) ;;
   default) unset KAFKA_BROKERS ;;
 esac
-start api "http-get://127.0.0.1:$api/health" env PORT="$api" LOG=off TEST_HOOKS=1 MANGOPAY_BASE_URL="$provider" \
+start api "http-get://127.0.0.1:$api/health" env PORT="$api" LOG=off TEST_HOOKS=1 TEST_SESSIONS=1 MANGOPAY_BASE_URL="$provider" \
   PROVIDER_TIMEOUT_MS=800 PROVIDER_MAX_ATTEMPTS=3 PROVIDER_BACKOFF_MS=50 DB_PORT="$postgres" \
   DB_PASSWORD="${PAYMENTS_APP_PASSWORD:-}" node --import tsx services/payments-api/src/main/server.ts
 

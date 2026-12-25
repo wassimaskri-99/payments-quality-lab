@@ -12,6 +12,9 @@ const mode = process.env.PROVIDER_MODE ?? 'mock';
 const kafka = process.env.KAFKA_BROKERS; // set -> real Kafka (Redpanda) + ledger-worker
 // TARGET_URL set -> test an environment that is already running (test / preprod / prod): start nothing
 const target = process.env.TARGET_URL;
+// A deployed environment gives no session without a password: the tests that need one (an admin, a payer of POST /users) carry
+// @test-session and are not for it. TEST_SESSIONS=1 with TARGET_URL: this one was started with it.
+const withoutTestSessions = target !== undefined && process.env.TEST_SESSIONS !== '1';
 // Pact sends usage statistics to its authors unless told otherwise: the tests talk to nobody outside
 process.env.PACT_DO_NOT_TRACK ??= 'true';
 // SIGTERM instead of the default SIGKILL: our servers exit cleanly, so c8 can collect their coverage.
@@ -36,6 +39,7 @@ const storageEnv = (passwordVariable: string): Record<string, string> =>
 // mock mode: tests -> payments-api -> WireMock (fault injection, :4020+offset) -> Prism (Mangopay mock, :4010+offset)
 export default defineConfig({
   testDir: 'tests',
+  ...(withoutTestSessions ? { grepInvert: /@test-session/ } : {}),
   globalSetup: './tests/support/global-setup.ts',
   globalTeardown: './tests/support/global-teardown.ts',
   workers: 1, // tests share the WireMock instance (stubs + request journal)
@@ -112,6 +116,7 @@ export default defineConfig({
             PROVIDER_MAX_ATTEMPTS: '3',
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
+            TEST_SESSIONS: '1',
             ...storageEnv('PAYMENTS_APP_PASSWORD'),
             ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames, LEDGER_URL: `http://127.0.0.1:${LANE.worker}` } : {}),
           },

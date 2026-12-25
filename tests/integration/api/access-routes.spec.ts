@@ -66,22 +66,22 @@ test.describe('Every operation of the contract, attacked', () => {
   });
 
   for (const operation of SECURED) {
-    test(`${operation.name}: 401 without a session, with a guessed one and with one that was closed`, async ({
-      request,
-      playwright,
-      baseURL,
-    }) => {
-      const ids = idsOf(await newPayin(request));
-      const closed = await asAdmin(request); // the one that could do the most
-      expect((await request.delete('/session', { headers: closed.headers })).status()).toBe(204);
-      const guessed = `session=${randomBytes(32).toString('base64url')}`;
-      const nobody = await asNobody(playwright, baseURL);
-      const callers: readonly Record<string, string>[] = [{}, { Cookie: guessed }, closed.headers];
-      for (const headers of callers) {
-        expect.soft(await codeOf(await call(nobody, operation, ids, headers))).toEqual([401, 'UNAUTHENTICATED']);
-      }
-      await nobody.dispose();
-    });
+    test(
+      `${operation.name}: 401 without a session, with a guessed one and with one that was closed`,
+      { tag: '@test-session' },
+      async ({ request, playwright, baseURL }) => {
+        const ids = idsOf(await newPayin(request));
+        const closed = await asAdmin(request); // the one that could do the most
+        expect((await request.delete('/session', { headers: closed.headers })).status()).toBe(204);
+        const guessed = `session=${randomBytes(32).toString('base64url')}`;
+        const nobody = await asNobody(playwright, baseURL);
+        const callers: readonly Record<string, string>[] = [{}, { Cookie: guessed }, closed.headers];
+        for (const headers of callers) {
+          expect.soft(await codeOf(await call(nobody, operation, ids, headers))).toEqual([401, 'UNAUTHENTICATED']);
+        }
+        await nobody.dispose();
+      },
+    );
   }
 
   for (const operation of ADMIN) {
@@ -95,19 +95,21 @@ test.describe('Every operation of the contract, attacked', () => {
   }
 
   for (const operation of WRITES) {
-    test(`${operation.name}: 403 when the page of another site sends it with the cookie of its visitor`, async ({
-      request,
-    }) => {
-      const mine = await newPayin(request);
-      const admin = await asAdmin(request);
-      for (const site of ['cross-site', 'same-site', 'Same-Origin', 'same-origin, cross-site']) {
-        for (const { headers } of [mine.owner, admin]) {
-          const res = await call(request, operation, idsOf(mine), { ...headers, 'Sec-Fetch-Site': site });
-          expect.soft(await codeOf(res), site).toEqual([403, 'FORBIDDEN']);
+    test(
+      `${operation.name}: 403 when the page of another site sends it with the cookie of its visitor`,
+      { tag: '@test-session' },
+      async ({ request }) => {
+        const mine = await newPayin(request);
+        const admin = await asAdmin(request);
+        for (const site of ['cross-site', 'same-site', 'Same-Origin', 'same-origin, cross-site']) {
+          for (const { headers } of [mine.owner, admin]) {
+            const res = await call(request, operation, idsOf(mine), { ...headers, 'Sec-Fetch-Site': site });
+            expect.soft(await codeOf(res), site).toEqual([403, 'FORBIDDEN']);
+          }
         }
-      }
-      expect((await request.get('/session', { headers: mine.owner.headers })).status()).toBe(200); // not signed out
-    });
+        expect((await request.get('/session', { headers: mine.owner.headers })).status()).toBe(200); // not signed out
+      },
+    );
   }
 
   for (const { path, name } of SECURED.filter(

@@ -24,7 +24,8 @@ test.describe('API process and stored data (persistence)', () => {
       DB_USER: user,
       DB_PASSWORD: password,
       KAFKA_BROKERS: '',
-      TEST_HOOKS: '1', // for the sessions
+      TEST_HOOKS: '1',
+      TEST_SESSIONS: '1', // for the sessions
       MANGOPAY_BASE_URL: WIREMOCK,
       PROVIDER_TIMEOUT_MS: '1000',
       PROVIDER_MAX_ATTEMPTS: '1',

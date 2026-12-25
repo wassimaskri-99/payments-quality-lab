@@ -92,25 +92,27 @@ test.describe('Attacks on the sign-in', () => {
 });
 
 test.describe('Attacks on what belongs to somebody else', () => {
-  test('the cursor of the list of somebody else, or of an admin: a place in my list, never theirs', async ({
-    request,
-  }) => {
-    const mine = await newPayin(request);
-    const theirs = await asNewUser(request);
-    for (let i = 0; i < 3; i++) await pay(request, aPayment(theirs.payerId), theirs.headers);
-    const { headers: admin } = await asAdmin(request);
-    for (const [path, headers] of [
-      ['/payins?limit=1', theirs.headers],
-      [`/admin/payins?limit=1&payerId=${theirs.payerId}`, admin],
-    ] as const) {
-      const { nextCursor } = await (await request.get(path, { headers })).json();
-      expect(nextCursor).toBeDefined();
-      const res = await request.get(`/payins?cursor=${nextCursor}`, { headers: mine.owner.headers });
-      expect(res.status()).toBe(200);
-      const { items } = (await res.json()) as { items: readonly PayinBody[] };
-      expect(items.map(({ id }) => id)).toEqual([mine.payin.id]); // the oldest of all: after any cursor
-    }
-  });
+  test(
+    'the cursor of the list of somebody else, or of an admin: a place in my list, never theirs',
+    { tag: '@test-session' },
+    async ({ request }) => {
+      const mine = await newPayin(request);
+      const theirs = await asNewUser(request);
+      for (let i = 0; i < 3; i++) await pay(request, aPayment(theirs.payerId), theirs.headers);
+      const { headers: admin } = await asAdmin(request);
+      for (const [path, headers] of [
+        ['/payins?limit=1', theirs.headers],
+        [`/admin/payins?limit=1&payerId=${theirs.payerId}`, admin],
+      ] as const) {
+        const { nextCursor } = await (await request.get(path, { headers })).json();
+        expect(nextCursor).toBeDefined();
+        const res = await request.get(`/payins?cursor=${nextCursor}`, { headers: mine.owner.headers });
+        expect(res.status()).toBe(200);
+        const { items } = (await res.json()) as { items: readonly PayinBody[] };
+        expect(items.map(({ id }) => id)).toEqual([mine.payin.id]); // the oldest of all: after any cursor
+      }
+    },
+  );
 
   test('the Idempotency-Key of somebody else with my own payment: refused without a word about theirs', async ({
     request,
@@ -129,14 +131,16 @@ test.describe('Attacks on what belongs to somebody else', () => {
     expect([replay.status(), (await replay.json()).id]).toEqual([201, theirs.id]);
   });
 
-  test('signing out one session of a person leaves the others, and closes nothing of somebody else', async ({
-    request,
-  }) => {
-    const me = await asNewUser(request);
-    const [again, other] = [await asPayer(request, me.payerId), await asNewUser(request)];
-    expect((await request.delete('/session', { headers: me.headers })).status()).toBe(204);
-    expect(await statusWith(request, me.headers.Cookie)).toBe(401);
-    expect(await statusWith(request, again.headers.Cookie)).toBe(200);
-    expect(await statusWith(request, other.headers.Cookie)).toBe(200);
-  });
+  test(
+    'signing out one session of a person leaves the others, and closes nothing of somebody else',
+    { tag: '@test-session' },
+    async ({ request }) => {
+      const me = await asNewUser(request);
+      const [again, other] = [await asPayer(request, me.payerId), await asNewUser(request)];
+      expect((await request.delete('/session', { headers: me.headers })).status()).toBe(204);
+      expect(await statusWith(request, me.headers.Cookie)).toBe(401);
+      expect(await statusWith(request, again.headers.Cookie)).toBe(200);
+      expect(await statusWith(request, other.headers.Cookie)).toBe(200);
+    },
+  );
 });

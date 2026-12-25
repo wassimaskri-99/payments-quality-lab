@@ -77,13 +77,17 @@ test.describe('Session API — contract checks', () => {
     });
   }
 
-  test('the sessions of the tests: a new user with its payer, an admin without one', async ({ request }) => {
-    const [user, admin] = [await asNewUser(request), await asAdmin(request)];
-    const seen = await (await read(request, user.headers.Cookie)).json();
-    expect(seen).toMatchObject({ role: 'user', payerId: user.payerId, accountId: user.accountId });
-    const adminSeen = await (await read(request, admin.headers.Cookie)).json();
-    expect(validateAgainst('Session', adminSeen)).toEqual([]);
-    expect(adminSeen).toMatchObject({ role: 'admin', accountId: admin.accountId });
-    expect(adminSeen).not.toHaveProperty('payerId');
-  });
+  test(
+    'the sessions of the tests: a new user with its payer, an admin without one',
+    { tag: '@test-session' },
+    async ({ request }) => {
+      const [user, admin] = [await asNewUser(request), await asAdmin(request)];
+      const seen = await (await read(request, user.headers.Cookie)).json();
+      expect(seen).toMatchObject({ role: 'user', payerId: user.payerId, accountId: user.accountId });
+      const adminSeen = await (await read(request, admin.headers.Cookie)).json();
+      expect(validateAgainst('Session', adminSeen)).toEqual([]);
+      expect(adminSeen).toMatchObject({ role: 'admin', accountId: admin.accountId });
+      expect(adminSeen).not.toHaveProperty('payerId');
+    },
+  );
 });

@@ -8,7 +8,7 @@ import { appWithCapturedLogs } from './captured-logs';
 const ADMIN = 'root@example.com';
 /** The real app in memory, with one user and one admin session. */
 async function started(env: Record<string, string> = {}) {
-  const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1', ...env });
+  const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1', TEST_SESSIONS: '1', ...env });
   const session = async (payload: object) => {
     const res = await app.inject({ method: 'POST', url: '/__test/sessions', payload });
     expect(res.statusCode, res.body).toBe(201);

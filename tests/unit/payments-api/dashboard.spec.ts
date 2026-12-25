@@ -260,7 +260,7 @@ test('a ledger that never answers: the dashboard comes after 2 s all the same, a
   const silent = createServer(() => undefined);
   await new Promise<void>(resolve => silent.listen(0, '127.0.0.1', resolve));
   const LEDGER_URL = `http://127.0.0.1:${(silent.address() as AddressInfo).port}`;
-  const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1', LEDGER_URL });
+  const { app, lines } = appWithCapturedLogs({ TEST_HOOKS: '1', TEST_SESSIONS: '1', LEDGER_URL });
   const headers = await signedInOn(app, { role: 'admin' });
   const start = Date.now();
   const res = await app.inject({ url: '/admin/dashboard', headers });

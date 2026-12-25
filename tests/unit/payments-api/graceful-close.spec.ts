@@ -17,7 +17,7 @@ async function requestBegun(server: Server): Promise<void> {
 }
 
 test('a request completed on an open connection after the stop began is served, then its connection closed (memory)', async () => {
-  const app = buildApp(loadConfig({ LOG: 'off', TEST_HOOKS: '1' }));
+  const app = buildApp(loadConfig({ LOG: 'off', TEST_HOOKS: '1', TEST_SESSIONS: '1' }));
   const session = await signedInOn(app, { role: 'admin' });
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   const connected = requestBegun(app.server);

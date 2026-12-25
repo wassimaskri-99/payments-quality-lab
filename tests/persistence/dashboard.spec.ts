@@ -61,6 +61,7 @@ test.describe('GET /admin/dashboard on the demo data (persistence)', () => {
         PAYIN_RECONCILE_INTERVAL_MS: '86400000',
         MANGOPAY_BASE_URL: 'http://127.0.0.1:1',
         TEST_HOOKS: '1',
+        TEST_SESSIONS: '1',
         LOG: 'off',
       }),
     );

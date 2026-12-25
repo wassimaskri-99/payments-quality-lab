@@ -31,7 +31,7 @@ function testAccount(body: TestSessionRequest): Account {
 }
 
 /**
- * Registered only when TEST_HOOKS=1: a session without a password, for the payer of the body or for a new admin. That admin is
+ * Registered only when TEST_HOOKS=1 and TEST_SESSIONS=1 (local and CI runs, never a deployed environment): a session without a password, for the payer of the body or for a new admin. That admin is
  * not in ADMIN_ACCOUNTS: the next start of an API on the same database disables it.
  */
 export function testSessionRoutes(app: FastifyInstance, deps: TestSessionDeps): void {

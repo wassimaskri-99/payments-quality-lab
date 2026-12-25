@@ -33,6 +33,8 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       TEST_HOOKS: ${TEST_HOOKS:-0}
+      # 1 = anybody gets a session of an admin: never on an environment that others can reach
+      TEST_SESSIONS: ${TEST_SESSIONS:-0}
       PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-3000}
       PROVIDER_MAX_ATTEMPTS: ${PROVIDER_MAX_ATTEMPTS:-3}
       PROVIDER_RETRY_AFTER_MAX_MS: ${PROVIDER_RETRY_AFTER_MAX_MS:-2000}

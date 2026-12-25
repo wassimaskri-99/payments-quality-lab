@@ -17,7 +17,7 @@ const get = async <T>(request: APIRequestContext, path: string, { headers }: Sig
   return (await res.json()) as T;
 };
 
-test.describe('Lists — contract checks', () => {
+test.describe('Lists — contract checks', { tag: '@test-session' }, () => {
   test('GET /payins: the pay-ins of the payer, page after page, each as GET /payins/{id} shows it', async ({
     request,
   }) => {
