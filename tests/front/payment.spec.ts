@@ -37,6 +37,28 @@ test('pays: leaves for Mangopay, comes back, waits for the confirmation, then st
   await expect(checkout.heading('Paiement réussi')).toBeVisible();
 });
 
+test('with the keyboard only: from the first field to the confirmed payment', async ({ page, checkout }) => {
+  await page.goto('/');
+  await expect(checkout.heading('Vos coordonnées')).toBeVisible();
+  const { firstName, lastName, email } = aPayer();
+  for (const value of [firstName, lastName, email]) {
+    await page.keyboard.press('Tab');
+    await page.keyboard.type(value);
+  }
+  await page.keyboard.press('Enter');
+  await expect(checkout.heading(REGISTERED)).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(amount(page)).toBeFocused();
+  await page.keyboard.type('12,5');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(checkout.heading('Paiement réussi')).toBeVisible();
+  await expect(page.getByText(/12,50\s€/)).toBeVisible();
+});
+
 for (const [choice, reason] of [
   ['Carte refusée par la banque', 'Votre banque a refusé la carte.'],
   ['Échec du 3-D Secure', "L'authentification auprès de votre banque a échoué."],
