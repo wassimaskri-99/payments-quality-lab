@@ -1387,6 +1387,551 @@
       ]
     },
     {
+      "name": "Refunds and dashboard",
+      "description": "R1 and R2 always run. The others need an admin, so the variable `persistence` and an API with TEST_HOOKS=1 TEST_SESSIONS=1. No refund that succeeds: Prism has no payment that is really paid. See npm run test:karate:refunds.",
+      "item": [
+        {
+          "name": "R1 A user does not see the dashboard = 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('403 FORBIDDEN', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard"
+              ]
+            }
+          }
+        },
+        {
+          "name": "R2 A user cannot refund their own payment = 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('403 FORBIDDEN', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R3 An admin (test hook)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201: the API runs with TEST_HOOKS=1 and TEST_SESSIONS=1', () => pm.response.to.have.status(201));",
+                  "// not in sessionCookie: the next folders go on as the user",
+                  "pm.collectionVariables.set('adminCookie', (pm.response.headers.get('Set-Cookie') || '').split(';')[0]);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/__test/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "__test",
+                "sessions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R4 Dashboard of the last 24 hours",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('24 hours when no period is asked', () => pm.expect(Date.parse(b.to) - Date.parse(b.from)).to.eql(24 * 3600 * 1000));",
+                  "pm.test('the payment of P1 is counted', () => {",
+                  "  const { created } = b.totals.find(({ currency }) => currency === 'EUR');",
+                  "  pm.expect(created.count).to.be.at.least(1);",
+                  "  pm.expect(created.value).to.be.at.least(2500);",
+                  "});",
+                  "pm.test('a ledger that is not there is told, not hidden', () => {",
+                  "  pm.expect(b.alerts.includes('LEDGER_UNAVAILABLE')).to.eql(b.ledger === undefined);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard"
+              ]
+            }
+          }
+        },
+        {
+          "name": "R5 A period that ends before it begins = 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard?from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-02T00:00:00Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-01T00:00:00Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "R6 Refund without Idempotency-Key = 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 IDEMPOTENCY_KEY_REQUIRED', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R7 Refund of 0 = 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 0,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R8 Refund of an unknown payment = 404",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/pay_000000000000/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "pay_000000000000",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R9 Refund of a payment that is not paid = 409",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('409 PAYIN_NOT_REFUNDABLE', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('PAYIN_NOT_REFUNDABLE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R10 Nothing was recorded",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('the payment, without any refund', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.payin.id).to.eql(pm.collectionVariables.get('paymentId'));",
+                  "  pm.expect(b.refunds).to.eql([]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Somebody else, then sign out",
       "item": [
         {
@@ -2087,6 +2632,10 @@
     },
     {
       "key": "notFoundMessage",
+      "value": ""
+    },
+    {
+      "key": "adminCookie",
       "value": ""
     }
   ],
