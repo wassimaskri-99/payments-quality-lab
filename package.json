@@ -43,6 +43,8 @@
     "worker": "tsx services/ledger-worker/src/main/worker.ts"
   },
   "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
     "fastify": "^5.2.0",
     "js-yaml": "^4.1.0",
     "kafkajs": "^2.2.4",
@@ -60,8 +62,6 @@
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.10.0",
     "@types/pg": "8.23.1",
-    "ajv": "^8.17.1",
-    "ajv-formats": "^3.0.1",
     "c8": "^12.0.0",
     "dependency-cruiser": "^18.9.1",
     "eslint": "^9.39.5",
