@@ -4,7 +4,16 @@ import { validateAgainst } from '@support/contract';
 import { eventSchemaErrors, hookUrl } from '@support/events';
 import { newKey } from '@support/keys';
 import { aPayment, newPayer, newPayin, pay } from '@support/payins';
-import { faults, payinCalls, payinIs, payinReads, PAYINS_PATH, resetWireMock } from '@support/wiremock';
+import {
+  faults,
+  lookupCalls,
+  payinCalls,
+  payinIs,
+  payinPath,
+  payinReads,
+  PAYINS_PATH,
+  resetWireMock,
+} from '@support/wiremock';
 
 const DATE = 1_765_980_000;
 const notify = (request: APIRequestContext, type: string, resourceId: string, date = DATE) =>
@@ -111,6 +120,75 @@ test.describe('Card pay-in, with Mangopay', () => {
       expect([retry.status(), retry.headers()['idempotent-replayed']]).toEqual([201, 'false']);
     });
   }
+
+  test('Mangopay 200 whose body never ends while creating: 504 PROVIDER_TIMEOUT, never 500', async ({ request }) => {
+    const payment = aPayment(await newPayer(request));
+    await faults.stalledBody(4000, 'POST', PAYINS_PATH);
+    const res = await pay(request, payment);
+    expect([res.status(), (await res.json()).code]).toEqual([504, 'PROVIDER_TIMEOUT']);
+    expect(res.headers()['provider-attempts']).toBe('3');
+  });
+
+  for (const [label, fault, expected] of [
+    [
+      'is an HTML page',
+      (path: string) => faults.alwaysAnswers('<html></html>', path, 'GET'),
+      [502, 'PROVIDER_UNAVAILABLE'],
+    ],
+    ['never ends', (path: string) => faults.stalledBody(4000, 'GET', path), [504, 'PROVIDER_TIMEOUT']],
+  ] as const) {
+    test(`a notification while the pay-in read at Mangopay ${label}: ${expected.join(' ')}, accepted later`, async ({
+      request,
+    }) => {
+      const payin = await newPayin(request);
+      await fault(payinPath(payin.providerPayinId));
+      const refused = await notify(request, 'PAYIN_NORMAL_SUCCEEDED', payin.providerPayinId);
+      expect([refused.status(), (await refused.json()).code]).toEqual(expected);
+      expect(await payinReads(payin.providerPayinId)).toHaveLength(3);
+      expect(await statusOf(request, payin.id)).toBe('CREATED');
+
+      await resetWireMock();
+      await payinIs(payin, { Status: 'SUCCEEDED' });
+      const accepted = await notify(request, 'PAYIN_NORMAL_SUCCEEDED', payin.providerPayinId);
+      expect([accepted.status(), await accepted.json()]).toEqual([200, { status: 'published' }]);
+    });
+  }
+
+  test('every try of a pay-in carries the same key, in the format Mangopay accepts; another request, another key', async ({
+    request,
+  }) => {
+    const payment = aPayment(await newPayer(request));
+    const headers = { 'Idempotency-Key': `client_key_${newKey()}`.padEnd(64, '_') };
+    const keysSent = async () => (await payinCalls()).map(call => call.headers['Idempotency-Key']);
+    await faults.always(503, PAYINS_PATH);
+    expect((await pay(request, payment, headers)).status()).toBe(502);
+    const [key, ...retries] = await keysSent();
+    expect(key).toMatch(/^[A-Za-z0-9-]{16,36}$/);
+    expect(retries).toEqual([key, key]);
+
+    await resetWireMock();
+    expect((await pay(request, payment, headers)).status()).toBe(201);
+    expect((await pay(request, payment)).status()).toBe(201);
+    const [again, other] = await keysSent();
+    expect(again).toBe(key);
+    expect(other).not.toBe(key);
+  });
+
+  test('created at Mangopay but answered too late: the retry gets 409 and finds the same pay-in', async ({
+    request,
+  }) => {
+    const payment = aPayment(await newPayer(request));
+    const Resource = { Id: 'payin_m_01JALREADYCREATED', RedirectURL: 'https://pay.example.com/already-created' };
+    await faults.processedOnce(1500, { StatusCode: '200', Resource }, PAYINS_PATH);
+    const res = await pay(request, payment);
+    expect(res.status(), await res.text()).toBe(201);
+    expect(await res.json()).toMatchObject({ providerPayinId: Resource.Id, redirectUrl: Resource.RedirectURL });
+    const calls = await payinCalls();
+    expect(calls).toHaveLength(2);
+    const [lookup, ...others] = await lookupCalls();
+    expect(others).toEqual([]);
+    expect(lookup!.url).toContain(`/responses/${calls[0]!.headers['Idempotency-Key']}`);
+  });
 
   test('Mangopay down while creating: 502 with the attempts, then the same key works', async ({ request }) => {
     const payment = aPayment(await newPayer(request));
