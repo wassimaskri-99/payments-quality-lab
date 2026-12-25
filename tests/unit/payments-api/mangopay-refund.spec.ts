@@ -62,6 +62,18 @@ test.describe('MangopayRefundGateway (unit, scripted Mangopay)', () => {
     });
   }
 
+  test('the Tag says which refund of ours it is; the key stays the one of before our id was in the Tag', async () => {
+    const [call] = (await ask(says({ Id: 'refund_m_1', Status: 'SUCCEEDED' }))).calls;
+    expect(JSON.parse(call!.body)).toEqual({
+      AuthorId: 'user_m_1',
+      DebitedFunds: { Currency: 'EUR', Amount: 1000 },
+      Fees: { Currency: 'EUR', Amount: 0 },
+      Tag: 'payments-quality-lab ref_0123456789ab',
+    });
+    // computed with the code of before PQL-46: another key for a refund asked by that version would give back twice
+    expect(call!.idempotencyKey).toBe('c8376cc7-5ba8-65e2-d8cd-866145c313f3');
+  });
+
   test('an answer without an id tells nothing: the refund may exist', async () => {
     expect((await ask(says({ Status: 'SUCCEEDED' }))).outcome).toBe('UNAVAILABLE');
     expect((await ask({ body: 'null' })).outcome).toBe('UNAVAILABLE');

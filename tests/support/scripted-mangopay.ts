@@ -17,6 +17,9 @@ interface ReceivedCall {
   readonly method: string;
   readonly path: string;
   readonly authorization: string;
+  readonly idempotencyKey: string;
+  /** As received; empty until the whole request is read. */
+  body: string;
 }
 
 const UNFINISHED_BODY = '{"Id":';
@@ -38,7 +41,10 @@ export async function startScriptedMangopay(script: ScriptedAnswer[], tokens: Sc
   const calls: ReceivedCall[] = [];
   const tokenCalls: ReceivedCall[] = [];
   const server = createServer((req, res) => {
-    const call = { method: req.method ?? '', path: req.url ?? '', authorization: req.headers.authorization ?? '' };
+    const call: ReceivedCall = {
+      ...{ method: req.method ?? '', path: req.url ?? '', authorization: req.headers.authorization ?? '' },
+      ...{ idempotencyKey: String(req.headers['idempotency-key'] ?? ''), body: '' },
+    };
     const isToken = call.path.endsWith('/oauth/token');
     const received = isToken ? tokenCalls : calls;
     received.push(call);
@@ -47,7 +53,9 @@ export async function startScriptedMangopay(script: ScriptedAnswer[], tokens: Sc
     };
     const answers = isToken ? tokens : script;
     const answer = answers[received.length - 1] ?? answers.at(-1) ?? newToken;
-    req.resume().on('end', () => void Promise.resolve(answer.after).then(() => reply(res, answer)));
+    req
+      .on('data', (chunk: Buffer) => (call.body += chunk.toString()))
+      .on('end', () => void Promise.resolve(answer.after).then(() => reply(res, answer)));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const stop = () =>

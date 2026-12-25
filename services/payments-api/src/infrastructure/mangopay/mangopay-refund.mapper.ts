@@ -4,12 +4,25 @@ import type { ProviderRefund, RefundResult } from '../../domain/refund/refund.js
 import type { MangopayCreateRefundDto, MangopayRefundDto } from './mangopay.dto.js';
 import type { ProviderAnswer } from './resilient-http.js';
 
-export const toCreateRefundDto = ({ providerUserId, amount }: PayinRefundRequest): MangopayCreateRefundDto => ({
+/** Mangopay keeps the Tag and gives it back: "payments-quality-lab ref_…" says for which refund of ours it moved the money. */
+const APP_TAG = 'payments-quality-lab';
+
+export const toCreateRefundDto = ({
+  refundId,
+  providerUserId,
+  amount,
+}: PayinRefundRequest): MangopayCreateRefundDto => ({
   AuthorId: providerUserId,
   DebitedFunds: { Currency: amount.currency, Amount: amount.value },
   Fees: { Currency: amount.currency, Amount: 0 },
-  Tag: 'payments-quality-lab',
+  Tag: `${APP_TAG} ${refundId}`,
 });
+
+/**
+ * What the Idempotency-Key is made from: the body as it was before our id was in its Tag. With the new Tag, a refund asked by
+ * the version of before and asked again by this one would get another key, so the money would leave twice.
+ */
+export const keyedContent = (body: MangopayCreateRefundDto): MangopayCreateRefundDto => ({ ...body, Tag: APP_TAG });
 
 const FAILURE_CODE = /^[0-9]{6}$/;
 

@@ -4,7 +4,7 @@ import type { PayinRefundRequest, RefundProvider, RefundQuery } from '../../appl
 import type { ProviderRefund, RefundResult } from '../../domain/refund/refund.js';
 import { providerIdempotencyKey } from './idempotency-key.js';
 import type { MangopayClient } from './mangopay-client.js';
-import { fromCreatedRefundDto, toCreateRefundDto, toRefundResult } from './mangopay-refund.mapper.js';
+import { fromCreatedRefundDto, keyedContent, toCreateRefundDto, toRefundResult } from './mangopay-refund.mapper.js';
 
 /**
  * Refusals given before Mangopay looks at the Idempotency-Key: they say nothing of an earlier try with the same key, which may
@@ -19,7 +19,7 @@ export class MangopayRefundGateway implements RefundProvider {
   async refundPayin(request: PayinRefundRequest, ctx: RequestContext): Promise<ProviderRefund> {
     const path = `/payins/${encodeURIComponent(request.providerPayinId)}/refunds`;
     const body = toCreateRefundDto(request);
-    const idempotencyKey = providerIdempotencyKey(path, request.refundId, body);
+    const idempotencyKey = providerIdempotencyKey(path, request.refundId, keyedContent(body));
     const answer = this.client.send({ method: 'POST', path, body, idempotencyKey, ctx });
     return fromCreatedRefundDto(await answer.catch(asUnknownUnlessRefused));
   }
