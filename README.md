@@ -5,9 +5,9 @@ QA portfolio project: a small payments API (`payments-api`) built on top of the 
 | Skill | Where | Status |
 | --- | --- | --- |
 | OpenAPI / JSON Schema validation | `contracts/`, `tests/support/contract.ts` | ✅ v0.1 |
-| Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
+| Resilience (timeout, retry, idempotency) | `tests/integration/resilience/` + WireMock | ✅ v0.2 |
 | Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
-| Kafka / event-driven | `services/ledger-worker/`, `tests/events/` | ✅ v0.4 |
+| Kafka / event-driven | `services/ledger-worker/`, `tests/integration/events/` | ✅ v0.4 |
 | SQL: schema, constraints, migrations, transactional outbox, backup/restore | `services/*/migrations/`, `tests/persistence/`, `docs/data/` | ✅ W0d |
 | Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
 | Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |

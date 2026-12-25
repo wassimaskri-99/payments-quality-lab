@@ -31,7 +31,7 @@
     "test:karate:kafka": "bash scripts/karate.sh kafka",
     "test:mutation": "stryker run",
     "test:postman": "newman run tests/postman/payments-api.postman_collection.json -e tests/postman/local.postman_environment.json --reporters cli,junit --reporter-junit-export reports/newman-junit.xml",
-    "test:resilience": "playwright test tests/resilience",
+    "test:resilience": "playwright test --project=resilience",
     "test:unit": "playwright test --project=unit",
     "typecheck": "tsc -p .",
     "verify": "npm run typecheck && npm run lint && npm run lint:arch && npm run lint:contracts && npm run lint:dup && playwright test",

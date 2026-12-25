@@ -92,8 +92,8 @@ Neither the return address nor the notification is believed: only what Mangopay 
 | Level | Where | What |
 | --- | --- | --- |
 | Unit | `tests/unit` | domain value objects, use cases with fake ports (provider, publisher, metrics, clock, ids), mappers, config, logs, ledger use case, KPI catalogue ↔ code |
-| API / contract | `tests/integration/api`, Postman, Karate | every route and status against the OpenAPI schemas; X-Request-Id; readiness |
-| Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay |
+| API / contract | `tests/integration/api`, Postman, Karate | every route and status against the OpenAPI schemas; X-Request-Id; readiness. Also run against the deployed test environment: nothing here may need WireMock |
+| Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay; invalid input refused before any call to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |
 | Consumer contract | `tests/contract` | Pact: checkout-client ↔ payments-api |
 | Front-end | `apps/checkout-web/src/**/*.spec.ts`, `tests/front` | rules and use cases with a fake gateway; browser → API → WireMock: retries, double click, lost answer, payment and its results, accessibility (axe) |
