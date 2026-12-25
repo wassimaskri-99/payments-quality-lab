@@ -236,6 +236,24 @@ test.describe('Card pay-in, with Mangopay', () => {
     await expect.poll(() => statusOf(request, id)).toBe('FAILED');
   });
 
+  test('that early result cannot be read at Mangopay: one try only, and the creation answers 201', async ({
+    request,
+  }) => {
+    const payment = aPayment(await newPayer(request));
+    const Id = `payin_m_${randomUUID()}`;
+    expect((await notify(request, 'PAYIN_NORMAL_FAILED', Id)).status()).toBe(200);
+    await faults.alwaysAnswers(JSON.stringify({ Id, RedirectURL: 'https://pay.example.com/early' }), PAYINS_PATH);
+    await stub({
+      priority: 1,
+      request: { method: 'GET', urlPathPattern: payinPath(Id) },
+      response: { status: 503 },
+    });
+    const res = await pay(request, payment);
+    expect(res.status(), await res.text()).toBe(201);
+    expect(await res.json()).toMatchObject({ providerPayinId: Id, status: 'CREATED' });
+    expect(await payinReads(Id)).toHaveLength(1);
+  });
+
   test('Mangopay down while creating: 502 with the attempts, then the same key works', async ({ request }) => {
     const payment = aPayment(await newPayer(request));
     const key = newKey();
