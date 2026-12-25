@@ -16,6 +16,7 @@
     <!-- every value can be overridden on the command line, e.g. mvn test -DbaseUrl=http://127.0.0.1:3300 -Dtags=@smoke -->
     <baseUrl>http://127.0.0.1:3000</baseUrl>
     <wiremockUrl></wiremockUrl>
+    <mangopayUrl></mangopayUrl>
     <prismUrl>http://127.0.0.1:4010</prismUrl>
     <ledgerUrl></ledgerUrl>
     <contractsDir>../../contracts</contractsDir>
@@ -60,6 +61,7 @@
           <systemPropertyVariables>
             <baseUrl>${baseUrl}</baseUrl>
             <wiremockUrl>${wiremockUrl}</wiremockUrl>
+            <mangopayUrl>${mangopayUrl}</mangopayUrl>
             <prismUrl>${prismUrl}</prismUrl>
             <ledgerUrl>${ledgerUrl}</ledgerUrl>
             <contractsDir>${contractsDir}</contractsDir>
