@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DomainError } from '../shared/domain-error.js';
+import { isStorable } from '../shared/storable-text.js';
 
 /** A notification as Mangopay sends it (RessourceId is Mangopay's spelling; Date = unix seconds). */
 export interface ProviderNotification {
@@ -29,6 +30,8 @@ export function eventIdOf(n: ProviderNotification): string {
 export function paymentEventFrom(n: ProviderNotification, receivedAt: Date): PaymentEvent {
   if (!EVENT_TYPE.test(n.eventType)) throw new DomainError('event-type', `Invalid event type: ${n.eventType}`);
   if (n.resourceId.length === 0) throw new DomainError('resource-id', 'Resource id is empty');
+  if (!isStorable(n.resourceId))
+    throw new DomainError('resource-id', 'Resource id has a character that is not allowed');
   return {
     eventId: eventIdOf(n),
     type: n.eventType,

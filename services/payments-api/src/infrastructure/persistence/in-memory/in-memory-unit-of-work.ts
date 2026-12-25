@@ -1,0 +1,50 @@
+import type { Outbox } from '../../../application/ports/outbox.js';
+import type { PayerRepository } from '../../../application/ports/payer-repository.js';
+import type { TransactionalStores, UnitOfWork } from '../../../application/ports/unit-of-work.js';
+import { InMemoryPayinRepository, type PayinTable } from './in-memory-payin-repository.js';
+import type { InMemoryReceipts } from './in-memory-receipts.js';
+import { Journal } from './journal.js';
+import { KeyedLocks } from './keyed-locks.js';
+
+export interface InMemoryStores {
+  readonly outbox: Outbox;
+  readonly receipts: InMemoryReceipts;
+  readonly payins: PayinTable;
+  readonly payers: Pick<PayerRepository, 'findById'>;
+}
+
+/**
+ * Undone step by step when it fails. Two units wait for each other only on the same event, resource or pay-in.
+ * Not isolated like PostgreSQL: another unit can read a change that is undone later.
+ */
+export class InMemoryUnitOfWork implements UnitOfWork {
+  private readonly locks = new KeyedLocks();
+
+  constructor(private readonly stores: InMemoryStores) {}
+
+  async run<T>(work: (stores: TransactionalStores) => Promise<T>): Promise<T> {
+    const { payins, payers, receipts } = this.stores;
+    const journal = new Journal(this.locks);
+    try {
+      return await work({
+        payins: new InMemoryPayinRepository(payins, payers, journal),
+        receipts: receipts.in(journal),
+        outbox: this.outboxIn(journal),
+      });
+    } catch (error) {
+      journal.rollback();
+      throw error;
+    } finally {
+      journal.releaseLocks();
+    }
+  }
+
+  private outboxIn(journal: Journal): Outbox {
+    return {
+      add: async (event, ctx) => {
+        await journal.lock(`resource:${event.resourceId}`); // events of one resource leave in order
+        await this.stores.outbox.add(event, ctx);
+      },
+    };
+  }
+}

@@ -1,41 +1,30 @@
 import { randomBytes } from 'node:crypto';
 import { test as base } from '@playwright/test';
-import { adminSettings, sql } from './database';
+import { adminSettings, type Service, sql } from './database';
 
-const createDatabase = async (template: string) => {
+/** A copy of a database prepared by tests/support/postgres-server.ts, deleted after use. */
+async function withCopy(service: Service, state: string, use: (name: string) => Promise<void>): Promise<void> {
   const name = `test_${process.pid}_${randomBytes(4).toString('hex')}`;
-  await sql(adminSettings('postgres'), `CREATE DATABASE ${name} TEMPLATE ${template} OWNER payments_migrator`);
-  return name;
-};
-const dropDatabase = (name: string) => sql(adminSettings('postgres'), `DROP DATABASE ${name} WITH (FORCE)`);
+  const admin = adminSettings('postgres');
+  await sql(admin, `CREATE DATABASE ${name} TEMPLATE ${service}_${state} OWNER ${service}_migrator`);
+  await use(name);
+  await sql(admin, `DROP DATABASE ${name} WITH (FORCE)`);
+}
 
-/** Isolation: one migrated database per Playwright worker, one fresh database per test that asks for it. */
+/** Isolation: migrated databases shared by the tests of a Playwright worker, or fresh ones for one test. */
 export const test = base.extend<
-  { emptyDatabase: string; freshDatabase: string },
-  { migratedTemplate: string; emptyTemplate: string; database: string }
+  { emptyDatabases: Record<Service, string>; freshDatabase: string; freshLedger: string },
+  { migrated: string; unmigrated: string; database: string; ledgerDatabase: string }
 >({
-  // prepared by tests/support/postgres-server.ts
-  migratedTemplate: ['payments_template', { option: true, scope: 'worker' }],
-  emptyTemplate: ['payments_empty', { option: true, scope: 'worker' }],
-  database: [
-    async ({ migratedTemplate }, use) => {
-      const name = await createDatabase(migratedTemplate);
-      await use(name);
-      await dropDatabase(name);
-    },
-    { scope: 'worker' },
-  ],
-  /** Roles and schema, no migration run. */
-  emptyDatabase: async ({ emptyTemplate }, use) => {
-    const name = await createDatabase(emptyTemplate);
-    await use(name);
-    await dropDatabase(name);
-  },
+  migrated: ['template', { option: true, scope: 'worker' }],
+  unmigrated: ['empty', { option: true, scope: 'worker' }],
+  database: [({ migrated }, use) => withCopy('payments', migrated, use), { scope: 'worker' }],
+  ledgerDatabase: [({ migrated }, use) => withCopy('ledger', migrated, use), { scope: 'worker' }],
   /** Migrated, without any row. */
-  freshDatabase: async ({ migratedTemplate }, use) => {
-    const name = await createDatabase(migratedTemplate);
-    await use(name);
-    await dropDatabase(name);
-  },
+  freshDatabase: ({ migrated }, use) => withCopy('payments', migrated, use),
+  freshLedger: ({ migrated }, use) => withCopy('ledger', migrated, use),
+  /** Roles and schema, no migration run. */
+  emptyDatabases: ({ unmigrated }, use) =>
+    withCopy('payments', unmigrated, payments => withCopy('ledger', unmigrated, ledger => use({ payments, ledger }))),
 });
 export { expect } from '@playwright/test';

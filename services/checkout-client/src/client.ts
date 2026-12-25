@@ -20,18 +20,45 @@ export class PaymentsApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** X-Request-Id of the answer: what a user can give to the support. */
+    readonly requestId?: string,
+    /** Retry-After, when the API asks to wait. */
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
+    this.name = 'PaymentsApiError';
   }
 }
 
-export class PaymentsClient {
-  constructor(private readonly baseUrl: string) {}
+/** Longer than the slowest answer of the API: every call to Mangopay with all its retries (about 28 s). */
+const DEFAULT_TIMEOUT_MS = 35_000;
 
+function errorOf(res: Response, body: unknown): PaymentsApiError {
+  const { code = 'UNREADABLE_ANSWER', message = `HTTP ${res.status}` } = (body ?? {}) as Partial<
+    Record<'code' | 'message', string>
+  >;
+  const retryAfter = res.headers.get('Retry-After');
+  return new PaymentsApiError(
+    res.status,
+    code,
+    message,
+    res.headers.get('X-Request-Id') ?? undefined,
+    retryAfter === null ? undefined : Number(retryAfter),
+  );
+}
+
+export class PaymentsClient {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly timeoutMs = DEFAULT_TIMEOUT_MS,
+  ) {}
+
+  /** Rejects with PaymentsApiError when the API answers, with the error of fetch when it does not. */
   private async send<T>(path: string, init: RequestInit): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, init);
-    const body = await res.json();
-    if (!res.ok) throw new PaymentsApiError(res.status, body.code, body.message);
+    const res = await fetch(`${this.baseUrl}${path}`, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+    // a proxy in front of the API can answer with something else than JSON
+    const body = (await res.json().catch(() => undefined)) as unknown;
+    if (!res.ok || body === undefined) throw errorOf(res, body);
     return body as T;
   }
 

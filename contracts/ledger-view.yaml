@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: ledger-view
-  version: 0.1.0
+  version: 0.2.0
   description: >
     Read-only HTTP view of ledger-worker (tests and humans). The ledger itself is fed by Kafka
     (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded.
@@ -44,15 +44,35 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '200':
-          description: Entries in the order they were recorded (empty list when nothing matches)
+          description: The latest entries (1000 at most) in the order they were recorded (empty list when nothing matches)
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Entry'
+        '400':
+          description: resourceId cannot be a resource id (VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string, enum: [VALIDATION_ERROR, STORAGE_UNAVAILABLE] }
+        message: { type: string }
+      example: { code: STORAGE_UNAVAILABLE, message: 'Storage unavailable, retry later' }
     Stats:
       type: object
       additionalProperties: false

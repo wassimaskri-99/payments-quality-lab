@@ -5,7 +5,7 @@ export interface PurgeSchedule {
   readonly onError: (error: unknown) => void;
 }
 
-/** Deletes expired idempotency keys now, then at a fixed interval; returns the function that stops it. */
+/** Runs `purge` now, then at a fixed interval; returns the function that stops it. */
 export function startPurge({ purge, intervalMs, onPurged, onError }: PurgeSchedule): () => void {
   const run = () => void purge().then(onPurged, onError);
   run();

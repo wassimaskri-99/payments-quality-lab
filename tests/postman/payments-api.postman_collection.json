@@ -646,7 +646,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('200 published', () => {",
+                  "pm.test('200 published: accepted for publication', () => {",
                   "  pm.response.to.have.status(200);",
                   "  pm.expect(pm.response.json().status).to.eql('published');",
                   "});",
@@ -769,6 +769,257 @@
                 {
                   "key": "Date",
                   "value": "2025-12-17"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Kafka down",
+      "description": "Runs only when the variable `persistence` (memory or postgres) says how the API stores its data: newman --env-var persistence=memory. The API needs TEST_HOOKS=1.",
+      "item": [
+        {
+          "name": "13 Event bus goes down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204: the API runs with TEST_HOOKS=1', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": true}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/__test/event-bus",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "__test",
+                "event-bus"
+              ]
+            }
+          }
+        },
+        {
+          "name": "14 Webhook while the bus is down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.collectionVariables.set('payinId', 'payin_pm_down_' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const durable = pm.variables.get('persistence') === 'postgres';",
+                  "pm.test(durable ? '200 published: the outbox keeps the event' : '503 EVENT_BUS_UNAVAILABLE: Mangopay will retry', () => {",
+                  "  pm.response.to.have.status(durable ? 200 : 503);",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(durable ? b.status : b.code).to.eql(durable ? 'published' : 'EVENT_BUS_UNAVAILABLE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId={{payinId}}&Date=1765980000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "{{payinId}}"
+                },
+                {
+                  "key": "Date",
+                  "value": "1765980000"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "15 Ready while the bus is down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const durable = pm.variables.get('persistence') === 'postgres';",
+                  "pm.test(durable ? '200: the outbox absorbs the outage' : '503 NOT_READY', () => {",
+                  "  pm.response.to.have.status(durable ? 200 : 503);",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(durable ? b.status : b.code).to.eql(durable ? 'ready' : 'NOT_READY');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ready"
+              ]
+            }
+          }
+        },
+        {
+          "name": "16 Event bus is back",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204: the API runs with TEST_HOOKS=1', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": false}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/__test/event-bus",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "__test",
+                "event-bus"
+              ]
+            }
+          }
+        },
+        {
+          "name": "17 Mangopay retries the notification",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const durable = pm.variables.get('persistence') === 'postgres';",
+                  "pm.test(durable ? '200 duplicate: already accepted' : '200 published: nothing was lost', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(durable ? 'duplicate' : 'published');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId={{payinId}}&Date=1765980000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "{{payinId}}"
+                },
+                {
+                  "key": "Date",
+                  "value": "1765980000"
                 }
               ]
             }

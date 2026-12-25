@@ -3,7 +3,7 @@ import type { Payer } from '../../../domain/payer/payer.js';
 import type { PayerId } from '../../../domain/payer/value-objects.js';
 import { sameRegistration } from '../payer-registration.js';
 import { PAYER_COLUMNS, type PayerRow, toPayer, toPayerValues } from './payer.row.js';
-import type { PostgresDatabase } from './postgres-database.js';
+import type { SqlSession } from './sql-session.js';
 
 const INSERT = `
   INSERT INTO app.payers (${PAYER_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)
@@ -13,7 +13,7 @@ const BY_PROVIDER_USER = `SELECT ${PAYER_COLUMNS} FROM app.payers WHERE provider
 const BY_ID = `SELECT ${PAYER_COLUMNS} FROM app.payers WHERE id = $1`;
 
 export class PostgresPayerRepository implements PayerRepository {
-  constructor(private readonly db: PostgresDatabase) {}
+  constructor(private readonly db: SqlSession) {}
 
   async save(payer: Payer): Promise<Payer> {
     const [inserted] = await this.db.query<PayerRow>(INSERT, toPayerValues(payer));
