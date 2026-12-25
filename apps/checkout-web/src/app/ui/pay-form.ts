@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   DOCUMENT,
   type ElementRef,
   inject,
@@ -35,17 +36,28 @@ export class PayForm {
   protected readonly form = inject(NonNullableFormBuilder).group({ amount: '' });
   protected readonly sending = signal(false);
   protected readonly failure = signal<PaymentsFailure | undefined>(undefined);
+  /** The submission whose answer is waited for on this page; undefined once the person has left it. */
+  private current: symbol | undefined;
   private readonly problem = signal<AmountProblem | undefined>(undefined);
   protected readonly message = computed(() => amountMessage(this.problem()));
 
-  /** One request at a time. After a success the button stays off: the browser is leaving the page. */
+  constructor() {
+    inject(DestroyRef).onDestroy(() => (this.current = undefined));
+  }
+
+  /**
+   * One request at a time. After a success the button stays off: the browser is leaving the page.
+   * An answer that comes once the person has left sends nobody anywhere.
+   */
   protected async submit(): Promise<void> {
     if (this.sending()) return;
     this.sending.set(true);
+    const submission = (this.current = Symbol());
     try {
       const outcome = await this.startPayment.execute(this.payerId(), this.form.getRawValue().amount);
+      if (submission !== this.current) return;
       this.show(outcome);
-      if (outcome.kind === 'started') return this.document.location.assign(outcome.redirectUrl);
+      if (outcome.kind === 'started') return this.leaveFor(outcome);
       if (outcome.kind === 'alreadyPaid') await this.router.navigate(['/paiements', outcome.paymentId]);
       this.sending.set(false);
     } catch (error) {
@@ -56,7 +68,14 @@ export class PayForm {
 
   /** "Back" from Mangopay can show this page exactly as it was left: the button must work again. */
   protected shownAgain(event: PageTransitionEvent): void {
-    if (event.persisted) this.sending.set(false);
+    if (!event.persisted) return;
+    this.current = undefined;
+    this.sending.set(false);
+  }
+
+  private leaveFor({ paymentId, redirectUrl }: PaymentStart & { readonly kind: 'started' }): void {
+    this.startPayment.opened(paymentId);
+    this.document.location.assign(redirectUrl);
   }
 
   private show(outcome: PaymentStart): void {

@@ -18,7 +18,11 @@ export class PayerPage {
   protected readonly loading = signal(false);
 
   constructor() {
-    effect(() => void this.load(this.id()));
+    effect(() => {
+      const id = this.id();
+      this.lookup.set(undefined); // the form of another payer goes away at once, with the answers it waits for
+      void this.load(id);
+    });
   }
 
   protected async load(id: string): Promise<void> {

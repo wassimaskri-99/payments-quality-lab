@@ -5,10 +5,9 @@ import type { PaymentAttempt, PaymentAttempts } from './payment-attempts';
 import { type PaymentOrder, PaymentsFailure, type PaymentsGateway } from './payments-gateway';
 
 export class FakeAttempts implements PaymentAttempts {
-  current: PaymentAttempt | undefined;
-  readonly read = () => this.current;
-  readonly save = (attempt: PaymentAttempt) => void (this.current = attempt);
-  readonly clear = () => void (this.current = undefined);
+  private kept: readonly PaymentAttempt[] = [];
+  readonly read = () => this.kept;
+  readonly write = (attempts: readonly PaymentAttempt[]) => void (this.kept = attempts);
 }
 
 /** Fake for the tests: idempotent like payments-api, and failing on demand. */
@@ -20,9 +19,17 @@ export class FakeGateway implements PaymentsGateway {
   private readonly payments = new Map<string, Payment>();
   private readonly payers = new Map<string, Payer>();
   private readonly failures: PaymentsFailure[] = [];
+  private held: { readonly until: Promise<void>; readonly failure: PaymentsFailure | undefined } | undefined;
 
   failNext(...failures: PaymentsFailure[]): void {
     this.failures.push(...failures);
+  }
+
+  /** The next call is answered only when the returned function is called. */
+  holdNext(failure?: PaymentsFailure): () => void {
+    let release!: () => void;
+    this.held = { until: new Promise(resolve => (release = resolve)), failure };
+    return release;
   }
 
   register(draft: PayerDraft, idempotencyKey: string): Promise<Payer> {
@@ -75,7 +82,10 @@ export class FakeGateway implements PaymentsGateway {
   }
 
   private async answer<T>(result: () => T): Promise<T> {
-    const failure = this.failures.shift();
+    const { held } = this;
+    this.held = undefined;
+    await held?.until;
+    const failure = held ? held.failure : this.failures.shift();
     if (failure) throw failure;
     return result();
   }

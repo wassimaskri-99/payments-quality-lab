@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, type ElementRef, inject, signal, viewChildren } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  type ElementRef,
+  inject,
+  signal,
+  viewChildren,
+} from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import type { PaymentsFailure } from '../application/payments-gateway';
@@ -30,6 +38,12 @@ export class RegisterPage {
   protected readonly problems = signal<DraftProblems>({});
   protected readonly failure = signal<PaymentsFailure | undefined>(undefined);
 
+  private closed = false;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => (this.closed = true));
+  }
+
   protected messageOf(field: PayerField): string | undefined {
     return fieldMessage(field, this.problems()[field]);
   }
@@ -40,6 +54,7 @@ export class RegisterPage {
     this.sending.set(true);
     try {
       const outcome = await this.registerPayer.execute(this.form.getRawValue());
+      if (this.closed) return; // a late answer does not take the person away from another page
       this.problems.set(outcome.kind === 'invalid' ? outcome.problems : {});
       this.failure.set(outcome.kind === 'failed' ? outcome.failure : undefined);
       if (outcome.kind === 'invalid') this.focusFirst(outcome.problems);

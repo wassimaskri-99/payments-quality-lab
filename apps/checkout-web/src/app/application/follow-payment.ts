@@ -1,5 +1,5 @@
 import { isSettled, type Payment } from '../domain/payment';
-import type { PaymentAttempts } from './payment-attempts';
+import { type PaymentAttempts, without } from './payment-attempts';
 import { PaymentsFailure, type PaymentsGateway } from './payments-gateway';
 
 export type PaymentView =
@@ -36,11 +36,17 @@ export class FollowPayment {
     }
   }
 
+  /** The result is about to be shown: the same amount asked from now on is a new payment. */
+  private forget(paymentId: string): void {
+    const attempts = this.attempts.read();
+    const shown = attempts.find(attempt => attempt.paymentId === paymentId);
+    if (shown) this.attempts.write(without(attempts, shown));
+  }
+
   private async look(paymentId: string): Promise<Payment | PaymentsFailure> {
     try {
       const payment = await this.gateway.findPayment(paymentId);
-      // the same amount asked from now on is a new payment
-      if (isSettled(payment) && this.attempts.read()?.paymentId === paymentId) this.attempts.clear();
+      if (isSettled(payment)) this.forget(paymentId);
       return payment;
     } catch (error) {
       if (!(error instanceof PaymentsFailure)) throw error;
