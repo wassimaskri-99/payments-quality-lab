@@ -1,13 +1,13 @@
 # Architecture
 
-Three services that only talk over HTTP or Kafka, never by import:
+Services that only talk over HTTP or Kafka, never by import:
 
 | Service | Role | Talks to |
 | --- | --- | --- |
-| `services/payments-api` | public REST API (payers, card pay-ins, Mangopay webhook) | Mangopay (HTTP), Kafka (produce), PostgreSQL (database `payments`) |
+| `services/payments-api` | public REST API (accounts and sessions, payers, card pay-ins, refunds, admin space, Mangopay webhook) | Mangopay (HTTP), Kafka (produce), PostgreSQL (database `payments`), ledger-worker (HTTP `GET /totals`, for the dashboard only) |
 | `services/ledger-worker` | builds the ledger from payment events | Kafka (consume, DLQ produce), PostgreSQL (database `ledger`) |
 | `services/checkout-client` | TypeScript client used by a front-end (Pact consumer) | payments-api (HTTP) |
-| `apps/checkout-web` | checkout front-end in the browser (Angular) | payments-api, through checkout-client and `/api` on its own origin |
+| `apps/checkout-web` | front-end in the browser (Angular): user space `/espace`, admin space `/admin` | payments-api, through checkout-client and `/api` on its own origin |
 
 Contracts are the single source of truth, in `contracts/`:
 `payments-api.yaml` (OpenAPI: the API validates requests with these schemas at runtime),
@@ -31,11 +31,11 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 
 | Layer | Files | Role |
 | --- | --- | --- |
-| domain | `payer/payer.ts`, `payer/value-objects.ts` (`PayerId`, `Email`, `PersonName`), `payin/` (`Payin` and its allowed transitions, `PayinId`, `Money` in cents), `payment-event/payment-event.ts`, `shared/domain-error.ts` | a value that exists is valid; `eventIdOf()` makes duplicates detectable |
-| application | `use-cases/create-payer.ts`, `get-payer.ts`, `create-payin.ts`, `get-payin.ts` (`once-per-key.ts`: idempotency shared by both creations), `receive-provider-notification.ts`, `relay-outbox.ts`; for a result nobody notified: `settle-payin.ts`, called by `catch-up-payin.ts` and `reconcile-payins.ts`; `ports/` (`PaymentProvider`, `PayinProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
-| infrastructure | `mangopay/` (`MangopayClient`: token, renewed once after a 401 + retries + correlation header, shared by every Mangopay adapter; gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message, readiness, relay loop, direct publication in memory mode), `logging/` (email masking), `persistence/` (memory; `postgres/`: pool, transactions, row mappers, error translation), `idempotency/` (the lease algorithm over a small record store), `metrics/` (no-op until wave 2), `system/` | the outside world behind the ports |
-| interface | `http/routes/*`, `http/correlation.ts` (X-Request-Id), `http/presenters/error.presenter.ts` (the only `code -> HTTP status` table), `http/openapi-contract.ts` | request validation from `contracts/payments-api.yaml` |
-| main | `config.ts` + `persistence-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay with PostgreSQL, reconciliation of pay-ins, purges), `alerts.ts` (warnings in the logs), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
+| domain | `payer/payer.ts`, `payer/value-objects.ts` (`PayerId`, `Email`, `PersonName`), `payin/` (`Payin` and its allowed transitions, `PayinId`, `Money` in cents), `payment-event/payment-event.ts`, `account/` (user or admin, `LoginEmail`, `Password`), `refund/refund.ts` (what is left, 23 h limit), `dashboard/alerts.ts`, `shared/domain-error.ts` | a value that exists is valid; `eventIdOf()` makes duplicates detectable |
+| application | `use-cases/create-payer.ts`, `get-payer.ts`, `create-payin.ts`, `get-payin.ts` (`once-per-key.ts`: idempotency shared by both creations), `receive-provider-notification.ts`, `relay-outbox.ts`; for a result nobody notified: `settle-payin.ts`, called by `catch-up-payin.ts` and `reconcile-payins.ts`; accounts: `create-account.ts`, `sign-in.ts`, `read-session.ts`, `sign-out.ts`, `sync-admins.ts`, `compare-password.ts` (one limit for every password compared); `ownership.ts` (who sees what); refunds: `create-refund.ts`, `send-refund.ts`, `receive-refund-notification.ts`, `reconcile-refunds.ts`; lists and `read-dashboard.ts`; `ports/` (`PaymentProvider`, `PayinProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
+| infrastructure | `mangopay/` (`MangopayClient`: token, renewed once after a 401 + retries + correlation header, shared by every Mangopay adapter; gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message, readiness, relay loop, direct publication in memory mode), `logging/` (email masking), `persistence/` (memory; `postgres/`: pool, transactions, row mappers, error translation), `idempotency/` (the lease algorithm over a small record store), `security/` (scrypt behind a bounded queue), `ledger/` (reads ledger-view), `metrics/` (no-op until wave 2), `system/` | the outside world behind the ports |
+| interface | `http/routes/*`, `http/access.ts` (session, role, other sites; a route without `access` stops the start), `http/session-cookie.ts`, `http/correlation.ts` (X-Request-Id), `http/presenters/error.presenter.ts` (the only `code -> HTTP status` table), `http/openapi-contract.ts` | request validation from `contracts/payments-api.yaml` |
+| main | `config.ts` + `persistence-config.ts` + `accounts-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay with PostgreSQL, reconciliation of pay-ins and refunds, purges), `alerts.ts` (warnings in the logs), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
 
 ### ledger-worker
 
@@ -63,7 +63,7 @@ Mangopay -> GET /hooks/mangopay -> [receipt + event] one transaction -> 200
 ```
 
 At least once at every arrow, once in the ledger: `processed_events.event_id` is a primary key, and a unique index allows
-one credit per pay-in. With `PERSISTENCE=memory` there is no outbox: the webhook publishes on Kafka before its `200`, or
+one credit per pay-in, another one debit per refund. With `PERSISTENCE=memory` there is no outbox: the webhook publishes on Kafka before its `200`, or
 answers `503`. Failure by failure: [ADR 0008](adr/0008-webhook-outbox.md). The worker does not commit the offset of an event its database could not store:
 Kafka gives it again. An event the database can never accept goes to the DLQ.
 
@@ -80,6 +80,19 @@ front -> GET /payins/{id} until the result          Mangopay -> GET /hooks/mango
 Neither the return address nor the notification is believed: only what Mangopay answers to the API
 ([ADR 0006](adr/0006-card-web-payin.md)). A result that is never notified, or before the pay-in is stored, is read by the
 API itself: at once when the pay-in is stored, otherwise every 5 minutes ([ADR 0013](adr/0013-payin-reconciliation.md)).
+
+## A refund
+
+```
+admin -> POST /admin/payins/{id}/refunds -> [lock pay-in + check what is left + refund CREATED] one transaction
+                                                   |
+                    Mangopay, asked with a key made from our refund id (the same for every try)
+                                                   |
+                    [status + Mangopay id + event] one transaction -> 201 with the refund as it is
+```
+
+Without an answer the refund stays `CREATED` and keeps its amount; the webhook or the reconciliation ends it, and nobody asks
+again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 0014](adr/0014-accounts-sessions-authorisation.md).
 
 ## Enforced, not just written
 

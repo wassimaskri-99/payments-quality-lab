@@ -39,6 +39,8 @@ the personal data of everybody. No e-mail is sent by this project, so an address
   error at start-up. No session: `401 UNAUTHENTICATED`. Wrong role on `/admin/*`: `403 FORBIDDEN`. The use cases receive the
   actor and decide ownership: what belongs to somebody else answers exactly like what does not exist (`404 NOT_FOUND`, and
   `422 PAYER_NOT_FOUND` for `POST /payins`), checked **before** the idempotency key. An admin can read everything and cannot pay.
+- **Sessions for the tests.** `POST /__test/sessions` opens one without a password, an admin's too. It needs `TEST_HOOKS=1` **and**
+  `TEST_SESSIONS=1`; no file of `config/env/` sets the second one, `test` included, and a test checks it.
 - **Logs.** `accountId` in each request line. Never the e-mail, the cookie, the token or its hash.
 
 **Alternatives rejected.** *JWT*: cannot be revoked without a table, which is a session. *Sign-up inside `POST /users`*: a
@@ -48,7 +50,9 @@ paper, but depends on how browsers treat the reload after a payment. *First acco
 
 **Consequences.** One read more in the database per request. With `memory`, a restart signs everybody out and loses the accounts,
 as it already loses the payers. Known limits: anybody can keep an address blocked by failing 10 times every 15 minutes;
-one try on each of many addresses is slowed down by scrypt only; no change, reset or verification of a user's password; no
+one try on each of many addresses is slowed down by scrypt only; about 12 anonymous calls per second (two hashes of 164 ms at a
+time) keep the queue full, and then most people get `429` at the sign-in and the sign-up, admins included: only a limit per IP in the proxy helps;
+whoever signs up first with the address of a future admin keeps it as a user; no change, reset or verification of a user's password; no
 second factor for admins. Passwords need HTTPS: none is configured here, so no real person before that.
 
 Protected by: a test that starts the API with a route without `access`; one table of every route × (nobody, owner, other user,

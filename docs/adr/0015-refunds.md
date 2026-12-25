@@ -21,7 +21,9 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   3. One transaction: Mangopay's id, status and event, only if the refund is still `CREATED`.
 - **Outcome of step 2.** `REJECTED`: refund `FAILED`, its amount is free again, except for `401`, `403` and `408`: they are given before
   Mangopay looks at the key, so they say nothing of an earlier try and count as `UNAVAILABLE`. `TIMEOUT` or `UNAVAILABLE`: nobody knows, the refund
-  stays `CREATED` and keeps its amount. The answer is `201` with the refund in all three cases: it exists, its status tells the rest.
+  stays `CREATED` and keeps its amount. **Known gap**: a token request refused with another 4xx (`400`, `404`) is still taken for a
+  refusal of the refund, although the refund was not asked: it frees an amount that an earlier try may have given back. To correct
+  before real money. The answer is `201` with the refund in all three cases: it exists, its status tells the rest.
 - **Our own `Idempotency-Key`** is `request_key`, in the same transaction as the refund: no lease. Same key and content: the refund
   as it is now (`Idempotent-Replayed: true`), Mangopay is not asked. Other content: `422`. Kept as long as the refund.
 - **Result later.** `PAYIN_REFUND_SUCCEEDED | FAILED` only says "look": the refund is read again at Mangopay (id, pay-in, amount and
@@ -40,16 +42,22 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   of the role). The log line holds our ids only.
 - **Dashboard and ledger.** The API never reads the database of the ledger. `ledger-view` gets `GET /totals` (credits and debits per
   currency), read over HTTP (`LEDGER_URL`, 2 s, one try). Not set or down: the dashboard answers all the same, with `LEDGER_UNAVAILABLE`.
+  `LEDGER_GAP` waits for 5 minutes without any result, so it stays silent as long as payments follow each other faster than that: the
+  `gap` of each currency is always shown.
 
 **Alternatives rejected.** *Ask first, store after*, as for pay-ins: a crash would leave a refund nobody knows. *Client key towards
 Mangopay*: two admins, two keys, two refunds, and nothing to replay after a restart. *Status `REFUNDED` on the pay-in*: breaks "final",
 and says nothing of a partial one. *Totals of the ledger by events back to the API*: a second flow for four numbers.
 
 **Consequences.** Two tables written, one lock on one pay-in. The worker must be deployed **before** the API that sends `refund`: an
-older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose. No refund of a refund, no dispute.
+older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose; what this person finds
+cannot be recorded: the amount stays reserved and the alert stays on.
+All this holds with `PERSISTENCE=postgres` only. With `memory` (today every file of `config/env/`), a restart forgets the pay-ins and
+the refunds, one without an answer included, and the ledger, which does not forget at the same moment, then shows a gap. No refund of a refund, no dispute.
 
 **To check in the official doc.** `Fees` of 0
-accepted. Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key.
+accepted. Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key. Whether a known key gets its `409`
+before the content is checked: if not, asking again for a refund already made could get a `400`, taken for a refusal.
 
 Protected by: the refund suite shared by memory and PostgreSQL (20 simultaneous refunds, sum never above), a kill between
 steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h 01, one debit for three notifications.
