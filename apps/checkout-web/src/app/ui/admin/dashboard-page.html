@@ -1,0 +1,132 @@
+<h1>Tableau de bord</h1>
+<nav class="periods" aria-label="Période">
+  @for (choice of periods; track choice.name) {
+  <a
+    routerLink="/admin"
+    [queryParams]="{ periode: choice.name }"
+    [class.current]="choice === period()"
+    [attr.aria-current]="choice === period() ? 'true' : null"
+    >{{ choice.label }}</a
+  >
+  }
+</nav>
+@let result = dashboard.result(); @if (result?.kind === 'failed') {
+<app-failure-notice
+  attempt="load"
+  [failure]="result.failure"
+  [busy]="dashboard.loading()"
+  (retry)="dashboard.retry()"
+/>
+} @else if (!result) {
+<p role="status">Chargement du tableau de bord…</p>
+} @else { @let board = result.value;
+<p class="hint">
+  Du {{ board.from | date: "d MMMM 'à' HH:mm" : '' : 'fr' }} au {{ board.to | date: "d MMMM 'à' HH:mm" : '' : 'fr' }}.
+</p>
+
+<h2>Alertes</h2>
+@if (alerts().length === 0) {
+<p>Rien à signaler.</p>
+} @else {
+<ul class="alerts">
+  @for (line of alerts(); track line.alert) {
+  <li>
+    {{ line.text }} @if (line.payments; as payments) {
+    <a routerLink="/admin/paiements" [queryParams]="payments.query">{{ payments.label }}</a>
+    }
+  </li>
+  }
+</ul>
+}
+
+<h2>Paiements de la période</h2>
+@if (board.totals.length === 0) {
+<p>Aucun paiement sur cette période.</p>
+} @else {
+<table role="table">
+  <caption class="visually-hidden">
+    Paiements commencés dans la période, par devise
+  </caption>
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Devise</th>
+      <th scope="col" role="columnheader" class="number">Payés</th>
+      <th scope="col" role="columnheader" class="number">En attente</th>
+      <th scope="col" role="columnheader" class="number">Échoués</th>
+      <th scope="col" role="columnheader" class="number">Remboursés</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    @for (line of board.totals; track line.currency) {
+    <tr role="row">
+      <th scope="row" role="rowheader">{{ line.currency }}</th>
+      @for (cell of [ { label: 'Payés', total: line.succeeded }, { label: 'En attente', total: line.withoutResult }, {
+      label: 'Échoués', total: line.failed }, { label: 'Remboursés', total: line.refunded } ]; track cell.label) {
+      <td role="cell" class="number" [attr.data-label]="cell.label">
+        <span>{{ cell.total.cents | money: line.currency }} <span class="quiet">({{ cell.total.count }})</span></span>
+      </td>
+      }
+    </tr>
+    }
+  </tbody>
+</table>
+@if (board.failureRate !== undefined) {
+<p>Taux d'échec, toutes devises : {{ board.failureRate | percent: '1.0-1' : 'fr' }}</p>
+} }
+
+<h2>Sans résultat</h2>
+<p class="hint">Depuis le début, quelle que soit la période.</p>
+<table role="table">
+  <caption class="visually-hidden">
+    Opérations sans résultat
+  </caption>
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Opération</th>
+      <th scope="col" role="columnheader" class="number">En retard</th>
+      <th scope="col" role="columnheader" class="number">À vérifier par une personne</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    @for (line of [ { name: 'Paiements', waiting: board.payments }, { name: 'Remboursements', waiting: board.refunds }
+    ]; track line.name) {
+    <tr role="row">
+      <th scope="row" role="rowheader">{{ line.name }}</th>
+      <td role="cell" class="number" data-label="En retard">{{ line.waiting.count }}</td>
+      <td role="cell" class="number" data-label="À vérifier par une personne">{{ line.waiting.abandoned }}</td>
+    </tr>
+    }
+  </tbody>
+</table>
+
+<h2>Registre comptable</h2>
+@if (board.ledger; as ledger) { @if (ledger.length === 0) {
+<p>Le registre est vide.</p>
+} @else {
+<p class="hint">Depuis le début. Un écart de zéro : tout est enregistré.</p>
+<table role="table">
+  <caption class="visually-hidden">
+    Registre comptable, par devise
+  </caption>
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Devise</th>
+      <th scope="col" role="columnheader" class="number">Crédits</th>
+      <th scope="col" role="columnheader" class="number">Débits</th>
+      <th scope="col" role="columnheader" class="number">Écart</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    @for (line of ledger; track line.currency) {
+    <tr role="row">
+      <th scope="row" role="rowheader">{{ line.currency }}</th>
+      <td role="cell" class="number" data-label="Crédits">{{ line.credits | money: line.currency }}</td>
+      <td role="cell" class="number" data-label="Débits">{{ line.debits | money: line.currency }}</td>
+      <td role="cell" class="number" data-label="Écart">{{ line.gap | money: line.currency }}</td>
+    </tr>
+    }
+  </tbody>
+</table>
+} } @else {
+<p>Le registre ne répond pas : aucune comparaison pour le moment.</p>
+} }

@@ -3,10 +3,12 @@
 // share one broker. Base ports: 3300, not 3000 (docker compose API) and 3400, not 3100 (docker compose worker).
 const BASE = {
   api: 3300,
-  apiExtra: 3310, // an API that a test starts and stops itself
+  apiExtra: 3310, // an API (and a worker) that a test starts and stops itself
   worker: 3400,
+  workerExtra: 3410,
   prism: 4010,
   wiremock: 4020,
+  mangopay: 4030, // the mock that remembers pay-ins (mocks/mangopay), for the front-end
   front: 5173,
   postgres: 5440, // not 5432: docker compose, or a PostgreSQL installed on the machine
   postgresControl: 5441,
@@ -32,8 +34,10 @@ export function laneFrom(env: Readonly<Record<string, string | undefined>>): Lan
     api: BASE.api + offset,
     apiExtra: BASE.apiExtra + offset,
     worker: BASE.worker + offset,
+    workerExtra: BASE.workerExtra + offset,
     prism: BASE.prism + offset,
     wiremock: BASE.wiremock + offset,
+    mangopay: BASE.mangopay + offset,
     front: BASE.front + offset,
     postgres: BASE.postgres + offset,
     postgresControl: BASE.postgresControl + offset,
