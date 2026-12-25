@@ -91,6 +91,9 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network, unreadable answer). A `401` renews the token once and starts one more round |
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
 | `PROVIDER_RETRY_AFTER_MAX_MS` | payments-api | `2000` (0–60000) | Longest wait accepted from the `Retry-After` of a 429 (used instead of the backoff); `0` ignores it. Lengthens the lease below |
+| `ADMIN_ACCOUNTS` | payments-api | none: no admin, and a warning | **Secret**. Comma-separated `email=hash`, each hash made by `npm run password:hash`. The only admins there are: one that is removed, or whose hash changes, loses its sessions at the next start ([ADR 0014](docs/adr/0014-accounts-sessions-authorisation.md)) |
+| `SESSION_TTL_MINUTES` | payments-api | `480` (1–10080) | Life of a session, never prolonged |
+| `SESSION_COOKIE_SECURE` | payments-api | `1` | `0` = the session cookie also goes over `http`: this machine only |
 | `RETURN_URL_ORIGINS` | payments-api | none: any `http(s)` site | Comma-separated origins (`https://shop.example.com,http://localhost:5173`) a payer may be sent back to; another `returnUrl` gets `400` ([ADR 0006](docs/adr/0006-card-web-payin.md)) |
 | `KAFKA_BROKERS` | both | API: none (events go nowhere, development only) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
@@ -184,6 +187,10 @@ database of docker compose. Each test worker gets its own database.
 `POST /accounts` signs up: the payer at Mangopay and the account to sign in with, stored together
 ([ADR 0014](docs/adr/0014-accounts-sessions-authorisation.md)). The password (12 to 128 characters) is only stored as a salted
 scrypt hash. At most 2 hashes run and 20 wait per process, then `429`.
+`POST /session` signs in and sets the cookie `session` (opaque token, `HttpOnly; Secure; SameSite=Lax`); `GET /session` says who is
+signed in, `DELETE /session` signs out. 10 attempts per e-mail in 15 minutes, then `429`. Admins only come from
+`ADMIN_ACCOUNTS`. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
+sessions with `tests/support/sessions.ts`, without a password (`POST /__test/sessions`, only with `TEST_HOOKS=1`).
 
 ```bash
 read -rs P && printf %s "$P" | npm run -s password:hash; unset P   # the hash of a password, typed without echo

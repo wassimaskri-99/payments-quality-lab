@@ -15,7 +15,7 @@ interface CreateUserRequest {
 export function payersRoutes(app: FastifyInstance, useCases: { createPayer: CreatePayer; getPayer: GetPayer }): void {
   app.post<{ Body: CreateUserRequest }>(
     '/users',
-    { schema: { body: bodySchema('CreateUserRequest') } },
+    { config: { access: 'public' }, schema: { body: bodySchema('CreateUserRequest') } },
     async (req, reply) => {
       const { payer, replayed } = await useCases.createPayer.execute(
         { ...req.body, idempotencyKey: idempotencyKeyOf(req) },
@@ -25,5 +25,7 @@ export function payersRoutes(app: FastifyInstance, useCases: { createPayer: Crea
     },
   );
 
-  app.get<{ Params: { id: string } }>('/users/:id', async req => useCases.getPayer.execute(req.params.id));
+  app.get<{ Params: { id: string } }>('/users/:id', { config: { access: 'public' } }, async req =>
+    useCases.getPayer.execute(req.params.id),
+  );
 }

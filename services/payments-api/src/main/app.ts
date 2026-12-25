@@ -2,15 +2,21 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
 import { requestLine } from '../infrastructure/logging/request-line.js';
+import { failureReason } from '../infrastructure/messaging/failure-reason.js';
+import { registerAccess } from '../interface/http/access.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
+import { registerNoStore } from '../interface/http/no-store.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
 import { accountsRoutes } from '../interface/http/routes/accounts.routes.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
 import { payinsRoutes } from '../interface/http/routes/payins.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
+import { sessionRoutes } from '../interface/http/routes/session.routes.js';
 import { testHookRoutes } from '../interface/http/routes/test-hooks.routes.js';
+import { testSessionRoutes } from '../interface/http/routes/test-sessions.routes.js';
 import { webhookRoutes } from '../interface/http/routes/webhooks.routes.js';
+import { sessionCookie } from '../interface/http/session-cookie.js';
 import { answerUnreadable, answerUnroutable, registerUnknownRoute } from '../interface/http/unroutable.js';
 import { alertsIn } from './alerts.js';
 import { startBackgroundWork } from './background.js';
@@ -66,11 +72,19 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   const background = startBackgroundWork(c, cfg, app.log);
 
   registerCorrelation(app);
+  registerNoStore(app);
   registerGracefulClose(app, cfg.shutdownRequestsTimeoutMs);
   registerErrorPresenter(app);
   registerUnknownRoute(app);
+  registerAccess(app, c.readSession);
   registerRoutes(app, c, cfg);
 
+  // the database can be down or not migrated yet: the API starts, and what needs the admins tries again (storage 503)
+  app.addHook('onReady', () =>
+    c.adminsUpToDate().catch(error => {
+      app.log.warn({ reason: failureReason(error) }, 'admins not stored yet, next try when somebody signs in');
+    }),
+  );
   app.addHook('preClose', async () => background.beginStop());
   app.addHook('onClose', async () => {
     await background.stop();
@@ -87,10 +101,14 @@ function registerRoutes(app: FastifyInstance, c: Container, cfg: AppConfig): voi
     eventsAccepted: () => (c.storage.pendingEvents ? Promise.resolve(true) : c.publisher.isReady()),
     storageReady: () => c.storage.isReady(),
   });
+  const cookie = sessionCookie({ secure: cfg.accounts.secureCookie });
   accountsRoutes(app, { createAccount: c.createAccount });
+  sessionRoutes(app, { signIn: c.signIn, signOut: c.signOut, cookie });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
   payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin });
   webhookRoutes(app, { receive: c.receiveNotification });
-  if (cfg.testHooks)
-    testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
+  if (!cfg.testHooks) return;
+  testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
+  const { accounts, unitOfWork } = c.storage;
+  testSessionRoutes(app, { accounts, unitOfWork, openSession: c.openSession, cookie });
 }

@@ -16,7 +16,7 @@ export function testHookRoutes(
   app: FastifyInstance,
   deps: { payers: PayerRepository; publisher: RecordingEventPublisher; pendingEvents: PendingEvents | undefined },
 ): void {
-  app.post<{ Body: SeedPayerRequest }>('/__test/users', async (req, reply) => {
+  app.post<{ Body: SeedPayerRequest }>('/__test/users', { config: { access: 'public' } }, async (req, reply) => {
     const providerUserId = `user_m_seeded_${req.body.id}`; // one provider user per payer, like Mangopay
     await deps.payers.save({
       id: PayerId.parse(req.body.id),
@@ -29,16 +29,20 @@ export function testHookRoutes(
     return reply.code(201).send({ ...req.body, providerUserId });
   });
 
-  app.get('/__test/published', async () => deps.publisher.published);
+  app.get('/__test/published', { config: { access: 'public' } }, async () => deps.publisher.published);
 
-  app.get('/__test/outbox', async () => deps.pendingEvents?.backlog() ?? { pending: 0, oldestAgeSeconds: 0 });
+  app.get(
+    '/__test/outbox',
+    { config: { access: 'public' } },
+    async () => deps.pendingEvents?.backlog() ?? { pending: 0, oldestAgeSeconds: 0 },
+  );
 
-  app.delete('/__test/published', async (_req, reply) => {
+  app.delete('/__test/published', { config: { access: 'public' } }, async (_req, reply) => {
     deps.publisher.published.length = 0;
     return reply.code(204).send();
   });
 
-  app.put<{ Body: { down: boolean } }>('/__test/event-bus', async (req, reply) => {
+  app.put<{ Body: { down: boolean } }>('/__test/event-bus', { config: { access: 'public' } }, async (req, reply) => {
     deps.publisher.down = req.body.down;
     return reply.code(204).send();
   });

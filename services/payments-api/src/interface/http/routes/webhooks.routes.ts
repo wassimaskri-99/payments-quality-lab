@@ -14,7 +14,7 @@ interface MangopayHookQuery {
 export function webhookRoutes(app: FastifyInstance, useCases: { receive: ReceiveProviderNotification }): void {
   app.get<{ Querystring: MangopayHookQuery }>(
     '/hooks/mangopay',
-    { schema: { querystring: querySchema('/hooks/mangopay', 'get') } },
+    { config: { access: 'public' }, schema: { querystring: querySchema('/hooks/mangopay', 'get') } },
     async req => ({
       status: await useCases.receive.execute(
         { eventType: req.query.EventType, resourceId: req.query.RessourceId, unixDate: Number(req.query.Date) },

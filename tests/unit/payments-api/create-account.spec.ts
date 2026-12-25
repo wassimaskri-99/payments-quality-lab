@@ -22,7 +22,7 @@ const input = { firstName: 'Ada', lastName: 'Lovelace', email: 'Ada@Example.com'
 const command = { ...input, idempotencyKey: KEY as string | undefined };
 
 /** The use case on the real in-memory storage; Mangopay and scrypt are fakes. */
-function setUp() {
+function setUp(adminsStored = true) {
   const provider = new FakeProvider();
   const hasher = new FakePasswordHasher();
   const { payers, accounts, unitOfWork } = inMemoryStores();
@@ -34,6 +34,7 @@ function setUp() {
     idempotency: inMemoryIdempotency(),
     clock: fixedClock(),
     ids: sequentialIds(),
+    adminsUpToDate: () => (adminsStored ? Promise.resolve() : Promise.reject(new Error('admins not stored'))),
   });
   const signUp = (changes: Partial<typeof command> = {}) =>
     createAccount.execute({ ...command, ...changes }, context());
@@ -155,6 +156,12 @@ test.describe('CreateAccount use case (unit, fake provider and hasher)', () => {
     expect(provider.calls).toEqual([]);
     hasher.failWith = undefined;
     expect((await signUp()).replayed).toBe(false);
+  });
+
+  test('the admins of the environment are not stored yet: nobody signs up, perhaps with the e-mail of one', async () => {
+    const { provider, signUp } = setUp(false);
+    await expect(signUp()).rejects.toThrow('admins not stored');
+    expect(provider.calls).toEqual([]);
   });
 
   test('Mangopay down: PROVIDER_UNAVAILABLE, no account, and the same key works later', async () => {

@@ -15,7 +15,7 @@ interface CreateAccountRequest {
 export function accountsRoutes(app: FastifyInstance, useCases: { createAccount: CreateAccount }): void {
   app.post<{ Body: CreateAccountRequest }>(
     '/accounts',
-    { schema: { body: bodySchema('CreateAccountRequest') } },
+    { config: { access: 'public' }, schema: { body: bodySchema('CreateAccountRequest') } },
     async (req, reply) => {
       const command = { ...req.body, idempotencyKey: idempotencyKeyOf(req) };
       const { payer, replayed } = await useCases.createAccount.execute(command, contextOf(req));

@@ -343,7 +343,6 @@ paths:
   /session:
     post:
       operationId: signIn
-      x-planned-in: PQL-22
       summary: Sign in - always opens a new session
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -382,7 +381,6 @@ paths:
           $ref: '#/components/responses/StorageUnavailable'
     get:
       operationId: readSession
-      x-planned-in: PQL-22
       summary: Who is signed in
       security: [{ session: [] }]
       parameters:
@@ -402,7 +400,6 @@ paths:
           $ref: '#/components/responses/StorageUnavailable'
     delete:
       operationId: signOut
-      x-planned-in: PQL-22
       summary: Sign out - the session no longer exists, also when there was none
       parameters:
         - $ref: '#/components/parameters/RequestId'

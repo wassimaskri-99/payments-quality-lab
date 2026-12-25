@@ -1,6 +1,7 @@
 import { STATUS_CODES } from 'node:http';
 import type { Socket } from 'node:net';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { NO_STORE } from './no-store.js';
 import type { ErrorBody } from './presenters/error.presenter.js';
 
 // Requests that reach no route. Fastify answers them with a shape of its own that repeats the address, query string
@@ -24,7 +25,12 @@ export function registerUnknownRoute(app: FastifyInstance): void {
  */
 export function answerUnroutable(error: FastifyError, req: FastifyRequest, reply: FastifyReply): void {
   const [status, body] = error.code === 'FST_ERR_MAX_PARAM_LENGTH' ? [404, UNKNOWN] : [400, UNDECODABLE];
-  void reply.code(status).header('X-Request-Id', req.id).header('Connection', 'close').send(body);
+  void reply
+    .code(status)
+    .header('X-Request-Id', req.id)
+    .header(...NO_STORE)
+    .header('Connection', 'close')
+    .send(body);
 }
 
 const STATUS_OF_SOCKET_ERROR: Readonly<Record<string, number>> = {
@@ -40,6 +46,7 @@ export function answerUnreadable(error: NodeJS.ErrnoException, socket: Socket, r
   const head = [
     `HTTP/1.1 ${status} ${STATUS_CODES[status]}`,
     `X-Request-Id: ${requestId}`,
+    NO_STORE.join(': '),
     'Content-Type: application/json; charset=utf-8',
     `Content-Length: ${Buffer.byteLength(body)}`,
     'Connection: close',

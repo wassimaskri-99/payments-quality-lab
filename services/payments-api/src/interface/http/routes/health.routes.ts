@@ -12,9 +12,13 @@ export interface HealthInfo {
 
 /** /health = the process is up (liveness). /ready = it can do its job (readiness: events accepted, storage reachable). */
 export function healthRoutes(app: FastifyInstance, info: HealthInfo): void {
-  app.get('/health', async () => ({ status: 'ok', providerMode: info.providerMode, eventBus: info.eventBus() }));
+  app.get('/health', { config: { access: 'public' } }, async () => ({
+    status: 'ok',
+    providerMode: info.providerMode,
+    eventBus: info.eventBus(),
+  }));
 
-  app.get('/ready', async (_req, reply) => {
+  app.get('/ready', { config: { access: 'public' } }, async (_req, reply) => {
     const [events, storage] = await Promise.all([info.eventsAccepted(), info.storageReady()]);
     if (events && storage) return { status: 'ready', eventBus: info.eventBus() };
     const body: ErrorBody = { code: 'NOT_READY', message: `${events ? 'Storage' : 'Event bus'} unreachable` };

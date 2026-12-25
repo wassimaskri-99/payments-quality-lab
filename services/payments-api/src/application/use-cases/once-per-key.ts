@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import { ApplicationError } from '../application-error.js';
 import type { IdempotencyStore } from '../ports/idempotency-store.js';
+import { sha256 } from './sha256.js';
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -25,7 +25,7 @@ export async function oncePerKey<T>(
   content: readonly (string | number)[],
   work: () => Promise<T>,
 ): Promise<{ readonly value: T; readonly replayed: boolean }> {
-  const fingerprint = createHash('sha256').update(JSON.stringify(content)).digest('hex');
+  const fingerprint = sha256(JSON.stringify(content));
   const outcome = await store.run(key, fingerprint, work);
   if (outcome.kind === 'conflict') throw keyReused();
   if (outcome.kind === 'in_progress') {

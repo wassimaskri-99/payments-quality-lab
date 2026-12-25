@@ -46,10 +46,13 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
       onPurged: deleted => log.info({ deleted }, `expired ${what} purged`),
       onError: err => log.warn({ err }, `purge of ${what} failed, next try at the next interval`),
     });
+  const now = () => systemClock.now();
   const stopPurges = [
+    purge('sessions', () => c.storage.sessions.purgeExpired(now())),
+    purge('sign-in attempts', () => c.storage.attempts.purgeExpired(now())),
     purge('idempotency keys', () => c.idempotency.purgeExpired()),
     purge('webhook receipts and published events', () =>
-      c.storage.purgeEvents(new Date(systemClock.now().getTime() - cfg.outbox.retentionDays * DAY_MS)),
+      c.storage.purgeEvents(new Date(now().getTime() - cfg.outbox.retentionDays * DAY_MS)),
     ),
   ];
   const { relayOutbox } = c;

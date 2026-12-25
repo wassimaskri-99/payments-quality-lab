@@ -15,7 +15,7 @@ interface CreatePayinRequest {
 export function payinsRoutes(app: FastifyInstance, useCases: { createPayin: CreatePayin; getPayin: GetPayin }): void {
   app.post<{ Body: CreatePayinRequest }>(
     '/payins',
-    { schema: { body: bodySchema('CreatePayinRequest') } },
+    { config: { access: 'public' }, schema: { body: bodySchema('CreatePayinRequest') } },
     async (req, reply) => {
       const { payin, replayed } = await useCases.createPayin.execute(
         { ...req.body, idempotencyKey: idempotencyKeyOf(req) },
@@ -25,5 +25,7 @@ export function payinsRoutes(app: FastifyInstance, useCases: { createPayin: Crea
     },
   );
 
-  app.get<{ Params: { id: string } }>('/payins/:id', async req => useCases.getPayin.execute(req.params.id));
+  app.get<{ Params: { id: string } }>('/payins/:id', { config: { access: 'public' } }, async req =>
+    useCases.getPayin.execute(req.params.id),
+  );
 }

@@ -23,6 +23,8 @@ export interface CreateAccountDeps {
   readonly idempotency: IdempotencyStore<Payer>;
   readonly clock: Clock;
   readonly ids: Pick<IdGenerator, 'newPayerId' | 'newAccountId'>;
+  /** Resolves once the admins of the environment are stored: before, somebody could take the e-mail of one of them. */
+  readonly adminsUpToDate: () => Promise<void>;
 }
 
 interface Credentials {
@@ -40,6 +42,7 @@ export class CreateAccount {
     const key = requireKey(cmd.idempotencyKey);
     const identity = parseIdentity(cmd);
     const credentials = { email: LoginEmail.parse(cmd.email), password: Password.choose(cmd.password) };
+    await this.deps.adminsUpToDate();
     // without the password: a fast hash of it would be stored
     const content = ['account', identity.firstName, identity.lastName, identity.email];
     const { value, replayed } = await oncePerKey(this.deps.idempotency, key, content, () =>
