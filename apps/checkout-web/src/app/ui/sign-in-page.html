@@ -1,0 +1,31 @@
+<h1>Connexion</h1>
+@if (reason(); as why) {
+<p class="lead" role="status">{{ why }}</p>
+} @if (failure(); as failed) {
+<app-failure-notice attempt="signIn" [failure]="failed" [busy]="sending()" (retry)="submit()" />
+}
+
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate [attr.aria-busy]="sending()">
+  <app-text-field
+    name="email"
+    label="Adresse e-mail"
+    type="email"
+    autocomplete="username"
+    required
+    [control]="form.controls.email"
+    [readonly]="sending()"
+    [problem]="missing().email ? 'Indiquez votre adresse e-mail.' : undefined"
+  />
+  <app-text-field
+    name="password"
+    label="Mot de passe"
+    type="password"
+    autocomplete="current-password"
+    required
+    [control]="form.controls.password"
+    [readonly]="sending()"
+    [problem]="missing().password ? 'Indiquez votre mot de passe.' : undefined"
+  />
+  <button type="submit" [attr.aria-disabled]="sending()">{{ sending() ? 'Connexion…' : 'Se connecter' }}</button>
+</form>
+<p class="after">Pas encore de compte ? <a routerLink="/inscription">Créer un compte</a></p>
