@@ -150,6 +150,24 @@ export function refundRepositorySuite(test: typeof baseTest, adapter: string, st
       expect(await inUnit(({ refunds }) => refunds.findById(second.id))).toEqual(second);
     });
 
+    test('the id of Mangopay is stored once: a change that has another one, or none, is not stored', async () => {
+      const { store } = await setUp();
+      const refund = await store();
+      const known = acknowledgeRefund(refund, { providerRefundId: `refund_m_${refund.id}` }, at(1));
+      await inUnit(({ refunds }) => refunds.update(known));
+      const other = acknowledgeRefund(
+        refund,
+        { providerRefundId: `refund_m_other_${refund.id}`, result: { status: 'SUCCEEDED' } },
+        at(2),
+      );
+      // both were made from the refund as it was before Mangopay gave its id
+      for (const late of [other, refuseRefund(refund, at(2))]) {
+        expect(await inUnit(({ refunds }) => refunds.update(late))).toBe(false);
+      }
+      expect(await inUnit(({ refunds }) => refunds.findById(refund.id))).toEqual(known);
+      expect(await inUnit(({ refunds }) => refunds.update(done(refund)))).toBe(true);
+    });
+
     test('refunds without a result: older ones only when Mangopay has given an id; by date then id, page after page', async () => {
       // years of its own: with PostgreSQL the other tests leave refunds in the same table
       const then = (ms: number) => new Date(Date.UTC(2001, 0, 1) + ms);

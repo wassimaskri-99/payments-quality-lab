@@ -74,11 +74,25 @@ Feature: Mangopay webhook — GET /hooks/mangopay?EventType=&RessourceId=&Date=
       | eventType                                           | resource   |
       | PAYIN_NORMAL_FAILED                                 | payin      |
       | PAYIN_NORMAL_PROCESSING_STATUS_PENDING_SUCCEEDED    | payin      |
-      | PAYIN_REFUND_SUCCEEDED                              | refund     |
+      | PAYIN_REFUND_CREATED                                | refund     |
       | PAYIN_REPUDIATION_CREATED                           | repudiation |
       | DISPUTE_ACTION_REQUIRED                             | dispute    |
       | USER_ACCOUNT_ACTIVATED                              | user       |
       | USER_KYC_REGULAR                                    | user       |
+
+  # A refund that Mangopay does not confirm: it may be ours, with an answer that was lost (docs/adr/0015-refunds.md).
+  Scenario Outline: the result of an unknown refund is refused as long as Mangopay does not confirm it — <eventType>
+    Given path 'hooks', 'mangopay'
+    And params { EventType: '<eventType>', RessourceId: '#(data.providerId("refund"))', Date: '#(data.unixTime())' }
+    When method get
+    Then status 502
+    And match response == contract.schema('Error')
+    And match response.code == '#regex PROVIDER_(UNAVAILABLE|REJECTED)'
+
+    Examples:
+      | eventType              |
+      | PAYIN_REFUND_SUCCEEDED |
+      | PAYIN_REFUND_FAILED    |
 
   Scenario Outline: boundary accepted — <case>
     Given path 'hooks', 'mangopay'

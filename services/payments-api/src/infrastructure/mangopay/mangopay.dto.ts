@@ -63,6 +63,8 @@ export interface MangopayRefundDto {
   readonly DebitedFunds: MangopayMoneyDto;
   /** The pay-in. */
   readonly InitialTransactionId: string;
+  /** What we sent with the request, given back as it is. */
+  readonly Tag?: string;
 }
 
 export interface MangopayCardWebPayInDto {

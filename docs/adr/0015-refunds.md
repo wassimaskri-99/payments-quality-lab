@@ -28,6 +28,22 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   as it is now (`Idempotent-Replayed: true`), Mangopay is not asked. Other content: `422`. Kept as long as the refund.
 - **Result later.** `PAYIN_REFUND_SUCCEEDED | FAILED` only says "look": the refund is read again at Mangopay (id, pay-in, amount and
   currency checked) before anything changes, as in [ADR 0006](0006-card-web-payin.md).
+- **Result of an id we do not know** (PQL-46). The answer that carried this id was lost; after 23 hours nobody asks again, so the
+  notification is the last chance. Mangopay is read, outside any transaction, and only its answer counts: pay-in, amount, result, `Tag`.
+  - **`Tag`** is `payments-quality-lab ref_…`: Mangopay keeps it and gives it back, so it says which refund of ours this is, even
+    among several of the same amount. The key towards Mangopay is still made from the body with the old `Tag`
+    (`payments-quality-lab`): otherwise a refund asked before this change and asked again after it would get a second key, and be made twice.
+  - The refund is ours when it is `CREATED`, without an id, of this pay-in, amount and currency, **and** the `Tag` names it, or is the old
+    one and no other refund fits. Then id, result, receipt and event are stored in one transaction, under the lock of the pay-in.
+    The event has the id of a result read by us, never that of the notification: it may have left before, without the refund.
+  - It may be ours but nothing proves which one (old `Tag` and several fit; no `Tag` of ours, so maybe made in Mangopay itself; the named one
+    has another amount or has ended): nothing is guessed, no refund changes, one `error` line gives the ids to compare. `REFUNDS_WITHOUT_RESULT` stays on.
+  - None fits: an event without a refund and, for a success, a warning, as before. Not confirmed, unknown to Mangopay (`404`) or
+    Mangopay down: `502` or `504`, nothing stored, so it is notified again.
+  - **Abuse.** Anybody can call the webhook, and each call with an unknown id now costs one read at Mangopay: one attempt, no
+    transaction open, nothing stored unless Mangopay confirms. No limit of our own: `POST /users` already costs a creation to a
+    caller without a session, and a notification about a running pay-in up to three reads. A limit per IP belongs to the proxy ([ADR
+    0014](0014-accounts-sessions-authorisation.md)).
 - **Reconciliation**, in the pass of [ADR 0013](0013-payin-reconciliation.md), for refunds `CREATED` for 5 minutes (a request lasts
   77 s at most): with Mangopay's id, read it, for 7 days; without it, send step 2 again with the same key, **only during the first 23 hours**.
   Mangopay forgets a key after 24 hours: later, the same request would be a second refund. Then nobody asks again, the amount stays
@@ -51,17 +67,19 @@ Mangopay*: two admins, two keys, two refunds, and nothing to replay after a rest
 and says nothing of a partial one. *Totals of the ledger by events back to the API*: a second flow for four numbers.
 
 **Consequences.** Two tables written, one lock on one pay-in. The worker must be deployed **before** the API that sends `refund`: an
-older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose; what this person finds
-cannot be recorded: the amount stays reserved and the alert stays on.
+older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose. When Mangopay did make it, its
+notification still records it, whenever it comes (see above); a refund that Mangopay never made cannot be closed: its amount
+stays reserved and the alert stays on.
 All this holds with `PERSISTENCE=postgres` only. With `memory` (today every file of `config/env/`), a restart forgets the pay-ins and
 the refunds, one without an answer included, and the ledger, which does not forget at the same moment, then shows a gap. No refund of a refund, no dispute.
 
 **To check in the official doc.** `Fees` of 0
-accepted. Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key. Whether a known key gets its `409`
+accepted. That `GET /refunds/{RefundId}` gives the `Tag` back like the creation does (without it: the alert, never a guess). Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key. Whether a known key gets its `409`
 before the content is checked: if not, asking again for a refund already made could get a `400`, taken for a refusal.
 
 Protected by: the refund suite shared by memory and PostgreSQL (20 simultaneous refunds, sum never above), a kill between
-steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h 01, one debit for three notifications.
+steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h 01, one debit for three notifications;
+`tests/persistence/late-refund.spec.ts` for the ids we do not know.
 
 **Checked in the official doc.** [`GET /refunds/{RefundId}`](https://docs.mangopay.com/api-reference/refunds/view-refund) and the events
 `PAYIN_REFUND_CREATED | SUCCEEDED | FAILED` ([list](https://docs.mangopay.com/webhooks/event-types)).

@@ -24,7 +24,8 @@ export interface RefundRepository {
   /** All the refunds of a pay-in, the oldest first. */
   findByPayin(payinId: PayinId): Promise<readonly Refund[]>;
   /**
-   * What Mangopay told of a refund, only if it is still CREATED. false = somebody else ended it first, nothing written.
+   * What Mangopay told of a refund, only if it is still CREATED and has no other id at Mangopay. false = somebody else ended it
+   * or gave it its id first, nothing written.
    * Rejects when its id at Mangopay is the one of another refund.
    */
   update(refund: Refund): Promise<boolean>;

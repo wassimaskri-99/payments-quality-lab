@@ -47,6 +47,7 @@ export class InMemoryRefunds {
     const stored = this.refunds.get(refund.id);
     if (stored?.status !== 'CREATED') return false;
     const { id, providerRefundId } = refund;
+    if (stored.providerRefundId !== undefined && stored.providerRefundId !== providerRefundId) return false;
     if (providerRefundId && this.all().some(r => r.id !== id && r.providerRefundId === providerRefundId)) {
       throw new Error('Provider refund already linked to another refund');
     }

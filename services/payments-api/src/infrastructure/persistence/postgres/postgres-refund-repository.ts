@@ -16,7 +16,7 @@ const BY_PAYIN = `${SELECT} WHERE refund.payin_id = $1 ORDER BY refund.created_a
 const BY_PROVIDER_REFUND = `${SELECT} WHERE refund.provider_refund_id = $1`;
 const UPDATE = `
   UPDATE app.refunds SET status = $2, failure_code = $3, provider_refund_id = $4, updated_at = $5
-  WHERE id = $1 AND status = 'CREATED'`;
+  WHERE id = $1 AND status = 'CREATED' AND (provider_refund_id IS NULL OR provider_refund_id = $4)`;
 const REFUNDED = `
   SELECT payin_id, sum(amount_cents)::int AS cents FROM app.refunds
   WHERE payin_id = ANY($1) AND status = 'SUCCEEDED' GROUP BY payin_id`;

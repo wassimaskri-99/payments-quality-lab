@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { CatchUpPayinDeps } from '../application/use-cases/catch-up-payin.js';
 import type { ReadDashboardDeps } from '../application/use-cases/read-dashboard.js';
-import type { ReceiveRefundNotificationDeps } from '../application/use-cases/receive-refund-notification.js';
+import type { ReceiveUnknownRefundDeps } from '../application/use-cases/receive-unknown-refund.js';
 import type { AdminsReport } from '../application/use-cases/sync-admins.js';
 import type { CreateRefundDeps } from '../application/use-cases/create-refund.js';
 import type { ReceiveProviderNotificationDeps } from '../application/use-cases/receive-provider-notification.js';
@@ -13,7 +13,8 @@ import type { OnStorageProblem } from '../infrastructure/persistence/postgres/po
 export interface Alerts {
   readonly onStorageProblem: OnStorageProblem;
   readonly onUnknownSuccess: ReceiveProviderNotificationDeps['onUnknownSuccess'];
-  readonly onUnknownRefundSuccess: ReceiveRefundNotificationDeps['onUnknownSuccess'];
+  readonly onUnknownRefundSuccess: ReceiveUnknownRefundDeps['onUnknownSuccess'];
+  readonly onUndecidedRefund: ReceiveUnknownRefundDeps['onUndecided'];
   readonly onCatchUpFailure: CatchUpPayinDeps['onFailure'];
   readonly onUnknownRefund: CreateRefundDeps['onUnknownResult'];
   readonly onLedgerProblem: ReadDashboardDeps['onLedgerProblem'];
@@ -30,7 +31,12 @@ export const alertsIn = (log: FastifyBaseLogger): Alerts => ({
   onUnknownRefundSuccess: ({ resourceId }, { requestId }) =>
     log.warn(
       { requestId, resourceId: loggableId(resourceId) },
-      'success notified for a refund we do not know: found in the next minutes if it is ours, otherwise made elsewhere',
+      'success notified for a refund that is none of ours, probably made in Mangopay itself: the ledger does not count it',
+    ),
+  onUndecidedRefund: ({ resourceId, type }, suspects, { requestId }) =>
+    log.error(
+      { requestId, type, resourceId: loggableId(resourceId), refundIds: suspects.map(({ id }) => id) },
+      'refund ended at Mangopay that may be one of these of ours, nothing changed: an admin must compare them in Mangopay',
     ),
   onCatchUpFailure: ({ id }, error) =>
     log.warn({ payinId: id, reason: failureReason(error) }, 'result notified early not read, next try later'),

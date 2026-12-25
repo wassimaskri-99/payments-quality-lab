@@ -4,7 +4,7 @@ import type { TransactionalStores } from '../ports/unit-of-work.js';
 
 /**
  * Stores what we have read of a refund at Mangopay and, when it is a result, leaves its event: together, and by one caller only.
- * false = somebody else ended it first, nothing stored. A refund that Mangopay never took has no event: no money, no id.
+ * false = somebody else ended it, or gave it another id, first: nothing stored. A refund that Mangopay never took has no event: no money, no id.
  */
 export async function recordRefund(
   changed: Refund,

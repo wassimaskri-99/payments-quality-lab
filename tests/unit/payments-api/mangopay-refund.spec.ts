@@ -62,6 +62,18 @@ test.describe('MangopayRefundGateway (unit, scripted Mangopay)', () => {
     });
   }
 
+  test('the Tag says which refund of ours it is; the key stays the one of before our id was in the Tag', async () => {
+    const [call] = (await ask(says({ Id: 'refund_m_1', Status: 'SUCCEEDED' }))).calls;
+    expect(JSON.parse(call!.body)).toEqual({
+      AuthorId: 'user_m_1',
+      DebitedFunds: { Currency: 'EUR', Amount: 1000 },
+      Fees: { Currency: 'EUR', Amount: 0 },
+      Tag: 'payments-quality-lab ref_0123456789ab',
+    });
+    // computed with the code of before PQL-46: another key for a refund asked by that version would give back twice
+    expect(call!.idempotencyKey).toBe('c8376cc7-5ba8-65e2-d8cd-866145c313f3');
+  });
+
   test('an answer without an id tells nothing: the refund may exist', async () => {
     expect((await ask(says({ Status: 'SUCCEEDED' }))).outcome).toBe('UNAVAILABLE');
     expect((await ask({ body: 'null' })).outcome).toBe('UNAVAILABLE');
@@ -113,6 +125,50 @@ test.describe('MangopayRefundGateway (unit, scripted Mangopay)', () => {
       expect((await read({ ...refund, ...change })).outcome).toBe('UNAVAILABLE');
     });
   }
+
+  const find = (body: object, id = 'refund_m_1') =>
+    answersOf([says(body)], gateway => gateway.findRefund(id, context()));
+  const shown = {
+    ...{ providerRefundId: 'refund_m_1', providerPayinId: 'payin_m_1' },
+    ...{ amount: { value: 1000, currency: 'EUR' }, result: { status: 'SUCCEEDED' } },
+  };
+
+  for (const [Tag, madeFor] of [
+    ['payments-quality-lab ref_0123456789ab', { madeFor: 'ref_0123456789ab' }],
+    ['payments-quality-lab', { madeFor: 'unnamed' }],
+    ['payments-quality-lab ref_0123456789abc', {}],
+    ['another-app ref_0123456789ab', {}],
+    ['', {}],
+    [null, {}],
+    [undefined, {}],
+  ] as const) {
+    test(`a refund we do not know, with the Tag ${JSON.stringify(Tag)}`, async () => {
+      const { outcome, calls } = await find({ ...refund, Tag });
+      expect(outcome).toEqual({ ...shown, ...madeFor });
+      expect(calls.map(c => `${c.method} ${c.path}`)).toEqual(['GET /v2.01/c/refunds/refund_m_1']);
+    });
+  }
+
+  test('a refund we do not know: still running, failed, or unknown to Mangopay too', async () => {
+    expect((await find({ ...refund, Status: 'CREATED' })).outcome).toEqual({ ...shown, result: undefined });
+    const failed = { status: 'FAILED', failureCode: '101101' };
+    const { outcome } = await find({ ...refund, Status: 'FAILED', ResultCode: '101101' });
+    expect(outcome).toEqual({ ...shown, result: failed });
+    const unknown = await answersOf([{ status: 404 }], gateway => gateway.findRefund('refund_m_1', context()));
+    expect(unknown.outcome).toBe('REJECTED 404');
+  });
+
+  for (const change of [{ Id: 'refund_m_2' }, { InitialTransactionId: undefined }, { DebitedFunds: undefined }]) {
+    test(`a refund we do not know, an answer that proves nothing: another ${Object.keys(change).join()}, or none`, async () => {
+      expect((await find({ ...refund, ...change })).outcome).toBe('UNAVAILABLE');
+    });
+  }
+
+  test('an id chosen by an unknown caller never leads to another address of Mangopay', async () => {
+    for (const id of ['.', '..']) expect(await find(refund, id)).toEqual({ outcome: 'REJECTED', calls: [] });
+    const { calls } = await find(refund, '../users?x#y');
+    expect(calls.map(c => c.path)).toEqual(['/v2.01/c/refunds/..%2Fusers%3Fx%23y']);
+  });
 
   test('already asked (409): the first answer is read, whatever it was', async () => {
     const already = (StatusCode: string, Resource: object) =>

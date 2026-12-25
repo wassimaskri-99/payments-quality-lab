@@ -1,95 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { ApplicationError } from '@payments-api/application/application-error';
 import { ProviderFailure } from '@payments-api/application/ports/payment-provider';
-import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
-import { ReceiveRefundNotification } from '@payments-api/application/use-cases/receive-refund-notification';
-import { ReconcileRefunds } from '@payments-api/application/use-cases/reconcile-refunds';
-import { SendRefund } from '@payments-api/application/use-cases/send-refund';
-import { SettleRefund } from '@payments-api/application/use-cases/settle-refund';
-import { settlePayin } from '@payments-api/domain/payin/payin';
-import { acknowledgeRefund, type Refund, type RefundResult, refuseRefund } from '@payments-api/domain/refund/refund';
+import { type Refund, refuseRefund } from '@payments-api/domain/refund/refund';
 import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import { eventSchemaErrors } from '@support/events';
-import { aContext, aPayin } from '@support/payment-events';
-import { aPayer } from '@support/suites/payer-repository.suite';
-import { aRefund } from '@support/suites/refund-repository.suite';
-import { anAdmin } from '@support/suites/session-storage.suite';
-import { context, failure, FakePayinProvider, FakePublisher, FakeRefundProvider, inMemoryStores } from './fakes';
+import { context, failure } from './fakes';
+import { codeOf, DAY, FAILED, HOUR, MINUTE, setUp, START, SUCCEEDED, WEBHOOK } from './refund-world';
 
-const START = Date.parse('2026-12-25T10:00:00.000Z');
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-const WEBHOOK = context('22222222-2222-4222-8222-222222222222');
-const SUCCEEDED: RefundResult = { status: 'SUCCEEDED' };
-const FAILED: RefundResult = { status: 'FAILED', failureCode: '101101' };
-
-/** A pay-in with refunds in the real in-memory storage; Mangopay and Kafka are fakes, and the clock moves by hand. */
-async function setUp() {
-  let ms = START;
-  const clock = { now: () => new Date(ms) };
-  const publisher = new FakePublisher();
-  const { payers, unitOfWork } = inMemoryStores(publisher);
-  const payer = await payers.save(aPayer());
-  const payin = settlePayin(aPayin(payer.id), { status: 'SUCCEEDED' }, new Date(START));
-  await unitOfWork.run(async ({ payins }) => {
-    await payins.create({ ...payin, status: 'CREATED' }, aContext());
-    await payins.changeStatus(payin, 'CREATED', aContext());
-  });
-  const provider = new FakeRefundProvider();
-  const admin = anAdmin();
-  const sendRefund = new SendRefund({ provider, unitOfWork, payers, clock });
-  const settleRefund = new SettleRefund({ unitOfWork, provider, sendRefund, clock });
-  const reconciler = () =>
-    new ReconcileRefunds({
-      unitOfWork,
-      settleRefund,
-      clock,
-      newRequestId: () => WEBHOOK.requestId,
-    });
-  const reconcile = reconciler();
-  const unknown: string[] = [];
-  const receive = new ReceiveProviderNotification({
-    unitOfWork,
-    provider: new FakePayinProvider(),
-    clock,
-    onUnknownSuccess: () => undefined,
-    refundNotifications: new ReceiveRefundNotification({
-      unitOfWork,
-      provider,
-      onUnknownSuccess: ({ resourceId }) => void unknown.push(resourceId),
-    }),
-  });
-  /** A refund stored now, CREATED; `providerRefundId`: Mangopay has given it an id. */
-  const stored = async (providerRefundId?: string): Promise<Refund> => {
-    const refund = aRefund(payin, admin, { createdAt: clock.now() });
-    const known = providerRefundId ? acknowledgeRefund(refund, { providerRefundId }, clock.now()) : refund;
-    await unitOfWork.run(async ({ refunds }) => {
-      await refunds.create(refund);
-      if (providerRefundId) await refunds.update(known);
-    });
-    return known;
-  };
-  const read = ({ id }: Refund) => unitOfWork.run(async ({ refunds }) => (await refunds.findById(id))!);
-  return {
-    ...{ publisher, unitOfWork, payin, provider, unknown, stored, read, reconciler, sendRefund, settleRefund },
-    advance: (by: number) => void (ms += by),
-    pass: () => reconcile.execute(new AbortController().signal),
-    notify: (eventType: string, resourceId = 'refund_m_1', unixDate = START / 1000) =>
-      receive.execute({ eventType, resourceId, unixDate }, WEBHOOK),
-  };
-}
 interface Late extends Pick<Awaited<ReturnType<typeof setUp>>, 'sendRefund' | 'settleRefund'> {
   readonly notify: (eventType: string) => Promise<unknown>;
   readonly known: Refund;
   readonly lost: Refund;
 }
-const codeOf = (work: Promise<unknown>) =>
-  work.then(
-    outcome => outcome,
-    (e: unknown) => (e instanceof ApplicationError ? e.code : e),
-  );
-
 test.describe('Event of a refund (unit)', () => {
   test('a result read by us: one event with the pay-in, the refund and the id of the admin request', async () => {
     const { publisher, payin, stored, sendRefund, read } = await setUp();
@@ -206,17 +127,6 @@ test.describe('Notification about a refund (unit)', () => {
     expect(await notify('PAYIN_REFUND_CREATED')).toBe('published');
     expect(provider.read).toEqual([]);
     expect(publisher.sent).toMatchObject([{ type: 'PAYIN_REFUND_CREATED', refund: { status: 'CREATED' } }]);
-  });
-
-  test('a refund that is not ours, or whose id is not stored yet: accepted without a refund; a success is told', async () => {
-    const { publisher, provider, unknown, notify } = await setUp();
-    expect(await notify('PAYIN_REFUND_SUCCEEDED', 'refund_m_other')).toBe('published');
-    expect(await notify('PAYIN_REFUND_SUCCEEDED', 'refund_m_other')).toBe('duplicate');
-    expect(await notify('PAYIN_REFUND_FAILED', 'refund_m_other')).toBe('published');
-    expect(publisher.sent[0]).not.toHaveProperty('refund');
-    expect(publisher.requestIds[0]).toBe(WEBHOOK.requestId);
-    expect(provider.read).toEqual([]);
-    expect(unknown).toEqual(['refund_m_other']);
   });
 
   test('ended by somebody else while Mangopay was read: no second event', async () => {

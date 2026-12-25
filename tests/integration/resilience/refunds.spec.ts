@@ -4,7 +4,7 @@ import { eventSchemaErrors, hookUrl } from '@support/events';
 import { newKey } from '@support/keys';
 import { newPaidPayin, refund } from '@support/payins';
 import { asAdmin } from '@support/sessions';
-import { faults, refundCalls, refundIs, refundsPath, resetWireMock } from '@support/wiremock';
+import { faults, refundCalls, refundIs, refundReads, refundsPath, resetWireMock, stub } from '@support/wiremock';
 
 const DATE = 1_766_000_000;
 interface Published {
@@ -123,6 +123,49 @@ test.describe('Refund, with Mangopay', () => {
       refund: { refundId: made.id, status: 'SUCCEEDED', amount: made.amount },
     });
     expect(event!.headers['x-request-id']).toBe(requestId);
+  });
+
+  test('the answers to two refunds of the same amount are lost, then one is notified: this one only, with one event', async ({
+    request,
+  }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    await faults.alwaysAnswers('{}', refundsPath(payin.providerPayinId));
+    const lost: { id: string; status: string; amount: { value: number; currency: string } }[] = [];
+    for (let i = 0; i < 2; i++) lost.push(await (await refund(request, payin.id, 1000, headers)).json());
+    expect(lost.map(({ status }) => status)).toEqual(['CREATED', 'CREATED']);
+    const [first, twin] = lost;
+    const tags = (await refundCalls(payin.providerPayinId)).map(call => (JSON.parse(call.body) as { Tag: string }).Tag);
+    const Tag = tags.find(tag => tag.includes(twin!.id))!;
+
+    const providerRefundId = `refund_m_${randomUUID()}`;
+    const url = hookUrl({ EventType: 'PAYIN_REFUND_SUCCEEDED', RessourceId: providerRefundId, Date: DATE });
+    expect((await request.get(url)).status()).toBe(502); // Mangopay does not know it: forged
+    await refundIs({ providerRefundId, amount: twin!.amount }, payin, { Status: 'SUCCEEDED', Tag });
+    const accepted = await Promise.all([request.get(url), request.get(url), request.get(url)]);
+    expect(accepted.map(res => res.status())).toEqual([200, 200, 200]);
+
+    const { refunds, payin: after } = await detailsOf(request, payin.id, headers);
+    const statuses = Object.fromEntries((refunds as { id: string; status: string }[]).map(r => [r.id, r.status]));
+    expect(statuses).toEqual({ [first!.id]: 'CREATED', [twin!.id]: 'SUCCEEDED' });
+    expect(after.refundedAmount).toEqual({ value: 1000, currency: 'EUR' });
+    const published = (await (await request.get('/__test/published')).json()) as Published[];
+    expect(published.filter(({ key }) => key === providerRefundId)).toHaveLength(1);
+  });
+
+  test('an unknown refund is read once per notification, even when Mangopay is down: 502, 504', async ({ request }) => {
+    const id = `refund_m_${randomUUID()}`;
+    const url = hookUrl({ EventType: 'PAYIN_REFUND_FAILED', RessourceId: id, Date: DATE });
+    const path = `/v2.01/[^/]+/refunds/${id}`;
+    await stub({ priority: 1, request: { method: 'GET', urlPathPattern: path }, response: { status: 503 } });
+    const down = await request.get(url);
+    expect([down.status(), (await down.json()).code]).toEqual([502, 'PROVIDER_UNAVAILABLE']);
+    expect(await refundReads(id)).toHaveLength(1);
+    await resetWireMock();
+    await faults.stalledBody(4000, 'GET', path);
+    const late = await request.get(url);
+    expect([late.status(), (await late.json()).code]).toEqual([504, 'PROVIDER_TIMEOUT']);
+    expect(await refundReads(id)).toHaveLength(1);
   });
 
   test('Mangopay refuses (400): one call, FAILED, and the amount can be refunded again', async ({ request }) => {

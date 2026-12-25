@@ -47,7 +47,7 @@ events are purged every hour.
 
 ### The same everywhere: a call to Mangopay
 
-One client for all (`MangopayClient`, `callWithRetry`): 3 attempts of 3 s, one attempt only for the reconciliation.
+One client for all (`MangopayClient`, `callWithRetry`): 3 attempts of 3 s, one attempt only for the reconciliation and for a refund we do not know.
 
 | Mangopay answers | We do | Code told | Proved by |
 | --- | --- | --- | --- |
@@ -208,7 +208,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `PAYIN_NORMAL_SUCCEEDED`, `PAYIN_NORMAL_FAILED`, pay-in `CREATED` | yes | with the pay-in and its new status |
 | the same result as the one stored, pay-in already ended | no | one more, with the pay-in; the ledger credits once |
-| the other result, pay-in already ended | no | none: answered `duplicate` |
+| the other result, pay-in already ended | no | none: answered `duplicate`; a success for a pay-in `FAILED` also writes a warning |
 | another type about a pay-in of ours | no | with the pay-in as it is |
 | a pay-in we do not know | no | without a pay-in; a success also writes a warning |
 | `PAYIN_REFUND_*` | flow 7 | flow 7 |
@@ -410,6 +410,9 @@ sequenceDiagram
   alt Mangopay has given an id
     A->>M: GET /refunds/{id}
     M-->>A: status, pay-in, amount
+  else notified with an id we do not know
+    A->>M: GET /refunds/{id}
+    M-->>A: the same, and the Tag: for which refund of ours
   else no id, less than 23 h old
     A->>M: the same request, the same key
     M-->>A: the same refund
@@ -418,7 +421,7 @@ sequenceDiagram
 ```
 
 **Until when.** With an id: read for 7 days. Without one: asked for 23 hours, because Mangopay forgets a key after 24 and
-would then give the money back a second time.
+would then give the money back a second time. After that, a notification still settles it, whenever it comes (`ReceiveUnknownRefund`).
 
 **Safe to repeat.** Only a refund `CREATED` changes, and only the one who changed it writes the event: one event for one
 result. A notification of a result already known is a `duplicate`.
@@ -427,7 +430,9 @@ result. A notification of a result already known is a `duplicate`.
 | --- | --- | --- | --- |
 | Mangopay does not confirm the notification | nothing changed, `502` or `504` | Mangopay, then the timer | `integration/resilience/refunds.spec.ts` |
 | Mangopay, for the timer | `CREATED`, a warning | the next pass | `unit/payments-api/refund-results.spec.ts` |
-| Notified before its id is stored | the receipt, an event without a refund, a warning | the timer, within 23 h | `unit/payments-api/refund-results.spec.ts` |
+| Notified before its id is stored, even after 23 h | nothing: settled at once, id, result and event together | no need | `persistence/late-refund.spec.ts` |
+| Notified, but nothing says which of ours it is | nothing changed, an error with their ids | | `unit/payments-api/unknown-refund.spec.ts` |
+| Notified, none of ours | the receipt, an event without a refund, a warning | | `unit/payments-api/unknown-refund.spec.ts` |
 | PostgreSQL | nothing changed | Mangopay, the next pass | `persistence/refund-cuts.spec.ts` |
 | Kafka | the event waits; with `memory`, the result is undone | flow 4; the next pass | `unit/payments-api/refund-results.spec.ts` |
 | Killed or two instances | one result, one event | the next pass | `persistence/refunds.spec.ts` |
@@ -555,8 +560,9 @@ These stay as they are until a person acts. The first three are decisions; each 
 | Situation | Seen by | What a person can do |
 | --- | --- | --- |
 | Pay-in without a result after 7 days | logs, `PAYINS_WITHOUT_RESULT` | look in Mangopay; a notification sent again still settles it |
-| Refund without an id after 23 h, or without a result after 7 days | logs, `REFUNDS_WITHOUT_RESULT` | look in Mangopay; without an id, what is found cannot be recorded, even when Mangopay notifies it |
+| Refund without an id after 23 h, or without a result after 7 days | logs, `REFUNDS_WITHOUT_RESULT` | look in Mangopay; if its notification comes again, it is settled; if Mangopay never made it, nothing can close it |
 | Refund made in Mangopay itself, not here | one warning in the logs | nothing is recorded: the ledger keeps the money |
+| Refund notified that may be several of ours, or made elsewhere with the amount of one of ours | one error in the logs, `REFUNDS_WITHOUT_RESULT` | compare them in Mangopay |
 | Rejected message | logs of the worker, `/stats`, `LEDGER_GAP` if money moved | repair the cause, then `npm run dlq:replay` ([flow 9](#send-them-again)), before Kafka deletes it (retention of the topic) |
 | Event that Kafka always refuses | logs, with its `attempts`; `LEDGER_GAP` if money moved | [repair the cause, or put it aside by hand](#an-event-that-kafka-always-refuses): its resource waits meanwhile |
 | API with PostgreSQL but no `KAFKA_BROKERS` (development only) | a warning at start-up, then `LEDGER_GAP` | set it and start again: the events waited in the outbox |
