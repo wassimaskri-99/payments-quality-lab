@@ -20,11 +20,11 @@ export function registerUnknownRoute(app: FastifyInstance): void {
 
 /**
  * Fastify option `frameworkErrors`: the router gave up before any hook, so the id is added here. A parameter that is too
- * long is an id nobody has.
+ * long is an id nobody has. The connection is always closed: graceful-close.ts cannot do it here while the API stops.
  */
 export function answerUnroutable(error: FastifyError, req: FastifyRequest, reply: FastifyReply): void {
   const [status, body] = error.code === 'FST_ERR_MAX_PARAM_LENGTH' ? [404, UNKNOWN] : [400, UNDECODABLE];
-  void reply.code(status).header('X-Request-Id', req.id).send(body);
+  void reply.code(status).header('X-Request-Id', req.id).header('Connection', 'close').send(body);
 }
 
 const STATUS_OF_SOCKET_ERROR: Readonly<Record<string, number>> = {
@@ -44,5 +44,6 @@ export function answerUnreadable(error: NodeJS.ErrnoException, socket: Socket, r
     `Content-Length: ${Buffer.byteLength(body)}`,
     'Connection: close',
   ];
-  socket.end(`${head.join('\r\n')}\r\n\r\n${body}`);
+  socket.write(`${head.join('\r\n')}\r\n\r\n${body}`);
+  socket.destroySoon(); // once written, without waiting for the client to close its side
 }

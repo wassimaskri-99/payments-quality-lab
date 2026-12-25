@@ -21,6 +21,18 @@ export interface LogDestination {
   write(line: string): void;
 }
 
+const RECEIVE_TIMEOUT_MS = 10_000;
+
+/** To receive a whole request, not to answer it: a slow Mangopay is not concerned. Then 408 (unroutable.ts). */
+const RECEIVE_LIMITS = {
+  requestTimeout: RECEIVE_TIMEOUT_MS,
+  http: {
+    // Node swaps the two limits when the one of the headers is longer, and it is 60 s by default
+    headersTimeout: RECEIVE_TIMEOUT_MS,
+    connectionsCheckingInterval: 1000, // every 30 s by default
+  },
+};
+
 /** JSON lines (pino), emails masked, request id in every line of a request; bodies and addresses are never logged. */
 const loggerOptions = (destination: LogDestination | undefined) => ({
   redact: LOG_REDACTION,
@@ -35,11 +47,13 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     requestIdLogLabel: 'requestId',
     // stopping: a request on a connection already open is served like any other (interface/http/graceful-close.ts)
     return503OnClosing: false,
+    ...RECEIVE_LIMITS,
     frameworkErrors: answerUnroutable,
     clientErrorHandler: (error, socket) => {
       const requestId = randomUUID();
-      // never the error itself: it holds the bytes received
-      if (error.code !== 'ECONNRESET') app.log.info({ requestId, reason: error.code }, 'unreadable request refused');
+      // never the error itself: it holds the bytes received; not writable = already answered, or gone
+      if (socket.writable && error.code !== 'ECONNRESET')
+        app.log.info({ requestId, reason: error.code }, 'unreadable request refused');
       answerUnreadable(error, socket, requestId);
     },
     // Reject unknown fields instead of silently dropping them (Fastify's default is removeAdditional: true).
@@ -51,7 +65,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   const background = startBackgroundWork(c, cfg, app.log);
 
   registerCorrelation(app);
-  registerGracefulClose(app);
+  registerGracefulClose(app, cfg.shutdownRequestsTimeoutMs);
   registerErrorPresenter(app);
   registerUnknownRoute(app);
   healthRoutes(app, {

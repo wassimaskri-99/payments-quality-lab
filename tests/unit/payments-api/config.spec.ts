@@ -19,6 +19,8 @@ test.describe('main/config (unit)', () => {
     ['PORT', '70000'],
     ['PROVIDER_TIMEOUT_MS', '-1'],
     ['PROVIDER_MAX_ATTEMPTS', '1.5'],
+    ['SHUTDOWN_REQUESTS_TIMEOUT_MS', '99'],
+    ['SHUTDOWN_REQUESTS_TIMEOUT_MS', '600001'],
     ['PAYIN_RECONCILE_INTERVAL_MS', '99'],
     ['PAYIN_RECONCILE_INTERVAL_MS', '86400001'],
     ['PROVIDER_RETRY_AFTER_MAX_MS', '-1'],

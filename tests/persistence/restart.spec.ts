@@ -5,7 +5,7 @@ import { newKey } from '@support/keys';
 import { newPayin } from '@support/payins';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
-import { unfinishedRequest } from '@support/unfinished-request';
+import { rawConnection, unfinishedRequest } from '@support/unfinished-request';
 import { faults, payinIs, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
 
 const payer = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' };
@@ -29,6 +29,7 @@ test.describe('API process and stored data (persistence)', () => {
       IDEMPOTENCY_LEASE_MS: '5000', // 5 provider calls of 1 s: the shortest one accepted
       IDEMPOTENCY_WAIT_MS: '0',
       IDEMPOTENCY_PURGE_INTERVAL_MS: '100',
+      SHUTDOWN_REQUESTS_TIMEOUT_MS: '3000',
     });
     await api.start();
   });
@@ -124,6 +125,15 @@ test.describe('API process and stored data (persistence)', () => {
     await new Promise(resolve => setTimeout(resolve, 300)); // time for a storage closed too early to be closed
     expect((await late.complete()).status).toBe(200);
     expect(await stopped).toBe(0);
+  });
+
+  test('SIGTERM with a request that never ends: cut at the deadline, connections to PostgreSQL closed, exit 0', async ({
+    freshDatabase,
+  }) => {
+    await rawConnection(api.url, 'POST /users HTTP/1.1\r\nHost: api\r\nContent-Length: 100\r\n\r\n{');
+    expect(await api.stop('SIGTERM')).toBe(0);
+    const open = "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND application_name = 'payments-api'";
+    await expect.poll(() => sql(adminSettings('postgres'), open, [freshDatabase])).toEqual([]);
   });
 
   test('SIGTERM with open connections: exit code 0 and no connection left', async ({ freshDatabase }) => {

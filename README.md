@@ -82,6 +82,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | --- | --- | --- | --- |
 | `PORT` / `HOST` | payments-api | `3000` / `127.0.0.1` | HTTP listener (Playwright starts its own API on `3300` + offset) |
 | `LOG` | payments-api | on | `off` disables the JSON logs |
+| `SHUTDOWN_REQUESTS_TIMEOUT_MS` | payments-api | `80000` (100–600000) | On SIGTERM, time left to the running requests; then their connections are cut and the storage and Kafka are closed. Longer than the slowest request (77 s); with the 30 s of the relay, shorter than `stop_grace_period` (120 s) |
 | `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch). Never in preprod/prod |
 | `PROVIDER_MODE` | payments-api | `mock` | `mock` (Prism) or `sandbox` (real Mangopay sandbox, needs the keys) |
 | `MANGOPAY_BASE_URL` | payments-api | mock: `http://127.0.0.1:4010` | Mangopay base URL |

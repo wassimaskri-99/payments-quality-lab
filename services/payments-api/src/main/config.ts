@@ -16,6 +16,8 @@ export interface AppConfig {
   readonly port: number;
   readonly host: string;
   readonly logging: boolean;
+  /** Stop: time left to the running requests, then their connections are cut. */
+  readonly shutdownRequestsTimeoutMs: number;
   readonly testHooks: boolean;
   readonly provider: ProviderConfig;
   /** undefined = a payer may be sent back to any site */
@@ -123,6 +125,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     port: int(env, 'PORT', 3000, 1, 65_535),
     host: env['HOST'] ?? '127.0.0.1',
     logging: env['LOG'] !== 'off',
+    shutdownRequestsTimeoutMs: int(env, 'SHUTDOWN_REQUESTS_TIMEOUT_MS', 80_000, 100, 600_000),
     testHooks: env['TEST_HOOKS'] === '1',
     provider,
     returnOrigins: returnOrigins(env),
