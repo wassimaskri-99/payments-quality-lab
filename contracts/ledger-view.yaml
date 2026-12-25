@@ -15,7 +15,8 @@ paths:
       operationId: ledgerHealth
       responses:
         '200':
-          description: Worker up and consuming
+          description: >
+            Worker up: it stops by itself when it cannot consume any more. Says nothing of Kafka or of the database, which it waits for
           content:
             application/json:
               schema:

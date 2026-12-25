@@ -52,5 +52,5 @@ relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Pri
   relecture d'une notification garde les mêmes délais et nouveaux essais que les autres appels : jusqu'à 2 s d'attente après
   chaque `429` (`PROVIDER_RETRY_AFTER_MAX_MS`).
 - Sans `RETURN_URL_ORIGINS`, `returnUrl` accepte toute origine `http(s)` : à définir avant d'ouvrir l'API à d'autres que notre front.
-- `GET /payins/{id}` n'est pas authentifié, comme `GET /users/{id}`.
+- `GET /payins/{id}` et `GET /users/{id}` demandent une session depuis l'[ADR 0014](0014-accounts-sessions-authorisation.md).
 - `deploy.yml` ne transmet pas `MANGOPAY_PLATFORM_WALLET_ID` : en sandbox, `POST /payins` répond `502`.
