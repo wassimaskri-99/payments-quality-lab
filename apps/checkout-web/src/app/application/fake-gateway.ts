@@ -1,8 +1,14 @@
 import type { Payer } from '../domain/payer';
-import type { PayerDraft } from '../domain/payer-draft';
+import type { AccountDraft } from '../domain/payer-draft';
 import type { Payment } from '../domain/payment';
+import type { Session } from '../domain/session';
+import type { AccountsGateway, Credentials } from './accounts-gateway';
 import type { PaymentAttempt, PaymentAttempts } from './payment-attempts';
 import { type PaymentOrder, PaymentsFailure, type PaymentsGateway } from './payments-gateway';
+import type { RefundIntention, RefundIntentions } from './refund-intentions';
+import type { Page } from '../domain/page';
+
+import type { TabOwner } from './tab-memory';
 
 export class FakeAttempts implements PaymentAttempts {
   private kept: readonly PaymentAttempt[] = [];
@@ -10,14 +16,31 @@ export class FakeAttempts implements PaymentAttempts {
   readonly write = (attempts: readonly PaymentAttempt[]) => void (this.kept = attempts);
 }
 
-/** Fake for the tests: idempotent like payments-api, and failing on demand. */
-export class FakeGateway implements PaymentsGateway {
-  readonly keys: string[] = [];
-  readonly orders: PaymentOrder[] = [];
-  /** Number of times a payment was read. */
-  paymentReads = 0;
-  private readonly payments = new Map<string, Payment>();
-  private readonly payers = new Map<string, Payer>();
+export class FakeIntentions implements RefundIntentions {
+  private kept: readonly RefundIntention[] = [];
+  readonly read = () => this.kept;
+  readonly write = (intentions: readonly RefundIntention[]) => void (this.kept = intentions);
+}
+
+export class FakeOwner implements TabOwner {
+  private accountId: string | undefined;
+  readonly read = () => this.accountId;
+  readonly write = (accountId: string | undefined) => void (this.accountId = accountId);
+}
+
+/** The date of everything the fakes make. */
+export const FAKE_DATE = '2026-12-17T15:00:00.000Z';
+const PAGE_SIZE = 2;
+
+/** A page of a fake list: the cursor is the position of the next item. */
+export function pageOf<T>(items: readonly T[], after = '0'): Page<T> {
+  const start = Number(after);
+  const end = start + PAGE_SIZE;
+  return { items: items.slice(start, end), next: end < items.length ? String(end) : undefined };
+}
+
+/** Answers of a fake: failing on demand, late on demand. */
+export class FakeAnswers {
   private readonly failures: PaymentsFailure[] = [];
   private held: { readonly until: Promise<void>; readonly failure: PaymentsFailure | undefined } | undefined;
 
@@ -32,13 +55,56 @@ export class FakeGateway implements PaymentsGateway {
     return release;
   }
 
-  register(draft: PayerDraft, idempotencyKey: string): Promise<Payer> {
+  protected async answer<T>(result: () => T): Promise<T> {
+    const { held } = this;
+    this.held = undefined;
+    await held?.until;
+    const failure = held ? held.failure : this.failures.shift();
+    if (failure) throw failure;
+    return result();
+  }
+}
+
+/** Fake for the tests: idempotent like payments-api. */
+export class FakeGateway extends FakeAnswers implements PaymentsGateway, AccountsGateway {
+  readonly keys: string[] = [];
+  readonly orders: PaymentOrder[] = [];
+  /** Number of times a payment was read. */
+  paymentReads = 0;
+  private readonly payments = new Map<string, Payment>();
+  private readonly payers = new Map<string, Payer>();
+  private readonly passwords = new Map<string, string>();
+  private signedIn: Session | undefined;
+
+  createAccount({ password, ...details }: AccountDraft, idempotencyKey: string): Promise<Payer> {
     this.keys.push(idempotencyKey);
     return this.answer(() => {
-      const payer = this.payers.get(idempotencyKey) ?? { id: `usr_00000000000${this.payers.size + 1}`, ...draft };
+      const known = this.payers.get(idempotencyKey);
+      if (known && this.passwords.get(known.email) !== password) throw new PaymentsFailure('keyReused');
+      if (known) return known;
+      if (this.passwords.has(details.email)) throw new PaymentsFailure('emailTaken');
+      const payer = { id: `usr_00000000000${this.payers.size + 1}`, ...details, createdAt: FAKE_DATE };
       this.payers.set(idempotencyKey, payer);
+      this.passwords.set(details.email, password);
       return payer;
     });
+  }
+
+  signIn({ email, password }: Credentials): Promise<Session> {
+    return this.answer(() => {
+      const payer = [...this.payers.values()].find(known => known.email === email);
+      if (!payer || this.passwords.get(email) !== password) throw new PaymentsFailure('wrongCredentials');
+      const accountId = payer.id.replace('usr', 'acc');
+      return (this.signedIn = { role: 'user', accountId, email, payerId: payer.id });
+    });
+  }
+
+  signOut(): Promise<void> {
+    return this.answer(() => (this.signedIn = undefined));
+  }
+
+  readSession(): Promise<Session | undefined> {
+    return this.answer(() => this.signedIn);
   }
 
   find(payerId: string): Promise<Payer> {
@@ -58,7 +124,9 @@ export class FakeGateway implements PaymentsGateway {
       const id = `pay_00000000000${this.orders.length}`;
       const { payerId, amountInCents } = order;
       const redirectUrl = `https://pay/${id}`;
-      const payment = { id, payerId, amountInCents, currency: 'EUR', status: 'CREATED', redirectUrl } as const;
+      const dates = { createdAt: FAKE_DATE, updatedAt: FAKE_DATE };
+      const state = { currency: 'EUR', status: 'CREATED', refundedInCents: 0, ...dates } as const;
+      const payment = { id, payerId, amountInCents, redirectUrl, ...state };
       this.payments.set(idempotencyKey, payment);
       return payment;
     });
@@ -67,6 +135,10 @@ export class FakeGateway implements PaymentsGateway {
   findPayment(paymentId: string): Promise<Payment> {
     this.paymentReads++;
     return this.answer(() => this.paymentEntry(paymentId)[1]);
+  }
+
+  listPayments(after?: string): Promise<Page<Payment>> {
+    return this.answer(() => pageOf([...this.payments.values()].reverse(), after));
   }
 
   /** Mangopay has notified the result. */
@@ -79,14 +151,5 @@ export class FakeGateway implements PaymentsGateway {
     const entry = [...this.payments].find(([, { id }]) => id === paymentId);
     if (!entry) throw new PaymentsFailure('notFound');
     return entry;
-  }
-
-  private async answer<T>(result: () => T): Promise<T> {
-    const { held } = this;
-    this.held = undefined;
-    await held?.until;
-    const failure = held ? held.failure : this.failures.shift();
-    if (failure) throw failure;
-    return result();
   }
 }

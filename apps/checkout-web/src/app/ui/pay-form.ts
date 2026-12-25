@@ -60,7 +60,7 @@ export class PayForm {
       if (submission !== this.current) return;
       this.show(outcome);
       if (outcome.kind === 'started') return this.leaveFor(outcome);
-      if (outcome.kind === 'alreadyPaid') await this.router.navigate(['/paiements', outcome.paymentId]);
+      if (outcome.kind === 'alreadyPaid') await this.router.navigate(['/espace/paiements', outcome.paymentId]);
       this.sending.set(false);
     } catch (error) {
       this.sending.set(false);

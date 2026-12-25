@@ -1,9 +1,10 @@
-import type { PaymentsFailure } from '../application/payments-gateway';
+import type { FailureKind, PaymentsFailure } from '../application/payments-gateway';
 import type { AmountProblem } from '../domain/amount';
-import type { FieldProblem, PayerField } from '../domain/payer-draft';
+import type { AccountField, FieldProblem } from '../domain/payer-draft';
+import type { Status } from '../domain/payment';
 
 // Every sentence of the pages that depends on what happened. None repeats what the person typed.
-const FIELD: Readonly<Record<PayerField, Readonly<Record<FieldProblem, string>>>> = {
+const FIELD: Readonly<Record<AccountField, Readonly<Partial<Record<FieldProblem, string>>>>> = {
   firstName: {
     missing: 'Indiquez votre prénom.',
     tooLong: 'Le prénom ne peut pas dépasser 100 caractères.',
@@ -19,9 +20,14 @@ const FIELD: Readonly<Record<PayerField, Readonly<Record<FieldProblem, string>>>
     tooLong: "L'adresse e-mail ne peut pas dépasser 254 caractères.",
     invalid: "Cette adresse n'est pas valide. Exemple : nom@exemple.fr",
   },
+  password: {
+    missing: 'Choisissez un mot de passe.',
+    tooShort: 'Le mot de passe doit avoir au moins 12 caractères.',
+    tooLong: 'Le mot de passe ne peut pas dépasser 128 caractères.',
+  },
 };
 
-export const fieldMessage = (field: PayerField, problem: FieldProblem | undefined): string | undefined =>
+export const fieldMessage = (field: AccountField, problem: FieldProblem | undefined): string | undefined =>
   problem && FIELD[field][problem];
 
 export interface Notice {
@@ -30,6 +36,8 @@ export interface Notice {
   /** Sending the same thing again can help. */
   readonly canRetry: boolean;
 }
+
+export const PAYER_ID_PROBLEM = 'Un numéro de payeur commence par usr_ et a 12 caractères ensuite.';
 
 const AMOUNT: Readonly<Record<AmountProblem, string>> = {
   missing: 'Indiquez un montant.',
@@ -51,68 +59,98 @@ const DECLINE: Readonly<Record<string, string>> = {
 
 export const declineReason = (code: string | undefined): string => DECLINE[code ?? ''] ?? 'Le paiement a été refusé.';
 
-/** What was tried. `register` and `pay` can be sent again without doing it twice; the others only read. */
-export type Attempt = 'register' | 'find' | 'pay' | 'findPayment';
-const NO_DUPLICATE: Readonly<Record<Attempt, string>> = {
-  register: ' Rien ne sera créé en double.',
-  find: '',
+export const PAYMENT_STATUS: Readonly<Record<Status, string>> = {
+  CREATED: 'En attente',
+  SUCCEEDED: 'Payé',
+  FAILED: 'Échoué',
+};
+
+/** CREATED is not done: nobody knows yet, the money may still stay. */
+export const REFUND_STATUS: Readonly<Record<Status, string>> = {
+  CREATED: 'En cours',
+  SUCCEEDED: 'Effectué',
+  FAILED: 'Refusé',
+};
+
+/** What was tried. Those of NO_DUPLICATE can be sent again without doing it twice. */
+export type Attempt =
+  'signUp' | 'signIn' | 'signOut' | 'pay' | 'refund' | 'findPayment' | 'receipt' | 'findPayer' | 'load';
+const NO_DUPLICATE: Readonly<Partial<Record<Attempt, string>>> = {
+  signUp: ' Rien ne sera créé en double.',
   pay: ' Vous ne serez pas débité deux fois.',
-  findPayment: '',
+  refund: ' Le remboursement ne sera pas fait deux fois.',
 };
-const PAYMENT_REFUSED: Notice = {
-  title: 'Le paiement ne peut pas commencer',
-  text: 'Vérifiez le montant, puis validez de nouveau.',
-  canRetry: false,
-};
-const PAYMENT_NOT_FOUND: Notice = {
-  title: 'Paiement introuvable',
-  text: "Vérifiez l'adresse de la page.",
-  canRetry: false,
-};
-const PAYER_NOT_FOUND: Notice = {
-  title: 'Dossier introuvable',
-  text: "Vérifiez l'adresse de la page.",
-  canRetry: false,
+
+const final = (title: string, text: string): Notice => ({ title, text, canRetry: false });
+const again = (title: string, text: string): Notice => ({ title, text, canRetry: true });
+const PAYMENT_NOT_FOUND = final('Paiement introuvable', "Vérifiez l'adresse de la page.");
+const PAYER_NOT_FOUND = final('Payeur introuvable', "Vérifiez l'adresse de la page.");
+
+type Notices = Readonly<Partial<Record<FailureKind, Notice>>>;
+/** To a read, "refused" means that nothing can have this number. */
+const nothingThere = (notice: Notice): Notices => ({ notFound: notice, refused: notice });
+
+/** What a failure means for one attempt, when it says more than the common sentence. */
+const SPECIFIC: Readonly<Partial<Record<Attempt, Notices>>> = {
+  signUp: {
+    refused: final(
+      'Vos coordonnées ont été refusées',
+      'Vérifiez votre nom, votre adresse e-mail et votre mot de passe, puis validez de nouveau.',
+    ),
+    emailTaken: final(
+      'Vous avez déjà un compte',
+      'Cette adresse e-mail est déjà utilisée. Connectez-vous avec votre mot de passe.',
+    ),
+  },
+  signIn: {
+    refused: final('Connexion refusée', 'Vérifiez votre adresse e-mail et votre mot de passe.'),
+  },
+  pay: {
+    refused: final('Le paiement ne peut pas commencer', 'Vérifiez le montant, puis validez de nouveau.'),
+    notFound: final('Le paiement ne peut pas commencer', 'Déconnectez-vous, reconnectez-vous, puis recommencez.'),
+  },
+  refund: {
+    keyReused: final("Le remboursement n'a pas été envoyé", 'Validez de nouveau le montant.'),
+    refused: final('Le remboursement a été refusé', 'Vérifiez le montant, puis validez de nouveau.'),
+    notFound: PAYMENT_NOT_FOUND,
+  },
+  findPayment: nothingThere(PAYMENT_NOT_FOUND),
+  receipt: nothingThere(PAYMENT_NOT_FOUND),
+  findPayer: nothingThere(PAYER_NOT_FOUND),
 };
 
 export function failureNotice(failure: PaymentsFailure, attempt: Attempt): Notice {
-  // to a read, "refused" means that no payer and no payment can have this id
-  const nothingThere = failure.kind === 'notFound' || failure.kind === 'refused';
-  if (attempt === 'findPayment' && nothingThere) return PAYMENT_NOT_FOUND;
-  if (attempt === 'find' && nothingThere) return PAYER_NOT_FOUND;
-  if (attempt === 'pay' && failure.kind === 'refused') return PAYMENT_REFUSED;
-  return commonNotice(failure, NO_DUPLICATE[attempt]);
+  const specific = SPECIFIC[attempt]?.[failure.kind];
+  return specific ?? COMMON[failure.kind](failure, NO_DUPLICATE[attempt] ?? '');
 }
 
-function commonNotice({ kind, details }: PaymentsFailure, reassurance: string): Notice {
-  switch (kind) {
-    case 'refused':
-      return {
-        title: 'Vos coordonnées ont été refusées',
-        text: 'Vérifiez votre nom et votre adresse e-mail, puis validez de nouveau.',
-        canRetry: false,
-      };
-    case 'busy':
-      return {
-        title: 'Votre demande est déjà en cours',
-        text: `Attendez ${details.retryAfterSeconds ?? 5} secondes avant de réessayer.${reassurance}`,
-        canRetry: true,
-      };
-    case 'unavailable':
-      return {
-        title: 'Le service de paiement ne répond pas',
-        text: `Réessayez dans un instant.${reassurance}`,
-        canRetry: true,
-      };
-    case 'unreachable':
-      return {
-        title: 'Connexion impossible',
-        text: `Vérifiez votre connexion internet, puis réessayez.${reassurance}`,
-        canRetry: true,
-      };
-    case 'keyReused':
-      return { title: "Votre demande n'a pas pu être envoyée", text: 'Réessayez.', canRetry: true };
-    case 'notFound':
-      return PAYER_NOT_FOUND;
-  }
+const COMMON: Readonly<Record<FailureKind, (failure: PaymentsFailure, reassurance: string) => Notice>> = {
+  refused: () => final("Votre demande n'a pas été acceptée", 'Vérifiez ce que vous avez saisi.'),
+  busy: ({ details }, reassurance) =>
+    again(
+      'Votre demande est déjà en cours',
+      `Attendez ${waitFor(details.retryAfterSeconds ?? 5)} avant de réessayer.${reassurance}`,
+    ),
+  unavailable: (_, reassurance) =>
+    again('Le service de paiement ne répond pas', `Réessayez dans un instant.${reassurance}`),
+  unreachable: (_, reassurance) =>
+    again('Connexion impossible', `Vérifiez votre connexion internet, puis réessayez.${reassurance}`),
+  keyReused: () => again("Votre demande n'a pas pu être envoyée", 'Réessayez.'),
+  notFound: () => final('Page introuvable', "Vérifiez l'adresse de la page."),
+  signedOut: () => final('Votre session est terminée', 'Connectez-vous de nouveau pour continuer.'),
+  forbidden: () => final('Accès refusé', "Votre compte ne permet pas d'ouvrir cette page."),
+  wrongCredentials: () => final('Connexion refusée', "L'adresse e-mail ou le mot de passe est incorrect."),
+  emailTaken: () => final('Adresse déjà utilisée', 'Un compte existe déjà avec cette adresse e-mail.'),
+  tooManyAttempts: ({ details }) =>
+    final('Trop de tentatives', `Attendez ${waitFor(details.retryAfterSeconds ?? 60)} avant de réessayer.`),
+  notRefundable: () =>
+    final('Ce paiement ne peut pas être remboursé', "Il n'a pas abouti : il n'y a rien à rembourser."),
+  aboveLeft: () =>
+    final('Le montant est trop élevé', 'Un autre remboursement a peut-être été demandé. Actualisez, puis recommencez.'),
+};
+
+/** "12 secondes", "15 minutes": rounded up, so that the person does not come back too early. */
+function waitFor(seconds: number): string {
+  if (seconds < 90) return seconds === 1 ? '1 seconde' : `${seconds} secondes`;
+  return `${Math.ceil(seconds / 60)} minutes`;
 }

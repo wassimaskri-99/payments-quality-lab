@@ -7,7 +7,7 @@ import { RouterLink } from '@angular/router';
   imports: [RouterLink],
   template: `
     <h1>Cette page n'existe pas</h1>
-    <a routerLink="/">Saisir mes coordonnées</a>
+    <a routerLink="/">Revenir à l'accueil</a>
   `,
 })
 export class NotFoundPage {}

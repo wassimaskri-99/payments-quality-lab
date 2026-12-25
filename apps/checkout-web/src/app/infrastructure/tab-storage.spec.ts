@@ -1,4 +1,4 @@
-import { SessionPaymentAttempts } from './session-payment-attempts';
+import { SessionPaymentAttempts, SessionRefundIntentions, SessionTabOwner } from './tab-storage';
 
 const attempt = { payerId: 'usr_000000000001', amountInCents: 2500, key: 'a-key' };
 const paid = { ...attempt, amountInCents: 3000, key: 'b-key', paymentId: 'pay_000000000001' };
@@ -75,4 +75,34 @@ describe('SessionPaymentAttempts', () => {
     attempts.write([]);
     expect(attempts.read()).toEqual([]);
   });
+});
+
+describe('SessionRefundIntentions', () => {
+  beforeEach(() => sessionStorage.clear());
+  const intention = { paymentId: 'pay_000000000001', amountInCents: 1000, key: 'a-key' };
+
+  it('are found again after a reload, apart from the payments', () => {
+    new SessionPaymentAttempts().write([paid]);
+    new SessionRefundIntentions().write([intention]);
+    expect(new SessionRefundIntentions().read()).toEqual([intention]);
+    expect(new SessionPaymentAttempts().read()).toEqual([paid]);
+  });
+
+  it.each([null, { ...intention, key: 1 }, { ...intention, amountInCents: '1000' }, 'x'])(
+    'ignores a damaged one: %o',
+    stored => {
+      sessionStorage.setItem('refund-intention', JSON.stringify([stored, intention]));
+      expect(new SessionRefundIntentions().read()).toEqual([intention]);
+    },
+  );
+});
+
+it('SessionTabOwner keeps the number of one account, or none', () => {
+  sessionStorage.clear();
+  expect(new SessionTabOwner().read()).toBeUndefined();
+  new SessionTabOwner().write('acc_1');
+  new SessionTabOwner().write('acc_2');
+  expect(new SessionTabOwner().read()).toBe('acc_2');
+  new SessionTabOwner().write(undefined);
+  expect(new SessionTabOwner().read()).toBeUndefined();
 });

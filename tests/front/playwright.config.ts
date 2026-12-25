@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
 import { LANE } from '../support/ports';
+import { adminAccounts } from './admin-account';
 
 // The checkout front-end in a real browser, on the real chain: Angular -> /api -> payments-api -> WireMock ->
 // Mangopay mock that remembers pay-ins (mocks/mangopay) -> Prism.
@@ -8,6 +10,15 @@ const mangopay = `http://127.0.0.1:${LANE.mangopay}`;
 process.env.PRISM_URL = mangopay; // where the tests send WireMock back to (tests/support/wiremock.ts)
 const api = `http://127.0.0.1:${LANE.api}`;
 const front = `http://127.0.0.1:${LANE.front}`;
+const frontAsAnotherSite = `http://localhost:${LANE.front}`; // the page of Mangopay (127.0.0.1) is then on another site
+
+// payments-api does not serve accounts, sessions, lists and refunds yet: planned-api stands in front of it.
+// FRONT_API=real: the browser talks to the real API only. To make the default once PQL-21 to 28 are merged.
+const planned = `http://127.0.0.1:${LANE.front + 1}`;
+const real = process.env.FRONT_API === 'real';
+// one admin with a password of this run, known by the tests (same environment) and by the API (its hash)
+process.env.FRONT_ADMIN_PASSWORD ??= randomBytes(24).toString('base64url');
+const ADMIN_ACCOUNTS = adminAccounts(process.env.FRONT_ADMIN_PASSWORD);
 
 export default defineConfig({
   testDir: '.',
@@ -50,7 +61,7 @@ export default defineConfig({
       command: 'node --import tsx services/payments-api/src/main/server.ts',
       cwd: '../..',
       url: `${api}/health`,
-      reuseExistingServer: true,
+      reuseExistingServer: !real, // its admin has the password of another run
       env: {
         PORT: String(LANE.api),
         LOG: 'off',
@@ -59,16 +70,34 @@ export default defineConfig({
         PROVIDER_BACKOFF_MS: '50',
         IDEMPOTENCY_WAIT_MS: '300', // a second identical call gets 409 while a slow one runs
         PERSISTENCE: 'memory',
-        RETURN_URL_ORIGINS: front, // as in scripts/front.sh: the payer still comes back
+        RETURN_URL_ORIGINS: `${front},${frontAsAnotherSite}`, // as in scripts/front.sh: the payer still comes back
+        SESSION_COOKIE_SECURE: '0', // no HTTPS here
+        ADMIN_ACCOUNTS,
       },
     },
+    ...(real
+      ? []
+      : [
+          {
+            command: 'node --import tsx tests/front/planned-api/server.ts',
+            cwd: '../..',
+            port: LANE.front + 1,
+            reuseExistingServer: false, // same reason
+            env: {
+              PORT: String(LANE.front + 1),
+              PAYMENTS_API_URL: api,
+              MANGOPAY_BASE_URL: `http://127.0.0.1:${LANE.wiremock}`,
+              ADMIN_ACCOUNTS,
+            },
+          },
+        ]),
     {
       command: `npm start -- --port ${LANE.front}`,
       cwd: '../../apps/checkout-web',
       url: front,
       reuseExistingServer: true,
       timeout: 120_000,
-      env: { PAYMENTS_API_URL: api, NG_CLI_ANALYTICS: 'false' },
+      env: { PAYMENTS_API_URL: real ? api : planned, NG_CLI_ANALYTICS: 'false' },
     },
   ],
 });

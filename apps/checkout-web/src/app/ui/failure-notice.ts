@@ -26,6 +26,7 @@ import { type Attempt, failureNotice } from './messages';
       @if (notice().canRetry) {
         <button type="button" class="secondary" [attr.aria-disabled]="busy()" (click)="tryAgain()">Réessayer</button>
       }
+      <ng-content />
     </div>
   `,
 })
