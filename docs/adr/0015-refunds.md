@@ -1,0 +1,53 @@
+# ADR 0015 — Refunds: recorded before Mangopay is asked, replayed with one key, debited once
+
+Status: proposed (2026-12-25). Decided by the owner: refunds from the admin space.
+
+**Context.** Mangopay refunds a `SUCCEEDED` pay-in with `POST /v2.01/{ClientId}/payins/{PayInId}/refunds`: `AuthorId`,
+optional `DebitedFunds` (then `Fees` is required), answer with `Id` and `Status` `CREATED | SUCCEEDED | FAILED`
+([source](https://docs.mangopay.com/api-reference/refunds/create-refund-payin)). A pay-in moves no money until the payer has
+seen a page; a refund moves money **as soon as it is asked**. So a crash or a lost answer must never lead to a second one.
+
+**Decision.**
+
+- **Who, how much.** Admins only. Full or partial: the amount is always explicit, in the currency of the pay-in, and the
+  front-end proposes what is left. Several refunds are allowed until the pay-in is used up. Our fees are 0, so we send `DebitedFunds`
+  and `Fees: 0`.
+- **Three steps** (`refunds`: `ref_` id, pay-in, amount, status, `provider_refund_id`, `request_key` unique, `requested_by`, request id):
+  1. One transaction: lock the row of the pay-in (`FOR UPDATE`), check `SUCCEEDED` and *already refunded or running + amount ≤
+     pay-in*, insert the refund `CREATED`. Two simultaneous refunds cannot exceed the pay-in: the second one waits, then
+     counts the first. `409 PAYIN_NOT_REFUNDABLE`, `422 REFUND_EXCEEDS_PAYIN`.
+  2. Ask Mangopay, without a database connection. Key of [ADR 0012](0012-mangopay-idempotency.md), derived from **our refund id**: the same
+     for every try.
+  3. One transaction: Mangopay's id, status and event, only if the refund is still `CREATED`.
+- **Outcome of step 2.** `REJECTED`: refund `FAILED`, its amount is free again. `TIMEOUT` or `UNAVAILABLE`: nobody knows, the refund
+  stays `CREATED` and keeps its amount. The answer is `201` with the refund in all three cases: it exists, its status tells the rest.
+- **Our own `Idempotency-Key`** is `request_key`, in the same transaction as the refund: no lease. Same key and content: the refund
+  as it is now (`Idempotent-Replayed: true`), Mangopay is not asked. Other content: `422`. Kept as long as the refund.
+- **Result later.** `PAYIN_REFUND_SUCCEEDED | FAILED` only says "look": the refund is read again at Mangopay (id, pay-in, amount and
+  currency checked) before anything changes, as in [ADR 0006](0006-card-web-payin.md).
+- **Reconciliation**, in the pass of [ADR 0013](0013-payin-reconciliation.md), for refunds `CREATED` for 5 minutes (a request lasts
+  77 s at most): with Mangopay's id, read it, for 7 days; without it, send step 2 again with the same key, **only during the first 23 hours**.
+  Mangopay forgets a key after 24 hours: later, the same request would be a second refund. Then nobody asks again, the amount stays
+  reserved, and the dashboard says `REFUNDS_WITHOUT_RESULT`: a person looks in Mangopay's own dashboard.
+- **Event and ledger.** `PAYIN_REFUND_*` with the blocks `payin` and `refund`. The worker writes one `debit` of the amount of the refund when
+  the type and `refund.status` both say succeeded; new column `refund_id`, unique for a debit. The key of the message is the refund, so a
+  debit can arrive before the credit of its pay-in: a sum does not mind. No event for a refund that never got an id at Mangopay.
+- **Pay-in.** Its status stays `SUCCEEDED` (final) and `updatedAt` does not move: it is the date of the receipt. `refundedAmount`
+  (sum of the `SUCCEEDED` refunds) is added to it when there is one.
+- **Audit.** The row is the audit: who (`requested_by`), what, when, `X-Request-Id`; it is never deleted, its amount never updated (rights
+  of the role). The log line holds our ids only.
+- **Dashboard and ledger.** The API never reads the database of the ledger. `ledger-view` gets `GET /totals` (credits and debits per
+  currency), read over HTTP (`LEDGER_URL`, 2 s, one try). Not set or down: the dashboard answers all the same, with `LEDGER_UNAVAILABLE`.
+
+**Alternatives rejected.** *Ask first, store after*, as for pay-ins: a crash would leave a refund nobody knows. *Client key towards
+Mangopay*: two admins, two keys, two refunds, and nothing to replay after a restart. *Status `REFUNDED` on the pay-in*: breaks "final",
+and says nothing of a partial one. *Totals of the ledger by events back to the API*: a second flow for four numbers.
+
+**Consequences.** Two tables written, one lock on one pay-in. The worker must be deployed **before** the API that sends `refund`: an
+older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose. No refund of a refund, no dispute.
+
+**To check in the official doc.** Names of the webhook events. `GET /v2.01/{ClientId}/refunds/{RefundId}` (from memory). `Fees` of 0
+accepted. Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key.
+
+Protected by: the refund suite shared by memory and PostgreSQL (20 simultaneous refunds, sum never above), a kill between
+steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h 01, one debit for three notifications.
