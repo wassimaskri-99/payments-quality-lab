@@ -5,6 +5,7 @@ import { newKey } from '@support/keys';
 import { newPayin } from '@support/payins';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
+import { signedInAt } from '@support/sessions';
 import { rawConnection, unfinishedRequest } from '@support/unfinished-request';
 import { faults, payinIs, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
 
@@ -23,6 +24,7 @@ test.describe('API process and stored data (persistence)', () => {
       DB_USER: user,
       DB_PASSWORD: password,
       KAFKA_BROKERS: '',
+      TEST_HOOKS: '1', // for the sessions
       MANGOPAY_BASE_URL: WIREMOCK,
       PROVIDER_TIMEOUT_MS: '1000',
       PROVIDER_MAX_ATTEMPTS: '1',
@@ -35,6 +37,7 @@ test.describe('API process and stored data (persistence)', () => {
   });
   test.afterEach(async () => void (await api.stop()));
 
+  const signedIn = (payerId: string) => signedInAt(api.url, { role: 'user', payerId });
   const create = (key: string) =>
     fetch(`${api.url}/users`, {
       method: 'POST',
@@ -44,14 +47,14 @@ test.describe('API process and stored data (persistence)', () => {
 
   test('a payment started before a restart gets its result after it, in the right row', async ({ playwright }) => {
     const request = await playwright.request.newContext({ baseURL: api.url });
-    const payin = await newPayin(request);
+    const { payin, owner } = await newPayin(request);
     expect(await api.stop()).toBe(0);
     await api.start();
 
     await payinIs(payin, { Status: 'FAILED', ResultCode: '101101' });
     const url = hookUrl({ EventType: 'PAYIN_NORMAL_FAILED', RessourceId: payin.providerPayinId, Date: 1_766_000_090 });
     expect((await request.get(url)).status()).toBe(200);
-    const read = await (await request.get(`/payins/${payin.id}`)).json();
+    const read = await (await request.get(`/payins/${payin.id}`, owner)).json();
     expect(read).toMatchObject({ ...payin, updatedAt: expect.any(String), status: 'FAILED', failureCode: '101101' });
     await request.dispose();
   });
@@ -59,10 +62,11 @@ test.describe('API process and stored data (persistence)', () => {
   test('after a restart the payer is still there and the same key is still a replay', async () => {
     const key = newKey();
     const created = await (await create(key)).json();
+    const headers = await signedIn(created.id);
     expect(await api.stop()).toBe(0);
     await api.start();
 
-    expect(await (await fetch(`${api.url}/users/${created.id}`)).json()).toEqual(created);
+    expect(await (await fetch(`${api.url}/users/${created.id}`, { headers })).json()).toEqual(created);
     const replay = await create(key);
     expect([replay.status, replay.headers.get('idempotent-replayed')]).toEqual([201, 'true']);
     expect(await replay.json()).toEqual(created);
@@ -86,10 +90,11 @@ test.describe('API process and stored data (persistence)', () => {
     freshDatabase,
   }) => {
     const { id } = (await (await create(newKey())).json()) as { id: string };
+    const session = await signedIn(id);
     const calls = (await userCalls()).length;
     await faults.slow(900);
     const running = create(newKey()); // keeps the API stopping for a while
-    const late = await unfinishedRequest(api.url, `/users/${id}`);
+    const late = await unfinishedRequest(api.url, `/users/${id}`, session);
     await expect.poll(async () => (await userCalls()).length).toBe(calls + 1);
     const stopped = api.stop('SIGTERM');
     await expect
@@ -112,7 +117,7 @@ test.describe('API process and stored data (persistence)', () => {
 
   test('a request completed after every other one during the stop still finds the storage open', async () => {
     const { id } = (await (await create(newKey())).json()) as { id: string };
-    const late = await unfinishedRequest(api.url, `/users/${id}`);
+    const late = await unfinishedRequest(api.url, `/users/${id}`, await signedIn(id));
     const stopped = api.stop('SIGTERM');
     await expect
       .poll(() =>

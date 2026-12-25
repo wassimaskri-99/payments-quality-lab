@@ -6,6 +6,7 @@ import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
+import { signedInOn } from '@support/sessions';
 import { TcpProxy } from '@support/tcp-proxy';
 import { faults, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
 
@@ -17,6 +18,7 @@ test.describe('Database outage (persistence)', () => {
   let app: FastifyInstance;
   let proxy: TcpProxy;
   let logs: string[];
+  let admin: { cookie: string };
 
   test.beforeEach(async ({ database }) => {
     await resetWireMock();
@@ -35,9 +37,11 @@ test.describe('Database outage (persistence)', () => {
         MANGOPAY_BASE_URL: WIREMOCK,
         PROVIDER_TIMEOUT_MS: '2000',
         IDEMPOTENCY_WAIT_MS: '0',
+        TEST_HOOKS: '1', // for the session
       }),
       { write: line => void logs.push(line) },
     );
+    admin = await signedInOn(app, { role: 'admin' });
   });
   test.afterEach(async () => {
     await app.close();
@@ -57,7 +61,7 @@ test.describe('Database outage (persistence)', () => {
     proxy.down();
 
     expectStorageUnavailable(await create());
-    expectStorageUnavailable(await app.inject('/users/usr_0123456789ab'));
+    expectStorageUnavailable(await app.inject({ url: '/users/usr_0123456789ab', headers: admin }));
     const ready = await app.inject('/ready');
     expect([ready.statusCode, ready.json()]).toEqual([503, { code: 'NOT_READY', message: 'Storage unreachable' }]);
     expect((await app.inject('/health')).statusCode).toBe(200);

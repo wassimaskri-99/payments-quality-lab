@@ -2,6 +2,7 @@ import type { RequestContext } from '@payments-api/application/dto/request-conte
 import { type Codec, LeasedIdempotencyStore } from '@payments-api/infrastructure/idempotency/leased-idempotency-store';
 import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
 import { payerResponseCodec } from '@payments-api/infrastructure/idempotency/payer-response.codec';
+import type { PasswordHasher } from '@payments-api/application/ports/password-hasher';
 import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
 import type {
   CounterName,
@@ -19,10 +20,18 @@ import {
 } from '@payments-api/application/ports/payment-provider';
 import type { Clock, IdGenerator } from '@payments-api/application/ports/system';
 import type { PayerIdentity } from '@payments-api/domain/payer/payer';
+import { AccountId, type Password } from '@payments-api/domain/account/value-objects';
 import { PayerId } from '@payments-api/domain/payer/value-objects';
 import type { PayinOutcome } from '@payments-api/domain/payin/payin';
 import { PayinId } from '@payments-api/domain/payin/value-objects';
 import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
+import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
+import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
+import { InMemoryAccounts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-accounts';
+import { InMemoryLoginAttempts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-login-attempts';
+import { InMemorySessions } from '@payments-api/infrastructure/persistence/in-memory/in-memory-sessions';
+import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
+import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
 
 // Hand-written test doubles for the ports: use cases are tested without HTTP, Mangopay or Kafka.
 export const fixedClock = (iso = '2026-12-17T15:00:00.000Z'): Clock => ({ now: () => new Date(iso) });
@@ -42,7 +51,11 @@ export const inMemoryIdempotencyFor = <T>(codec: Codec<T>) =>
 export const sequentialIds = (): IdGenerator => {
   let n = 0;
   const next = () => String(++n).padStart(12, '0');
-  return { newPayerId: () => PayerId.parse(`usr_${next()}`), newPayinId: () => PayinId.parse(`pay_${next()}`) };
+  return {
+    newPayerId: () => PayerId.parse(`usr_${next()}`),
+    newPayinId: () => PayinId.parse(`pay_${next()}`),
+    newAccountId: () => AccountId.parse(`acc_${next()}`),
+  };
 };
 
 /** A request context with a fixed, recognisable id. */
@@ -54,10 +67,10 @@ export class FakeProvider implements PaymentProvider {
   delayMs = 0;
 
   async createPayer(identity: PayerIdentity, key: string, ctx: RequestContext) {
-    this.calls.push({ identity, key, requestId: ctx.requestId });
+    const providerUserId = `user_m_${this.calls.push({ identity, key, requestId: ctx.requestId })}`;
     if (this.delayMs) await new Promise(r => setTimeout(r, this.delayMs));
     if (this.failWith) throw this.failWith;
-    return { providerUserId: `user_m_${this.calls.length}` };
+    return { providerUserId };
   }
 }
 
@@ -155,5 +168,44 @@ export class RecordingMetrics implements Metrics {
 
   set<N extends GaugeName>(name: N, value: number, labels: MetricLabels[N]): void {
     this.recorded.push({ name, value, labels });
+  }
+}
+
+/** The stores of one API in memory, all of them empty. */
+export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublisher()) {
+  const payers = new InMemoryPayerRepository();
+  const accounts = new InMemoryAccounts(payers);
+  const sessions = new InMemorySessions(accounts);
+  const receipts = new InMemoryReceipts();
+  const outbox = new DirectOutbox(publisher);
+  return {
+    payers,
+    accounts,
+    sessions,
+    attempts: new InMemoryLoginAttempts(),
+    receipts,
+    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions }),
+  };
+}
+
+/** Tells how many times a password was hashed or compared: the real one costs 164 ms each time. */
+export class FakePasswordHasher implements PasswordHasher {
+  hashed = 0;
+  verified = 0;
+  /** What happens while a password is compared. */
+  onVerify: (() => Promise<void>) | undefined;
+  failWith: Error | undefined;
+
+  hash(password: Password): Promise<string> {
+    if (this.failWith) return Promise.reject(this.failWith);
+    this.hashed++;
+    return Promise.resolve(`hashed(${password})`);
+  }
+
+  async verify(password: Password, hash: string | undefined): Promise<boolean> {
+    if (this.failWith) throw this.failWith;
+    this.verified++;
+    await this.onVerify?.();
+    return hash === `hashed(${password})`;
   }
 }

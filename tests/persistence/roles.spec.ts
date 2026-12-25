@@ -23,6 +23,8 @@ test.describe('Database roles (persistence)', () => {
     'TRUNCATE app.payers',
     'UPDATE app.payers SET first_name = first_name',
     'DELETE FROM app.payers',
+    'DELETE FROM app.accounts',
+    'TRUNCATE app.accounts',
     'SELECT * FROM app.pgmigrations',
     'UPDATE app.payin_status_history SET occurred_at = now()',
     'DELETE FROM app.payin_status_history',

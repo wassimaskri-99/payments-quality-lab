@@ -1,16 +1,27 @@
 import type { RequestContext } from '../../../application/dto/request-context.js';
-import type { PayinPosition, PayinRepository, UnsettledWindow } from '../../../application/ports/payin-repository.js';
+import type { PageRequest } from '../../../application/ports/page-request.js';
+import type { PayinFilter, PayinRepository, UnsettledWindow } from '../../../application/ports/payin-repository.js';
 import type { PayerRepository } from '../../../application/ports/payer-repository.js';
 import type { Payin, PayinStatus } from '../../../domain/payin/payin.js';
 import type { PayinId } from '../../../domain/payin/value-objects.js';
 import { samePayin } from '../payin-registration.js';
 import type { Journal } from './journal.js';
+import { isAfter, newestFirst } from './newest-first.js';
 
 /** Of the history kept by PostgreSQL, only what the use cases read: who created the pay-in. */
 export type PayinTable = Map<PayinId, { readonly payin: Payin; readonly createdBy: string }>;
 
-const isAfter = (payin: PayinPosition, { createdAt, id }: PayinPosition): boolean =>
-  payin.createdAt > createdAt || (payin.createdAt.getTime() === createdAt.getTime() && payin.id > id);
+const matches = (payin: Payin, filter: PayinFilter): boolean =>
+  [
+    filter.id === undefined || [payin.id, payin.providerPayinId].includes(filter.id),
+    filter.payerId === undefined || payin.payerId === filter.payerId,
+    filter.status === undefined || payin.status === filter.status,
+    filter.currency === undefined || payin.amount.currency === filter.currency,
+    filter.minAmount === undefined || payin.amount.value >= filter.minAmount,
+    filter.maxAmount === undefined || payin.amount.value <= filter.maxAmount,
+    filter.createdFrom === undefined || payin.createdAt >= filter.createdFrom,
+    filter.createdTo === undefined || payin.createdAt < filter.createdTo,
+  ].every(Boolean);
 
 export class InMemoryPayinRepository implements PayinRepository {
   constructor(
@@ -51,6 +62,15 @@ export class InMemoryPayinRepository implements PayinRepository {
     return true;
   }
 
+  findPage(filter: PayinFilter, page: PageRequest): Promise<readonly Payin[]> {
+    return Promise.resolve(
+      newestFirst(
+        this.all().filter(payin => matches(payin, filter)),
+        page,
+      ),
+    );
+  }
+
   findUnsettled({ from, to, after, limit }: UnsettledWindow): Promise<readonly Payin[]> {
     const found = this.unsettled().filter(
       p => p.createdAt >= from && p.createdAt <= to && (after === undefined || isAfter(p, after)),
@@ -63,7 +83,11 @@ export class InMemoryPayinRepository implements PayinRepository {
   }
 
   private unsettled(): Payin[] {
-    return [...this.payins.values()].map(({ payin }) => payin).filter(payin => payin.status === 'CREATED');
+    return this.all().filter(payin => payin.status === 'CREATED');
+  }
+
+  private all(): Payin[] {
+    return [...this.payins.values()].map(({ payin }) => payin);
   }
 
   private byProvider(providerPayinId: string): Payin | undefined {

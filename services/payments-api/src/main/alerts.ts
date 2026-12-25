@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { CatchUpPayinDeps } from '../application/use-cases/catch-up-payin.js';
+import type { AdminsReport } from '../application/use-cases/sync-admins.js';
 import type { ReceiveProviderNotificationDeps } from '../application/use-cases/receive-provider-notification.js';
 import { loggableId } from '../infrastructure/logging/request-line.js';
 import { failureReason } from '../infrastructure/messaging/failure-reason.js';
@@ -10,6 +11,7 @@ export interface Alerts {
   readonly onStorageProblem: OnStorageProblem;
   readonly onUnknownSuccess: ReceiveProviderNotificationDeps['onUnknownSuccess'];
   readonly onCatchUpFailure: CatchUpPayinDeps['onFailure'];
+  readonly onAdminsStored: (report: AdminsReport) => void;
 }
 
 export const alertsIn = (log: FastifyBaseLogger): Alerts => ({
@@ -21,4 +23,10 @@ export const alertsIn = (log: FastifyBaseLogger): Alerts => ({
     ),
   onCatchUpFailure: ({ id }, error) =>
     log.warn({ payinId: id, reason: failureReason(error) }, 'result notified early not read, next try later'),
+  onAdminsStored: ({ active, refused }) => {
+    for (const accountId of refused) {
+      log.error({ accountId }, 'ADMIN_ACCOUNTS has the e-mail of this user account: it stays a user');
+    }
+    if (active === 0) log.warn('no admin in ADMIN_ACCOUNTS: nobody can open the admin space');
+  },
 });

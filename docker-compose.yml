@@ -26,6 +26,10 @@ services:
       MANGOPAY_PLATFORM_WALLET_ID: ${MANGOPAY_PLATFORM_WALLET_ID:-}
       # empty = a payer may be sent back to any site
       RETURN_URL_ORIGINS: ${RETURN_URL_ORIGINS:-}
+      # email=hash,email=hash (npm run password:hash); empty = no admin
+      ADMIN_ACCOUNTS: ${ADMIN_ACCOUNTS:-}
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-480}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-1}
       HOST: 0.0.0.0
       PORT: 3000
       TEST_HOOKS: ${TEST_HOOKS:-0}

@@ -30,8 +30,10 @@ export async function rawConnection(baseUrl: string, bytes: string) {
 export async function unfinishedRequest(
   baseUrl: string,
   path: string,
+  headers: Record<string, string> = {},
 ): Promise<{ complete: () => Promise<RawAnswer> }> {
-  const { socket, answer } = await rawConnection(baseUrl, `GET ${path} HTTP/1.1\r\nHost: api\r\n`);
+  const lines = Object.entries({ Host: 'api', ...headers }).map(([name, value]) => `${name}: ${value}\r\n`);
+  const { socket, answer } = await rawConnection(baseUrl, `GET ${path} HTTP/1.1\r\n${lines.join('')}`);
   return {
     complete: () => {
       socket.write('\r\n');

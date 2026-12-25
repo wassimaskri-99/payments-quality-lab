@@ -1,6 +1,7 @@
 import type { Payin, PayinStatus } from '../../domain/payin/payin.js';
-import type { PayinId } from '../../domain/payin/value-objects.js';
+import type { Currency, PayinId } from '../../domain/payin/value-objects.js';
 import type { RequestContext } from '../dto/request-context.js';
+import type { PageRequest } from './page-request.js';
 
 /** Where a pay-in stands in the order of creation; the id decides between two pay-ins of the same moment. */
 export type PayinPosition = Pick<Payin, 'createdAt' | 'id'>;
@@ -12,6 +13,22 @@ export interface UnsettledWindow {
   /** Only the pay-ins that come after this one; undefined = from the oldest. */
   readonly after: PayinPosition | undefined;
   readonly limit: number;
+}
+
+/** Every filter given must match; undefined = no filter. */
+export interface PayinFilter {
+  /** Exactly this pay-in, by our id or by the one of the provider. */
+  readonly id?: string | undefined;
+  readonly payerId?: string | undefined;
+  readonly status?: PayinStatus | undefined;
+  readonly currency?: Currency | undefined;
+  /** Integer cents, both included. */
+  readonly minAmount?: number | undefined;
+  readonly maxAmount?: number | undefined;
+  /** Included. */
+  readonly createdFrom?: Date | undefined;
+  /** Excluded. */
+  readonly createdTo?: Date | undefined;
 }
 
 /** Pay-ins and the history of their status. `ctx.requestId` is kept with every change. */
@@ -31,6 +48,8 @@ export interface PayinRepository {
    * false = another request changed it first, nothing written.
    */
   changeStatus(payin: Payin, from: PayinStatus, ctx: RequestContext): Promise<boolean>;
+  /** The newest first. */
+  findPage(filter: PayinFilter, page: PageRequest): Promise<readonly Payin[]>;
   /** Pay-ins still CREATED, the oldest first. */
   findUnsettled(window: UnsettledWindow): Promise<readonly Payin[]>;
   /** How many pay-ins created before this date are still CREATED. */

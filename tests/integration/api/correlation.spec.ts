@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { connect } from 'node:net';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
+import { asAdmin, asNobody } from '@support/sessions';
 
 // X-Request-Id (docs/adr/0007-correlation-id.md): one id per request, reused from the client when it is a UUID,
 // returned on every response (errors included). Mangopay: resilience/provider-correlation.spec.ts; events: webhook.spec.ts.
@@ -45,9 +46,18 @@ test.describe('X-Request-Id correlation', () => {
 
   test('returns the id on a 404 for an unknown payer', async ({ request }) => {
     const id = randomUUID();
-    const res = await request.get('/users/usr_000000000000', { headers: { 'X-Request-Id': id } });
+    const { headers } = await asAdmin(request);
+    const res = await request.get('/users/usr_000000000000', { headers: { ...headers, 'X-Request-Id': id } });
     expect(res.status()).toBe(404);
     expect(res.headers()['x-request-id']).toBe(id);
+  });
+
+  test('returns the id on a 401 without a session', async ({ playwright, baseURL }) => {
+    const nobody = await asNobody(playwright, baseURL);
+    const id = randomUUID();
+    const res = await nobody.get('/users/usr_000000000000', { headers: { 'X-Request-Id': id } });
+    expect([res.status(), res.headers()['x-request-id']]).toEqual([401, id]);
+    await nobody.dispose();
   });
 
   test('returns the id on a route that does not exist', async ({ request }) => {

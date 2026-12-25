@@ -7,7 +7,7 @@ diagramme, ainsi que les colonnes « Pourquoi », ne sont pas comparés.
 
 | Base | Service | Rôle DDL (migrations, sauvegardes) | Rôle d'exécution (DML) | Tables |
 |---|---|---|---|---|
-| `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `idempotency_keys`, `payins`, `payin_status_history`, `webhook_receipts`, `outbox` |
+| `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `accounts`, `sessions`, `login_attempts`, `idempotency_keys`, `payins`, `payin_status_history`, `webhook_receipts`, `outbox` |
 | `ledger` | ledger-worker | `ledger_migrator` | `ledger_app` | `processed_events`, `ledger_entries` |
 
 ## Diagramme (base payments)
@@ -21,6 +21,26 @@ erDiagram
     text last_name
     text email
     timestamptz created_at
+  }
+  accounts {
+    text id PK
+    text email UK
+    text password_hash
+    text role
+    text payer_id FK,UK
+    timestamptz created_at
+    timestamptz disabled_at
+  }
+  sessions {
+    text token_hash PK
+    text account_id FK
+    timestamptz created_at
+    timestamptz expires_at
+  }
+  login_attempts {
+    text email_hash PK
+    integer attempts
+    timestamptz expires_at
   }
   idempotency_keys {
     text key PK
@@ -69,6 +89,8 @@ erDiagram
     timestamptz published_at
     integer attempts
   }
+  payers ||--o| accounts : "signs in with"
+  accounts ||--o{ sessions : opens
   payers ||--o{ payins : pays
   payins ||--|{ payin_status_history : has
 ```
@@ -102,6 +124,8 @@ erDiagram
 
 - `idempotency_keys` n'a **pas** de clé étrangère vers `payers` : la clé existe avant le payeur (réservation pendant
   l'appel Mangopay), elle disparaît avant lui (TTL), et elle servira aussi aux pay-ins.
+- `accounts.payer_id` → `payers` : vraie FK. Un payeur créé par `POST /users` n'a pas de compte ; un admin n'a pas de payeur.
+- `sessions.account_id` → `accounts` : vraie FK. `login_attempts` n'en a pas : les essais sont comptés aussi pour un e-mail inconnu.
 - `payins.payer_id` → `payers` et `payin_status_history.payin_id` → `payins` : vraies FK (`ON DELETE RESTRICT`), dans la
   même base.
 - `webhook_receipts` et `outbox` n'ont pas de FK vers `payins` : Mangopay peut notifier une ressource inconnue de l'API.
@@ -119,6 +143,20 @@ erDiagram
 | `payers` | `last_name` | `text` | non | Donnée personnelle |
 | `payers` | `email` | `text` | non | Donnée personnelle |
 | `payers` | `created_at` | `timestamp with time zone` | non | Date de création, en UTC |
+| `accounts` | `id` | `text` | non | Id public de l'API, `acc_…` |
+| `accounts` | `email` | `text` | non | Donnée personnelle, en minuscules : une personne, un compte |
+| `accounts` | `password_hash` | `text` | non | `scrypt:N:r:p:sel:empreinte` ; jamais le mot de passe |
+| `accounts` | `role` | `text` | non | `user` ou `admin` |
+| `accounts` | `payer_id` | `text` | oui | Le payeur d'un `user` ; vide pour un `admin` |
+| `accounts` | `created_at` | `timestamp with time zone` | non | Date de création, en UTC |
+| `accounts` | `disabled_at` | `timestamp with time zone` | oui | Depuis quand cet admin n'est plus dans `ADMIN_ACCOUNTS` ; vide = il peut se connecter |
+| `sessions` | `token_hash` | `text` | non | SHA-256 du jeton du cookie ; le jeton n'est écrit nulle part |
+| `sessions` | `account_id` | `text` | non | Le compte connecté |
+| `sessions` | `created_at` | `timestamp with time zone` | non | Date de la connexion, en UTC |
+| `sessions` | `expires_at` | `timestamp with time zone` | non | Fin fixe (`SESSION_TTL_MINUTES`), jamais repoussée, puis purge |
+| `login_attempts` | `email_hash` | `text` | non | SHA-256 de l'e-mail en minuscules, connu ou non |
+| `login_attempts` | `attempts` | `integer` | non | Essais depuis le premier de la fenêtre |
+| `login_attempts` | `expires_at` | `timestamp with time zone` | non | Fin de la fenêtre de 15 minutes, puis purge |
 | `idempotency_keys` | `key` | `text` | non | En-tête `Idempotency-Key` du client |
 | `idempotency_keys` | `request_fingerprint` | `text` | non | SHA-256 du corps : même clé avec un autre corps = 422 |
 | `idempotency_keys` | `status` | `text` | non | `in_progress` (réservée) ou `completed` (réponse stockée) |
@@ -175,6 +213,16 @@ erDiagram
 
 | Table | Nom | Définition (PostgreSQL) | Pourquoi |
 |---|---|---|---|
+| `accounts` | `chk_accounts_disabled_at` | `CHECK (((disabled_at IS NULL) OR (role = 'admin'::text)))` | Seul un admin est désactivé |
+| `accounts` | `chk_accounts_email` | `CHECK ((((char_length(email) >= 3) AND (char_length(email) <= 254)) AND (email !~ '[A-Z]'::text)))` | Bornes du domaine, et jamais deux casses pour un e-mail |
+| `accounts` | `chk_accounts_id` | `CHECK ((id ~ '^acc_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`AccountId`) |
+| `accounts` | `chk_accounts_password_hash` | `CHECK ((password_hash ~ '^scrypt:[0-9]+:[0-9]+:[0-9]+:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$'::text))` | Un mot de passe en clair ou une empreinte rapide ne peut pas être écrit |
+| `accounts` | `chk_accounts_role` | `CHECK ((role = ANY (ARRAY['user'::text, 'admin'::text])))` | Les deux rôles du contrat |
+| `accounts` | `chk_accounts_role_payer_id` | `CHECK (((role = 'user'::text) = (payer_id IS NOT NULL)))` | Un `user` a toujours un payeur, un `admin` jamais |
+| `accounts` | `fk_accounts_payer_id` | `FOREIGN KEY (payer_id) REFERENCES app.payers(id) ON DELETE RESTRICT` | Pas de compte sans son payeur |
+| `accounts` | `pk_accounts` | `PRIMARY KEY (id)` | Lecture par id |
+| `accounts` | `uq_accounts_email` | `UNIQUE (email)` | Connexion par e-mail ; de deux inscriptions simultanées, une seule est écrite |
+| `accounts` | `uq_accounts_payer_id` | `UNIQUE (payer_id)` | Un payeur a un compte au plus |
 | `idempotency_keys` | `chk_idempotency_keys_expires_at` | `CHECK ((expires_at > created_at))` | Une clé a toujours une durée de vie |
 | `idempotency_keys` | `chk_idempotency_keys_key` | `CHECK ((key ~ '^[A-Za-z0-9_-]{16,64}$'::text))` | Même format que le contrat |
 | `idempotency_keys` | `chk_idempotency_keys_request_fingerprint` | `CHECK ((request_fingerprint ~ '^[a-f0-9]{64}$'::text))` | Un SHA-256, jamais le corps en clair |
@@ -190,6 +238,9 @@ erDiagram
 | `ledger_entries` | `fk_ledger_entries_event_id` | `FOREIGN KEY (event_id) REFERENCES app.processed_events(event_id) ON DELETE RESTRICT` | Pas d'écriture sans l'événement qui la justifie |
 | `ledger_entries` | `pk_ledger_entries` | `PRIMARY KEY (id)` | Ordre d'écriture |
 | `ledger_entries` | `uq_ledger_entries_event_id` | `UNIQUE (event_id)` | Un événement crée au plus une écriture |
+| `login_attempts` | `chk_login_attempts_attempts` | `CHECK ((attempts > 0))` | Une ligne = au moins un essai |
+| `login_attempts` | `chk_login_attempts_email_hash` | `CHECK ((email_hash ~ '^[a-f0-9]{64}$'::text))` | Jamais l'e-mail en clair |
+| `login_attempts` | `pk_login_attempts` | `PRIMARY KEY (email_hash)` | Un seul compteur par e-mail, même avec plusieurs instances |
 | `outbox` | `chk_outbox_aggregate_id` | `CHECK (((char_length(aggregate_id) >= 1) AND (char_length(aggregate_id) <= 128)))` | Bornes du schéma de l'événement |
 | `outbox` | `chk_outbox_attempts` | `CHECK ((attempts >= 0))` | Un compteur |
 | `outbox` | `chk_outbox_event_type` | `CHECK ((event_type ~ '^[A-Z][A-Z0-9_]{2,63}$'::text))` | Même format que le schéma de l'événement |
@@ -223,6 +274,10 @@ erDiagram
 | `processed_events` | `chk_processed_events_resource_id` | `CHECK (((char_length(resource_id) >= 1) AND (char_length(resource_id) <= 128)))` | Bornes du schéma de l'événement |
 | `processed_events` | `chk_processed_events_type` | `CHECK ((type ~ '^[A-Z][A-Z0-9_]{2,63}$'::text))` | Même format que le schéma de l'événement |
 | `processed_events` | `pk_processed_events` | `PRIMARY KEY (event_id)` | **Déduplication** : un événement reçu deux fois est enregistré une fois |
+| `sessions` | `chk_sessions_expires_at` | `CHECK ((expires_at > created_at))` | Une session a toujours une fin |
+| `sessions` | `chk_sessions_token_hash` | `CHECK ((token_hash ~ '^[a-f0-9]{64}$'::text))` | Jamais le jeton en clair |
+| `sessions` | `fk_sessions_account_id` | `FOREIGN KEY (account_id) REFERENCES app.accounts(id) ON DELETE RESTRICT` | Pas de session sans compte |
+| `sessions` | `pk_sessions` | `PRIMARY KEY (token_hash)` | Lecture à chaque requête |
 | `webhook_receipts` | `chk_webhook_receipts_event_key` | `CHECK ((event_key ~ '^evt_[a-f0-9]{24}$'::text))` | Même format que le schéma de l'événement |
 | `webhook_receipts` | `chk_webhook_receipts_event_type` | `CHECK ((event_type ~ '^[A-Z][A-Z0-9_]{2,63}$'::text))` | Même format que le schéma de l'événement |
 | `webhook_receipts` | `chk_webhook_receipts_resource_id` | `CHECK (((char_length(resource_id) >= 1) AND (char_length(resource_id) <= 128)))` | Bornes du schéma de l'événement |
@@ -230,14 +285,17 @@ erDiagram
 
 ## Index
 
-Les clés primaires et les contraintes UNIQUE ont déjà leur index. Pas d'index sur `payins.payer_id` ni sur les dates
-de purge de `webhook_receipts` et `outbox` : aucune requête de l'API ne filtre sur `payer_id`, et la purge (une fois
+Les clés primaires et les contraintes UNIQUE ont déjà leur index. Pas d'index sur les dates
+de purge de `webhook_receipts`, `outbox`, `sessions` et `login_attempts` : la purge (une fois
 par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 
 | Table | Nom | Définition | Requête servie ou règle |
 |---|---|---|---|
 | `idempotency_keys` | `ix_idempotency_keys_expires_at` | `btree (expires_at)` | Purge : `DELETE … WHERE expires_at <= $1` |
 | `ledger_entries` | `uq_ledger_entries_payin_credit` | `UNIQUE btree (payin_id) WHERE (direction = 'credit'::text)` | **Crédit unique** : un pay-in est crédité une seule fois, même si deux événements différents annoncent son succès |
+| `payers` | `ix_payers_created_at` | `btree (created_at, id)` | `GET /admin/payers` : les payeurs les plus récents, page par page |
+| `payins` | `ix_payins_created_at` | `btree (created_at, id)` | `GET /admin/payins` : les pay-ins les plus récents, page par page |
+| `payins` | `ix_payins_payer_id_created_at` | `btree (payer_id, created_at, id)` | `GET /payins`, `GET /admin/payins?payerId=…` : ceux d'un payeur, page par page |
 | `payins` | `ix_payins_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les pay-ins encore sans résultat, du plus ancien au plus récent ([ADR 0013](../adr/0013-payin-reconciliation.md)) |
 | `webhook_receipts` | `ix_webhook_receipts_resource_id` | `btree (resource_id)` | À chaque pay-in créé : son résultat a-t-il été notifié avant son écriture ? |
 | `outbox` | `ix_outbox_pending` | `btree (aggregate_id, created_at, id) WHERE (published_at IS NULL)` | Relais : le plus ancien événement en attente de chaque ressource ; ne contient que les lignes en attente |
@@ -249,6 +307,9 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | Table | Droits | Pourquoi |
 |---|---|---|
 | `payers` | `SELECT`, `INSERT` | Un payeur n'est ni modifié ni supprimé par l'API (anonymisation : ticket RGPD à venir) |
+| `accounts` | `SELECT`, `INSERT` | Inscrire, retrouver ; jamais supprimer. Et `UPDATE` sur `password_hash` et `disabled_at` seulement (admins de l'environnement) : un droit par colonne, vérifié par `sessions.spec.ts` |
+| `sessions` | `SELECT`, `INSERT`, `DELETE` | Ouvrir, lire, fermer, purger ; jamais prolonger |
+| `login_attempts` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Compter, oublier après un succès, purger |
 | `idempotency_keys` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Réserver, terminer, libérer, purger |
 | `payins` | `SELECT`, `INSERT`, `UPDATE` | Créer, changer de statut ; jamais supprimer |
 | `payin_status_history` | `SELECT`, `INSERT` | **Ajout seul** : `UPDATE` et `DELETE` refusés par la base |
