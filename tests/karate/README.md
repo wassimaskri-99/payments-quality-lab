@@ -66,6 +66,11 @@ mvn -B -f tests/karate/pom.xml test -Dtest=PaymentsApiTest -DbaseUrl=https://tes
 | `reportDir` | `target/karate-reports` | rapport HTML (`-resilience`, `-kafka` et `-refunds` pour ces modes) |
 | `karate.log` | `WARN` | `DEBUG` affiche les requêtes dans la console |
 
+**Tableau de bord** : `reports/karate/index.html`, réécrit après chaque `scripts/karate.sh`, réussi ou non. Il montre les quatre
+suites, ce qu'il faut corriger (étape, message, fichier), les réponses du contrat vues ou jamais vues, et les derniers
+lancements. Une suite commencée sans résultat est rouge : les chiffres d'avant ne passent pas pour ceux d'aujourd'hui.
+Code : `tests/support/karate-dashboard/`.
+
 Rapports : `target/karate-reports/karate-summary.html`, JUnit XML et Cucumber JSON (lisible par Allure).
 Les emails, les mots de passe et les jetons de session sont masqués dans les logs et les rapports
 (`support/MaskingLogModifier`). Les fichiers `*.karate-json.txt`, que Karate écrit sans ce masquage, sont supprimés à la fin, et le journal WireMock relu par

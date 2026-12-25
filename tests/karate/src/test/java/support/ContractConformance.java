@@ -1,10 +1,14 @@
 package support;
 
+import com.intuit.karate.JsonUtils;
 import com.intuit.karate.RuntimeHook;
 import com.intuit.karate.core.ScenarioRuntime;
 import com.intuit.karate.http.HttpRequest;
 import com.intuit.karate.http.Response;
+import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -97,6 +101,12 @@ public final class ContractConformance implements RuntimeHook {
         }
         declared.removeAll(seen);
         return List.copyOf(declared);
+    }
+
+    /** For the dashboard (tests/support/karate-dashboard): "GET /payins -> 200" seen, declared but not seen, or not declared. */
+    public void writeTo(Path file) throws IOException {
+        Map<String, Object> answers = Map.of("seen", List.copyOf(seen), "unseen", unseen(), "violations", violations());
+        Files.writeString(file, JsonUtils.toJson(answers));
     }
 
     public String report() {

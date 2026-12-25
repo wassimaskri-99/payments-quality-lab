@@ -235,6 +235,7 @@ npm run test:karate                 # API + Prism mock (PERSISTENCE=postgres for
 npm run test:karate:resilience      # + WireMock fault injection
 npm run test:karate:kafka           # + ledger-worker on a broker (KAFKA_BROKERS, default localhost:9092)
 mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # an API already running (+ -Dpersistence=memory|postgres with TEST_HOOKS=1 TEST_SESSIONS=1)
+open reports/karate/index.html      # dashboard of the four suites, written after each run (npm run karate:dashboard)
 open tests/karate/target/karate-reports/karate-summary.html
 ```
 

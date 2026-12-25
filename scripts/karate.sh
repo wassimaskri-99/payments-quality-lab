@@ -18,6 +18,8 @@ export PERSISTENCE=${PERSISTENCE:-memory} PQL_PORT_OFFSET=${PQL_PORT_OFFSET:-0}
 at() { echo $(($1 + PQL_PORT_OFFSET)); }
 api=$(at 3300) worker=$(at 3400) prism=$(at 4010) wiremock=$(at 4020) mangopay=$(at 4030) postgres=$(at 5440) control=$(at 5441)
 logs=$(mktemp -d)
+# newer than the results of this mode = the run did not finish: the dashboard says so instead of showing the run before
+mkdir -p tests/karate/target && touch "tests/karate/target/.started-$mode"
 
 set -m # each service gets its own process group, so that its children stop with it
 pids=()
@@ -27,6 +29,7 @@ finish() {
   wait
   [ "$code" = 0 ] || tail -n 20 "$logs"/*.log
   rm -rf "$logs"
+  node --import tsx tests/support/karate-dashboard/generate.ts || true # reports/karate/index.html, green or red
 }
 trap finish EXIT
 start() { # name, url to wait for, command...

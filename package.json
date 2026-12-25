@@ -31,6 +31,7 @@
     "test:karate:resilience": "bash scripts/karate.sh resilience",
     "test:karate:kafka": "bash scripts/karate.sh kafka",
     "test:karate:refunds": "bash scripts/karate.sh refunds",
+    "karate:dashboard": "tsx tests/support/karate-dashboard/generate.ts",
     "test:mutation": "stryker run",
     "test:postman": "newman run tests/postman/payments-api.postman_collection.json -e tests/postman/local.postman_environment.json --reporters cli,junit --reporter-junit-export reports/newman-junit.xml",
     "test:resilience": "playwright test --project=resilience",

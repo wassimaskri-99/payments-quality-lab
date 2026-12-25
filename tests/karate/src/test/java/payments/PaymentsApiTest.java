@@ -73,6 +73,7 @@ class PaymentsApiTest {
                 .outputCucumberJson(true)
                 .parallel(threads);
         deleteUnmaskedResults(Path.of(reportDir));
+        conformance.writeTo(Path.of(reportDir, "contract-answers.json"));
         System.out.println(conformance.report());
         assertTrue(results.getScenariosTotal() > 0, "no scenario selected by tags " + tags);
         assertEquals(0, results.getFailCount(), results.getErrorMessages());
