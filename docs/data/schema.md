@@ -246,7 +246,7 @@ erDiagram
 | Table | Nom | Définition (PostgreSQL) | Pourquoi |
 |---|---|---|---|
 | `accounts` | `chk_accounts_disabled_at` | `CHECK (((disabled_at IS NULL) OR (role = 'admin'::text)))` | Seul un admin est désactivé |
-| `accounts` | `chk_accounts_email` | `CHECK ((((char_length(email) >= 3) AND (char_length(email) <= 254)) AND (email !~ '[A-Z]'::text)))` | Bornes du domaine, et jamais deux casses pour un e-mail |
+| `accounts` | `chk_accounts_email` | `CHECK (((char_length(email) >= 3) AND (char_length(email) <= 254) AND (email !~ '[A-Z]'::text)))` | Bornes du domaine, et jamais deux casses pour un e-mail |
 | `accounts` | `chk_accounts_id` | `CHECK ((id ~ '^acc_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`AccountId`) |
 | `accounts` | `chk_accounts_password_hash` | `CHECK ((password_hash ~ '^scrypt:[0-9]+:[0-9]+:[0-9]+:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$'::text))` | Un mot de passe en clair ou une empreinte rapide ne peut pas être écrit |
 | `accounts` | `chk_accounts_role` | `CHECK ((role = ANY (ARRAY['user'::text, 'admin'::text])))` | Les deux rôles du contrat |

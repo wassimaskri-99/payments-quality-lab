@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@support/persistence-test';
-import { catalogueOf } from '@support/schema-catalogue';
+import { catalogueOf, checksReadAgain } from '@support/schema-catalogue';
 
 // docs/data/schema.md is the expected schema; the migrated database is the real one. They must be the same.
 const doc = readFileSync('docs/data/schema.md', 'utf8');
@@ -79,6 +79,17 @@ test.describe('docs/data/schema.md = migrated schema (persistence)', () => {
     expect(rules('Contraintes')).toEqual([...constraints].sort(byName));
     expect(constraints.filter(c => !/^(pk|uq|fk|chk)_/.test(c.name))).toEqual([]);
   });
+
+  // A backup holds the text PostgreSQL gives of a CHECK: read again, it must give the same text, or the restore drill
+  // sees another schema. "a BETWEEN 1 AND 2 AND b" does not: its brackets change.
+  for (const service of ['database', 'ledgerDatabase'] as const) {
+    test(`checks: the same after a backup and a restore (${service})`, async ({ database, ledgerDatabase }) => {
+      const name = { database, ledgerDatabase }[service];
+      const checks = (await catalogueOf(name)).constraints.filter(({ definition }) => definition.startsWith('CHECK'));
+      expect(checks.length).toBeGreaterThan(0);
+      expect(await checksReadAgain(name, checks)).toEqual(checks);
+    });
+  }
 
   test('indexes: same names and definitions, named ix_ (uq_ when unique)', async ({ database, ledgerDatabase }) => {
     const { indexes } = await bothCatalogues(database, ledgerDatabase);

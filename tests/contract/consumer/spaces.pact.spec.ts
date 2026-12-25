@@ -22,7 +22,7 @@ const PAYER = 'a payer usr_0123456789ab exists';
 const PAID = 'usr_0123456789ab has a successful pay-in pay_0123456789ab of 25.00 EUR';
 
 const KEYS = {
-  signUp: '7a2d3b65-1e8f-4d2c-8c9f-2a3b4c5d6e7f',
+  signUp: 'be617fa9-52c3-4160-80d3-6e7f8091a2b3',
   emailTaken: '8b3e4c76-2f90-4e3d-9da0-3b4c5d6e7f80',
   refund: '9c4f5d87-30a1-4f4e-aeb1-4c5d6e7f8091',
   refundTooMuch: 'ad506e98-41b2-405f-bfc2-5d6e7f8091a2',
