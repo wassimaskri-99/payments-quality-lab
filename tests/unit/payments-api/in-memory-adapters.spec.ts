@@ -6,11 +6,12 @@ import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistenc
 import { newResourceId } from '@support/events';
 import { aContext, anEvent } from '@support/payment-events';
 import { accountRepositorySuite } from '@support/suites/account-repository.suite';
+import { dashboardFiguresSuite, type FiguresStorage } from '@support/suites/dashboard-figures.suite';
 import { idempotencyStoreSuite } from '@support/suites/idempotency-store.suite';
 import { payerRepositorySuite } from '@support/suites/payer-repository.suite';
 import { paymentListsSuite } from '@support/suites/payment-lists.suite';
 import { refundRepositorySuite } from '@support/suites/refund-repository.suite';
-import { type SessionStorage, sessionStorageSuite } from '@support/suites/session-storage.suite';
+import { sessionStorageSuite } from '@support/suites/session-storage.suite';
 import { unitOfWorkSuite, type EventStorage } from '@support/suites/unit-of-work.suite';
 import { FakePublisher, inMemoryStores } from './fakes';
 
@@ -21,7 +22,7 @@ idempotencyStoreSuite(test, 'memory', () => records);
 const payers = new InMemoryPayerRepository();
 payerRepositorySuite(test, 'memory', () => payers);
 
-let storage: EventStorage & SessionStorage;
+let storage: EventStorage & FiguresStorage;
 test.beforeEach(() => {
   const publisher = new FakePublisher();
   const { receipts, ...stores } = inMemoryStores(publisher);
@@ -36,6 +37,7 @@ accountRepositorySuite(test, 'memory', () => storage);
 sessionStorageSuite(test, 'memory', () => storage);
 paymentListsSuite(test, 'memory', () => storage);
 refundRepositorySuite(test, 'memory', () => storage);
+dashboardFiguresSuite(test, 'memory', () => storage);
 
 test.describe('In-memory unit of work while Kafka is slow (unit)', () => {
   /** A publisher that answers only when the test says so. */

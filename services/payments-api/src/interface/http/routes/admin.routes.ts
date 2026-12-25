@@ -3,6 +3,7 @@ import type { CreateRefund } from '../../../application/use-cases/create-refund.
 import type { GetPayinDetails } from '../../../application/use-cases/get-payin-details.js';
 import type { ListAllPayins, ListAllPayinsQuery } from '../../../application/use-cases/list-all-payins.js';
 import type { ListPayers } from '../../../application/use-cases/list-payers.js';
+import type { ReadDashboard } from '../../../application/use-cases/read-dashboard.js';
 import type { Currency } from '../../../domain/payin/value-objects.js';
 import type { PayinStatus } from '../../../domain/payin/payin.js';
 import type { RefundStatus } from '../../../domain/refund/refund.js';
@@ -46,6 +47,7 @@ export interface AdminUseCases {
   readonly getPayinDetails: GetPayinDetails;
   readonly listPayers: ListPayers;
   readonly createRefund: CreateRefund;
+  readonly readDashboard: ReadDashboard;
 }
 
 /** HTTP body of POST /admin/payins/{id}/refunds (schema CreateRefundRequest of the contract). */
@@ -73,6 +75,18 @@ export function adminRoutes(app: FastifyInstance, useCases: AdminUseCases): void
   );
 
   refundRoute(app, useCases.createRefund);
+  dashboardRoute(app, useCases.readDashboard);
+}
+
+function dashboardRoute(app: FastifyInstance, readDashboard: ReadDashboard): void {
+  app.get<{ Querystring: { readonly from?: string; readonly to?: string } }>(
+    '/admin/dashboard',
+    { config, schema: { querystring: listQuerySchema('/admin/dashboard') } },
+    async req => {
+      const { from, to } = req.query;
+      return readDashboard.execute({ from: dateOf('from', from), to: dateOf('to', to) }, contextOf(req));
+    },
+  );
 }
 
 /** 201 = the refund is recorded, whatever Mangopay answered: its status tells. */

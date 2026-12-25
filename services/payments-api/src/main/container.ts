@@ -18,6 +18,7 @@ import { ReceiveProviderNotification } from '../application/use-cases/receive-pr
 import { ReconcilePayins } from '../application/use-cases/reconcile-payins.js';
 import { RelayOutbox } from '../application/use-cases/relay-outbox.js';
 import { OpenSession } from '../application/use-cases/open-session.js';
+import { ReadDashboard } from '../application/use-cases/read-dashboard.js';
 import { ReadSession } from '../application/use-cases/read-session.js';
 import { SettlePayin } from '../application/use-cases/settle-payin.js';
 import { SignIn } from '../application/use-cases/sign-in.js';
@@ -26,6 +27,7 @@ import { SyncAdmins } from '../application/use-cases/sync-admins.js';
 import { type Codec, LeasedIdempotencyStore } from '../infrastructure/idempotency/leased-idempotency-store.js';
 import { payinResponseCodec } from '../infrastructure/idempotency/payin-response.codec.js';
 import { payerResponseCodec } from '../infrastructure/idempotency/payer-response.codec.js';
+import { HttpLedgerReader } from '../infrastructure/ledger/http-ledger-reader.js';
 import { MangopayClient } from '../infrastructure/mangopay/mangopay-client.js';
 import { MangopayPayinGateway } from '../infrastructure/mangopay/mangopay-payin-gateway.js';
 import { MangopayRefundGateway } from '../infrastructure/mangopay/mangopay-refund-gateway.js';
@@ -113,6 +115,17 @@ function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopa
   };
 }
 
+/** Longer, and the admin would wait for a number that is only a comparison. */
+const LEDGER_TIMEOUT_MS = 2000;
+
+const buildDashboard = ({ ledgerUrl: url }: AppConfig, { figures }: Storage, { onLedgerProblem }: Alerts) =>
+  new ReadDashboard({
+    figures,
+    ledger: url === undefined ? undefined : new HttpLedgerReader({ url, timeoutMs: LEDGER_TIMEOUT_MS }),
+    clock: systemClock,
+    onLedgerProblem,
+  });
+
 /** What a user or an admin reads, without any change. */
 const buildReads = ({ unitOfWork, payers }: Storage) => ({
   getPayer: new GetPayer(payers),
@@ -153,6 +166,7 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
       catchUpPayin: new CatchUpPayin({ unitOfWork, settlePayin, onFailure: alerts.onCatchUpFailure }),
     }),
     ...buildReads(storage),
+    readDashboard: buildDashboard(cfg, storage, alerts),
     ...refunds,
     receiveNotification: new ReceiveProviderNotification({
       ...{ unitOfWork, provider: payinProvider, clock: systemClock, refundNotifications },

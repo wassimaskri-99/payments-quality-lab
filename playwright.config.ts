@@ -113,7 +113,7 @@ export default defineConfig({
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
             ...storageEnv('PAYMENTS_APP_PASSWORD'),
-            ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames } : {}),
+            ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames, LEDGER_URL: `http://127.0.0.1:${LANE.worker}` } : {}),
           },
         },
       ],

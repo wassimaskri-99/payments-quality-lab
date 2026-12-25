@@ -631,7 +631,6 @@ paths:
   /admin/dashboard:
     get:
       operationId: adminDashboard
-      x-planned-in: PQL-28
       summary: Totals of a period, what waits for a result, comparison with the ledger, alerts
       description: Without dates, the last 24 hours. 90 days at most.
       security: [{ session: [] }]

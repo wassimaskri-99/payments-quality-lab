@@ -31,6 +31,8 @@ import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outb
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
 import { InMemoryAccounts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-accounts';
 import { InMemoryLoginAttempts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-login-attempts';
+import { InMemoryDashboardFigures } from '@payments-api/infrastructure/persistence/in-memory/in-memory-dashboard-figures';
+import type { PayinTable } from '@payments-api/infrastructure/persistence/in-memory/in-memory-payin-repository';
 import { InMemoryRefunds } from '@payments-api/infrastructure/persistence/in-memory/in-memory-refunds';
 import { InMemorySessions } from '@payments-api/infrastructure/persistence/in-memory/in-memory-sessions';
 import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
@@ -180,6 +182,7 @@ export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublis
   const payers = new InMemoryPayerRepository();
   const accounts = new InMemoryAccounts(payers);
   const sessions = new InMemorySessions(accounts);
+  const payins: PayinTable = new Map();
   const refunds = new InMemoryRefunds();
   const receipts = new InMemoryReceipts();
   const outbox = new DirectOutbox(publisher);
@@ -189,7 +192,8 @@ export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublis
     sessions,
     attempts: new InMemoryLoginAttempts(),
     receipts,
-    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions, refunds }),
+    figures: new InMemoryDashboardFigures(payins, refunds),
+    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins, payers, accounts, sessions, refunds }),
   };
 }
 

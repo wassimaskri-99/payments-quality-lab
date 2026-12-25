@@ -43,7 +43,7 @@ const ROUTES: readonly {
     call: (request, _ids, headers) => request.get('/payins', { headers }),
     expected: { nobody: [401, 'UNAUTHENTICATED'], owner: [200], 'other user': [200], admin: [200] },
   },
-  ...['/admin/payins', '/admin/payins/{id}', '/admin/payers'].map(path => ({
+  ...['/admin/payins', '/admin/payins/{id}', '/admin/payers', '/admin/dashboard'].map(path => ({
     route: `GET ${path}`,
     call: (request: APIRequestContext, { payinId }: Ids, headers: Record<string, string>) =>
       request.get(path.replace('{id}', payinId), { headers }),

@@ -22,16 +22,17 @@ const REFUNDED = `
   WHERE payin_id = ANY($1) AND status = 'SUCCEEDED' GROUP BY payin_id`;
 
 // both served by ix_refunds_unsettled: the literal 'CREATED' is what lets PostgreSQL use this partial index
-const OLDEST = 'CASE WHEN refund.provider_refund_id IS NULL THEN $1::timestamptz ELSE $2::timestamptz END';
+export const OLDEST_REFUND =
+  'CASE WHEN refund.provider_refund_id IS NULL THEN $1::timestamptz ELSE $2::timestamptz END';
 const UNSETTLED = `
   ${SELECT}
-  WHERE refund.status = 'CREATED' AND refund.created_at >= ${OLDEST} AND refund.created_at <= $3
+  WHERE refund.status = 'CREATED' AND refund.created_at >= ${OLDEST_REFUND} AND refund.created_at <= $3
     AND ($4::timestamptz IS NULL OR (refund.created_at, refund.id) > ($4, $5))
   ORDER BY refund.created_at, refund.id
   LIMIT $6`;
 const COUNT_ABANDONED = `
   SELECT count(*)::int AS n FROM app.refunds AS refund
-  WHERE refund.status = 'CREATED' AND refund.created_at < ${OLDEST}`;
+  WHERE refund.status = 'CREATED' AND refund.created_at < ${OLDEST_REFUND}`;
 
 export class PostgresRefundRepository implements RefundRepository {
   constructor(private readonly db: SqlSession) {}

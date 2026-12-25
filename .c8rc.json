@@ -23,7 +23,9 @@
     "services/payments-api/src/application/dto/actor.ts",
     "services/payments-api/src/application/ports/page-request.ts",
     "services/payments-api/src/application/ports/refund-provider.ts",
-    "services/payments-api/src/application/ports/refund-repository.ts"
+    "services/payments-api/src/application/ports/refund-repository.ts",
+    "services/payments-api/src/application/ports/dashboard-figures.ts",
+    "services/payments-api/src/application/ports/ledger-reader.ts"
   ],
   "exclude-after-remap": true,
   "reporter": ["html", "text-summary", "lcov"],

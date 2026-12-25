@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { CatchUpPayinDeps } from '../application/use-cases/catch-up-payin.js';
+import type { ReadDashboardDeps } from '../application/use-cases/read-dashboard.js';
 import type { ReceiveRefundNotificationDeps } from '../application/use-cases/receive-refund-notification.js';
 import type { AdminsReport } from '../application/use-cases/sync-admins.js';
 import type { CreateRefundDeps } from '../application/use-cases/create-refund.js';
@@ -15,6 +16,7 @@ export interface Alerts {
   readonly onUnknownRefundSuccess: ReceiveRefundNotificationDeps['onUnknownSuccess'];
   readonly onCatchUpFailure: CatchUpPayinDeps['onFailure'];
   readonly onUnknownRefund: CreateRefundDeps['onUnknownResult'];
+  readonly onLedgerProblem: ReadDashboardDeps['onLedgerProblem'];
   readonly onAdminsStored: (report: AdminsReport) => void;
 }
 
@@ -37,6 +39,8 @@ export const alertsIn = (log: FastifyBaseLogger): Alerts => ({
       { refundId: id, payinId, reason: failureReason(error) },
       'refund without a result, its amount stays reserved',
     ),
+  onLedgerProblem: (error, { requestId }) =>
+    log.warn({ requestId, reason: failureReason(error) }, 'ledger not read, the dashboard is shown without it'),
   onAdminsStored: ({ active, refused }) => {
     for (const accountId of refused) {
       log.error({ accountId }, 'ADMIN_ACCOUNTS has the e-mail of this user account: it stays a user');

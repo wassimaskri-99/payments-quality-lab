@@ -5,7 +5,7 @@ import type { Journal } from './journal.js';
 import { isAfter } from './newest-first.js';
 
 /** The oldest date of creation at which this refund is still looked at. */
-const oldest = (
+export const oldestLookedAt = (
   { providerRefundId }: Refund,
   { readFrom, askedFrom }: Pick<UnsettledRefunds, 'readFrom' | 'askedFrom'>,
 ) => (providerRefundId === undefined ? askedFrom : readFrom);
@@ -29,7 +29,8 @@ export class InMemoryRefunds {
       findByPayin: payinId => Promise.resolve(this.of(payinId)),
       refundedCents: ids => Promise.resolve(this.refundedCents(ids)),
       findUnsettled: window => Promise.resolve(this.unsettled(window)),
-      countAbandoned: limits => Promise.resolve(this.running().filter(r => r.createdAt < oldest(r, limits)).length),
+      countAbandoned: limits =>
+        Promise.resolve(this.running().filter(r => r.createdAt < oldestLookedAt(r, limits)).length),
     };
   }
 
@@ -64,7 +65,7 @@ export class InMemoryRefunds {
 
   private unsettled({ after, limit, to, ...limits }: UnsettledRefunds): readonly Refund[] {
     return this.running()
-      .filter(r => r.createdAt >= oldest(r, limits) && r.createdAt <= to && (!after || isAfter(r, after)))
+      .filter(r => r.createdAt >= oldestLookedAt(r, limits) && r.createdAt <= to && (!after || isAfter(r, after)))
       .sort((a, b) => (isAfter(a, b) ? 1 : -1))
       .slice(0, limit);
   }
@@ -78,7 +79,7 @@ export class InMemoryRefunds {
     return found.sort((a, b) => (isAfter(a, b) ? 1 : -1));
   }
 
-  private all(): Refund[] {
+  all(): Refund[] {
     return [...this.refunds.values()];
   }
 }

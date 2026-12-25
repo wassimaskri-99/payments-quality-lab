@@ -29,6 +29,8 @@ export interface AppConfig {
   readonly idempotency: IdempotencyConfig;
   readonly outbox: OutboxConfig;
   readonly accounts: AccountsConfig;
+  /** Where ledger-view answers; undefined = the dashboard has nothing to compare with. */
+  readonly ledgerUrl: string | undefined;
   /** Pause between two reads at Mangopay of the pay-ins without a result. */
   readonly payinReconcileIntervalMs: number;
 }
@@ -136,6 +138,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     idempotency: idempotencyConfig(env, provider),
     outbox,
     accounts: accountsConfig(env),
+    ledgerUrl: env['LEDGER_URL'] ? url(env, 'LEDGER_URL', '') : undefined,
     payinReconcileIntervalMs: int(env, 'PAYIN_RECONCILE_INTERVAL_MS', 300_000, 100, 86_400_000),
   };
 }

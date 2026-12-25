@@ -7,6 +7,9 @@ test.describe('main/config (unit)', () => {
     expect(cfg.port).toBe(3000);
     expect(cfg.provider.mode).toBe('mock');
     expect(cfg.kafka).toBeUndefined();
+    expect(cfg.ledgerUrl).toBeUndefined();
+    expect(loadConfig({ LEDGER_URL: '' }).ledgerUrl).toBeUndefined(); // docker compose passes it empty
+    expect(loadConfig({ LEDGER_URL: 'http://127.0.0.1:3100/' }).ledgerUrl).toBe('http://127.0.0.1:3100');
     expect(cfg.testHooks).toBe(false);
   });
 
@@ -26,6 +29,7 @@ test.describe('main/config (unit)', () => {
     ['PROVIDER_RETRY_AFTER_MAX_MS', '-1'],
     ['PROVIDER_RETRY_AFTER_MAX_MS', '60001'],
     ['MANGOPAY_BASE_URL', 'not a url'],
+    ['LEDGER_URL', 'not a url'],
     ['PROVIDER_MODE', 'prod'],
   ] as const) {
     test(`refuses ${name}=${value} at start-up`, () => {

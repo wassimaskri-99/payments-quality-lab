@@ -101,6 +101,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
 | `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
 | `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
+| `LEDGER_URL` | payments-api | none | Address of ledger-view, for `GET /admin/dashboard` (one try of 2 s). Not set or down: the dashboard answers without the comparison, with the alert `LEDGER_UNAVAILABLE` |
 | `PERSISTENCE` | both | `memory` | `memory` (lost at each restart; Kafka down → webhook `503`) or `postgres` (durable outbox; Kafka down → webhook `200`) |
 | `DB_HOST` / `DB_PORT` | both | `127.0.0.1` / `5432` | PostgreSQL server |
 | `DB_NAME` / `DB_USER` | both | API: `payments` / `payments_app` · worker: `ledger` / `ledger_app` | Database and role (DML only) |
@@ -192,7 +193,8 @@ signed in, `DELETE /session` signs out. 10 attempts per e-mail in 15 minutes, th
 `ADMIN_ACCOUNTS`. `GET /users/{id}`, `POST /payins` and `GET /payins/{id}` need a session (**breaking**, PQL-23): a user only reaches its own payer and
 pay-ins, those of somebody else answer like unknown ones; an admin reads everything and cannot pay. `/health`, `/ready` and
 the webhook stay open. `GET /payins` lists the pay-ins of the person; `GET /admin/payins` (filters), `/admin/payins/{id}` and
-`/admin/payers` are for the admins. `POST /admin/payins/{id}/refunds` gives money back
+`/admin/payers` are for the admins, like `GET /admin/dashboard`: totals of a period, operations without a result, comparison with the
+ledger and alerts. `POST /admin/payins/{id}/refunds` gives money back
 ([ADR 0015](docs/adr/0015-refunds.md)): stored before Mangopay is asked, never above the pay-in, and `CREATED` as long as the result
 is unknown. Pages follow each other with `nextCursor`; an unknown query parameter is refused. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
 sessions with `tests/support/sessions.ts`, without a password (`POST /__test/sessions`, only with `TEST_HOOKS=1`).
