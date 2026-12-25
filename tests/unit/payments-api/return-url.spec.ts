@@ -64,6 +64,12 @@ test.describe('Return address limited to some origins (unit)', () => {
     }
   });
 
+  for (const raw of ['xhttps://shop.example.com/', 'httpsx://shop.example.com/']) {
+    test(`${raw} is refused without a list too: its scheme only contains "https"`, () => {
+      expect(refusal(() => ReturnUrl.parse(raw)).rule).toBe('return-url');
+    });
+  }
+
   test('no list: every http(s) origin is accepted; an empty list: none', () => {
     expect(ReturnUrl.parse('https://evil.com/')).toBe('https://evil.com/');
     expect(refusal(() => ReturnUrl.parse(SHOP, [])).rule).toBe('return-url-origin');

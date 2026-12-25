@@ -179,7 +179,7 @@ test.describe('Card pay-in, with Mangopay', () => {
     request,
   }) => {
     const payment = aPayment(await newPayer(request));
-    const Resource = { Id: 'payin_m_01JALREADYCREATED', RedirectURL: 'https://pay.example.com/already-created' };
+    const Resource = { Id: `payin_m_${randomUUID()}`, RedirectURL: 'https://pay.example.com/already-created' };
     await faults.processedOnce(1500, { StatusCode: '200', Resource }, PAYINS_PATH);
     const res = await pay(request, payment);
     expect(res.status(), await res.text()).toBe(201);
@@ -234,6 +234,24 @@ test.describe('Card pay-in, with Mangopay', () => {
     const { id } = (await (await pay(request, payment)).json()) as { id: string };
     if (first.status() !== 200) await notified(); // Mangopay only sends again what was not accepted
     await expect.poll(() => statusOf(request, id)).toBe('FAILED');
+  });
+
+  test('that early result cannot be read at Mangopay: one try only, and the creation answers 201', async ({
+    request,
+  }) => {
+    const payment = aPayment(await newPayer(request));
+    const Id = `payin_m_${randomUUID()}`;
+    expect((await notify(request, 'PAYIN_NORMAL_FAILED', Id)).status()).toBe(200);
+    await faults.alwaysAnswers(JSON.stringify({ Id, RedirectURL: 'https://pay.example.com/early' }), PAYINS_PATH);
+    await stub({
+      priority: 1,
+      request: { method: 'GET', urlPathPattern: payinPath(Id) },
+      response: { status: 503 },
+    });
+    const res = await pay(request, payment);
+    expect(res.status(), await res.text()).toBe(201);
+    expect(await res.json()).toMatchObject({ providerPayinId: Id, status: 'CREATED' });
+    expect(await payinReads(Id)).toHaveLength(1);
   });
 
   test('Mangopay down while creating: 502 with the attempts, then the same key works', async ({ request }) => {
