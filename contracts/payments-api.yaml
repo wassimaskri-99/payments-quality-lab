@@ -9,6 +9,8 @@ info:
     x-request-id header of the Kafka messages (docs/adr/0007-correlation-id.md).
     Every error is { code, message }. An address or a method that is not below answers 404 NOT_FOUND, an address that
     cannot be decoded 400 VALIDATION_ERROR, and the address is never repeated.
+    A request that takes more than 10 s to arrive gets 408, one with headers too large 431, both with the code
+    VALIDATION_ERROR.
     Operations marked `x-planned-in` are part of the contract but not served yet (contract first).
 servers:
   - url: http://localhost:3000
