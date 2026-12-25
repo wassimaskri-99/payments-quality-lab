@@ -87,6 +87,15 @@ test.describe('Notification about a refund whose id we do not know (unit)', () =
     expect(await read(refund)).toMatchObject({ status: 'SUCCEEDED', providerRefundId: LATE });
   });
 
+  test('another refund of this amount, whose id we have, is not taken for it although it has no result either', async () => {
+    const { shows, stored, refund, read, notify } = await setUpLate();
+    const running = await stored('refund_m_running');
+    shows({ madeFor: 'unnamed' });
+    expect(await notify(SUCCESS, LATE)).toBe('published');
+    expect(await read(refund)).toMatchObject({ status: 'SUCCEEDED', providerRefundId: LATE });
+    expect(await read(running)).toEqual(running);
+  });
+
   for (const [what, count, told] of [
     ['several of ours could be it, and the Tag does not say which', 2, { madeFor: 'unnamed' }],
     ['nothing says that we asked for it: maybe made in Mangopay itself', 1, {}],
@@ -143,6 +152,7 @@ test.describe('Notification about a refund whose id we do not know (unit)', () =
       shows(told);
       expect(await notify(SUCCESS, LATE)).toBe('published');
       expect(await notify(SUCCESS, LATE)).toBe('duplicate');
+      expect(unknown).toEqual([LATE]);
       provider.result = FAILED;
       expect(await notify('PAYIN_REFUND_FAILED', LATE)).toBe('published');
       expect(publisher.sent.map(event => 'refund' in event)).toEqual([false, false]);
