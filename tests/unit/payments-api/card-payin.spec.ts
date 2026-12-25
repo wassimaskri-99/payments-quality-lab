@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { ApplicationError } from '@payments-api/application/application-error';
-import { CreatePayin } from '@payments-api/application/use-cases/create-payin';
+import { CreatePayin, type CreatePayinDeps } from '@payments-api/application/use-cases/create-payin';
 import { GetPayin } from '@payments-api/application/use-cases/get-payin';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
 import type { Payin } from '@payments-api/domain/payin/payin';
+import { ReturnOrigin } from '@payments-api/domain/payin/value-objects';
 import { payinResponseCodec } from '@payments-api/infrastructure/idempotency/payin-response.codec';
 import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
@@ -25,7 +26,7 @@ const CREATION = context('11111111-1111-4111-8111-111111111111');
 const WEBHOOK = context('22222222-2222-4222-8222-222222222222');
 
 /** The use cases of a card payment on the real in-memory storage; only Mangopay and Kafka are fakes. */
-async function setUp() {
+async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOrigins: undefined }) {
   const provider = new FakePayinProvider();
   const publisher = new FakePublisher();
   const payers = new InMemoryPayerRepository();
@@ -37,7 +38,7 @@ async function setUp() {
     payers,
   });
   const idempotency = inMemoryIdempotencyFor<Payin>(payinResponseCodec);
-  const deps = { provider, payers, unitOfWork, idempotency, clock: fixedClock(), ids: sequentialIds() };
+  const deps = { provider, payers, unitOfWork, idempotency, clock: fixedClock(), ids: sequentialIds(), ...limits };
   const createPayin = new CreatePayin(deps);
   const getPayin = new GetPayin(unitOfWork);
   const receive = new ReceiveProviderNotification(unitOfWork, provider, fixedClock('2026-12-17T15:01:00.000Z'));
@@ -122,6 +123,16 @@ test.describe('CreatePayin / GetPayin use cases (unit, fake provider)', () => {
     const { createPayin, command } = await setUp();
     const returnUrl = `https://a.co/${'x'.repeat(207)}`;
     expect((await createPayin.execute({ ...command, returnUrl }, CREATION)).payin.returnUrl).toBe(returnUrl);
+  });
+
+  test('return address on another origin: refused, Mangopay is not asked, and the key stays free', async () => {
+    const { provider, createPayin, command } = await setUp({
+      returnOrigins: [ReturnOrigin.parse('http://localhost:5173')],
+    });
+    const elsewhere = { ...command, returnUrl: 'http://localhost:5173@evil.com/' };
+    expect(await codeOf(createPayin.execute(elsewhere, CREATION))).toBe('return-url-origin');
+    expect(provider.created).toEqual([]);
+    expect((await createPayin.execute(command, CREATION)).payin.returnUrl).toBe(command.returnUrl);
   });
 
   test('Mangopay down: the error is told, nothing is stored, and the same key works later', async () => {

@@ -89,6 +89,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PROVIDER_TIMEOUT_MS` | payments-api | `3000` (50–60000) | Timeout of one Mangopay call |
 | `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network) |
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
+| `RETURN_URL_ORIGINS` | payments-api | none: any `http(s)` site | Comma-separated origins (`https://shop.example.com,http://localhost:5173`) a payer may be sent back to; another `returnUrl` gets `400` ([ADR 0006](docs/adr/0006-card-web-payin.md)) |
 | `KAFKA_BROKERS` | both | API: none (events go nowhere, development only) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
 | `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |

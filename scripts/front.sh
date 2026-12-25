@@ -27,6 +27,7 @@ if [ -z "${PAYMENTS_API_URL:-}" ]; then
     node --import tsx mocks/mangopay/server.ts &
   pids+=($!)
   PORT=$api LOG=off PERSISTENCE=memory MANGOPAY_BASE_URL=http://127.0.0.1:$mangopay \
+    RETURN_URL_ORIGINS=http://127.0.0.1:$front,http://localhost:$front \
     node --import tsx services/payments-api/src/main/server.ts &
   pids+=($!)
   export PAYMENTS_API_URL=http://127.0.0.1:$api

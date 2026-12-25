@@ -456,7 +456,10 @@ components:
           format: uri
           pattern: '^https?://'
           maxLength: 220
-          description: Limit of Mangopay (ReturnURL)
+          description: >
+            Where Mangopay sends the payer back; 220 characters is the limit of Mangopay (ReturnURL).
+            An environment can limit it to a list of origins (scheme, host and port): any other one is
+            refused with 400 VALIDATION_ERROR.
       example:
         payerId: usr_0123456789ab
         amount: { value: 2500, currency: EUR }

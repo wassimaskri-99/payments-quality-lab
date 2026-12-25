@@ -33,6 +33,11 @@ relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Pri
 - Pay-in inconnu de notre base : l'événement part sans bloc `payin`, comme avant ; aucun appel à Mangopay.
 - Un résultat est final. Une seconde notification de résultat garde le premier statut enregistré.
 - `returnUrl` : `http(s)`, 220 caractères au plus (limite de Mangopay).
+- `RETURN_URL_ORIGINS` (PQL-10, facultative) limite `returnUrl` à une liste d'origines, contre la redirection ouverte :
+  `400 VALIDATION_ERROR` avant tout appel à Mangopay, clé d'idempotence non consommée. L'origine entière (schéma, hôte,
+  port) est comparée, jamais un préfixe ; un sous-domaine ou un point final est une autre origine. Règle dans le domaine
+  (`ReturnUrl`), liste lue par `main`. Avec la liste, `\` et les blancs sont refusés : tous les lecteurs d'URL n'y voient
+  pas le même hôte.
 
 **Limites connues.**
 
@@ -40,6 +45,6 @@ relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Pri
   clé, sa notification arrive comme celle d'un pay-in inconnu : le crédit manque au ledger. Il faut une réconciliation
   périodique (pas faite).
 - Une relecture lente peut dépasser les 2 s de Mangopay : la notification est renvoyée et traitée comme un doublon.
-- `returnUrl` n'est pas comparée à une liste d'origines autorisées : à faire avant d'ouvrir l'API à d'autres que notre front.
+- Sans `RETURN_URL_ORIGINS`, `returnUrl` accepte toute origine `http(s)` : à définir avant d'ouvrir l'API à d'autres que notre front.
 - `GET /payins/{id}` n'est pas authentifié, comme `GET /users/{id}`.
 - `deploy.yml` ne transmet pas `MANGOPAY_PLATFORM_WALLET_ID` : en sandbox, `POST /payins` répond `502`.
