@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { ADMIN_EMAIL } from './admin-account';
 import { type CheckoutPage, type Person, test } from './checkout-page';
-import { aPayment, type Paid, refundCalls, refundsAnswer } from './payments';
+import { aPayment, type Paid, refundAnswers, refundCalls, slowRefunds } from './payments';
 
 const amount = (page: Page) => page.getByLabel('Montant à rembourser');
 const ask = (page: Page) => page.getByRole('button', { name: 'Rembourser…' });
@@ -26,7 +26,6 @@ test('a part, then the rest, with the keyboard only: the person sees what was gi
   checkout,
 }) => {
   const { person, paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'SUCCEEDED' });
   await checkout.expectAccessible();
   await amount(page).fill('10');
   await amount(page).press('Enter');
@@ -80,7 +79,7 @@ test('an amount that cannot be given back: told next to the field, nothing is as
 
 test('a double click on the confirmation: one refund', async ({ page, checkout }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'SUCCEEDED', afterMs: 300 });
+  await slowRefunds(paid, 300);
   await amount(page).fill('10');
   await ask(page).click();
   await confirm(page).dblclick();
@@ -91,7 +90,6 @@ test('a double click on the confirmation: one refund', async ({ page, checkout }
 
 test('the answer is lost: the question stays, and the retry gives back once', async ({ page, checkout }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'SUCCEEDED' });
   await page.route(REFUNDS, async route => {
     await route.fetch(); // the API has done the work
     await route.abort();
@@ -114,7 +112,6 @@ test('the answer is lost and the page is reloaded: the same amount is not given 
   checkout,
 }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'SUCCEEDED' });
   await page.route(REFUNDS, async route => {
     await route.fetch();
     await route.abort();
@@ -139,7 +136,6 @@ test('the answer is lost and the page is reloaded: the same amount is not given 
 
 test('the answer is lost, then "Annuler": the list tells what was done', async ({ page, checkout }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'SUCCEEDED' });
   await page.route(REFUNDS, async route => {
     await route.fetch();
     await route.abort();
@@ -149,13 +145,14 @@ test('the answer is lost, then "Annuler": the list tells what was done', async (
   await expect(page.getByRole('alert')).toContainText('Connexion impossible');
   await page.getByRole('button', { name: 'Annuler' }).press('Enter');
   await expect(refunds(page)).toHaveCount(1);
+  expect(await refundCalls(paid)).toBe(1);
   await expect(page.getByText('Il ne reste rien à rembourser.')).toBeVisible();
   await expect(page.locator('body')).not.toBeFocused();
 });
 
-test('no result yet: said "en cours", never done, and the amount is not proposed again', async ({ page, checkout }) => {
+test('no result yet: said "en cours", never done, until Mangopay gives the result', async ({ page, checkout }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'CREATED' });
+  const resultComes = await refundAnswers(paid, 1000, 'CREATED');
   await amount(page).fill('10');
   await ask(page).click();
   await confirm(page).click();
@@ -164,15 +161,21 @@ test('no result yet: said "en cours", never done, and the amount is not proposed
   await expect(page.getByRole('main')).not.toContainText(/effectué/i);
   await expect(amount(page)).toHaveValue('15,00');
   await checkout.expectAccessible();
+  const running = await page.context().newPage();
+  await running.goto('/admin/paiements?remboursement=CREATED');
+  await expect(running.getByRole('link', { name: paid.id })).toBeVisible();
+  await resultComes();
   await page.getByRole('button', { name: 'Actualiser' }).press('Enter');
+  await expect(refunds(page)).toHaveText([/Effectué/]);
+  await expect(page.getByText(/Remboursement de 10,00\s€ effectué\./)).toBeVisible(); // the sentence follows
+  await expect(page.getByRole('main')).not.toContainText('en cours');
   await expect(page.getByRole('button', { name: 'Actualiser' })).toBeFocused();
-  await page.goto('/admin/paiements?remboursement=CREATED');
-  await expect(page.getByRole('link', { name: paid.id })).toBeVisible();
+  await expect(amount(page)).toHaveValue('15,00');
 });
 
 test('refused by Mangopay: nothing is given back, the whole amount can be asked again', async ({ page, checkout }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'FAILED' });
+  await refundAnswers(paid, 2500, 'FAILED');
   await ask(page).click();
   await confirm(page).click();
   await expect(page.getByText(/Mangopay a refusé le remboursement de 25,00\s€. Rien n'a été rendu./)).toBeVisible();
@@ -182,7 +185,6 @@ test('refused by Mangopay: nothing is given back, the whole amount can be asked 
 
 test('another admin was quicker: told, and the list is read again', async ({ page, checkout }) => {
   const { paid } = await openPaid(checkout);
-  await refundsAnswer(paid, { status: 'SUCCEEDED' });
   const other = await page.request.post(`/api/admin/payins/${paid.id}/refunds`, {
     headers: { 'Idempotency-Key': crypto.randomUUID() },
     data: { amount: { value: 2000, currency: 'EUR' } },

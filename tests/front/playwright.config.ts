@@ -12,10 +12,6 @@ const api = `http://127.0.0.1:${LANE.api}`;
 const front = `http://127.0.0.1:${LANE.front}`;
 const frontAsAnotherSite = `http://localhost:${LANE.front}`; // the page of Mangopay (127.0.0.1) is then on another site
 
-// payments-api does not serve accounts, sessions, lists and refunds yet: planned-api stands in front of it.
-// FRONT_API=real: the browser talks to the real API only. To make the default once PQL-21 to 28 are merged.
-const planned = `http://127.0.0.1:${LANE.front + 1}`;
-const real = process.env.FRONT_API === 'real';
 // one admin with a password of this run, known by the tests (same environment) and by the API (its hash)
 process.env.FRONT_ADMIN_PASSWORD ??= randomBytes(24).toString('base64url');
 const ADMIN_ACCOUNTS = adminAccounts(process.env.FRONT_ADMIN_PASSWORD);
@@ -61,7 +57,7 @@ export default defineConfig({
       command: 'node --import tsx services/payments-api/src/main/server.ts',
       cwd: '../..',
       url: `${api}/health`,
-      reuseExistingServer: !real, // its admin has the password of another run
+      reuseExistingServer: false, // its admin has the password of another run
       env: {
         PORT: String(LANE.api),
         LOG: 'off',
@@ -75,29 +71,13 @@ export default defineConfig({
         ADMIN_ACCOUNTS,
       },
     },
-    ...(real
-      ? []
-      : [
-          {
-            command: 'node --import tsx tests/front/planned-api/server.ts',
-            cwd: '../..',
-            port: LANE.front + 1,
-            reuseExistingServer: false, // same reason
-            env: {
-              PORT: String(LANE.front + 1),
-              PAYMENTS_API_URL: api,
-              MANGOPAY_BASE_URL: `http://127.0.0.1:${LANE.wiremock}`,
-              ADMIN_ACCOUNTS,
-            },
-          },
-        ]),
     {
       command: `npm start -- --port ${LANE.front}`,
       cwd: '../../apps/checkout-web',
       url: front,
       reuseExistingServer: true,
       timeout: 120_000,
-      env: { PAYMENTS_API_URL: real ? api : planned, NG_CLI_ANALYTICS: 'false' },
+      env: { PAYMENTS_API_URL: api, NG_CLI_ANALYTICS: 'false' },
     },
   ],
 });
