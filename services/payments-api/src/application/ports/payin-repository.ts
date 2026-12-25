@@ -2,17 +2,14 @@ import type { Payin, PayinStatus } from '../../domain/payin/payin.js';
 import type { Currency, PayinId } from '../../domain/payin/value-objects.js';
 import type { RefundStatus } from '../../domain/refund/refund.js';
 import type { RequestContext } from '../dto/request-context.js';
-import type { PageRequest } from './page-request.js';
-
-/** Where a pay-in stands in the order of creation; the id decides between two pay-ins of the same moment. */
-export type PayinPosition = Pick<Payin, 'createdAt' | 'id'>;
+import type { PageRequest, Position } from './page-request.js';
 
 export interface UnsettledWindow {
   /** Dates of creation, both included. */
   readonly from: Date;
   readonly to: Date;
   /** Only the pay-ins that come after this one; undefined = from the oldest. */
-  readonly after: PayinPosition | undefined;
+  readonly after: Position | undefined;
   readonly limit: number;
 }
 

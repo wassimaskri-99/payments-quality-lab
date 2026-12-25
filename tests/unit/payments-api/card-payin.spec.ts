@@ -22,6 +22,7 @@ import {
   fixedClock,
   inMemoryIdempotencyFor,
   inMemoryStores,
+  noRefundNotifications,
   sequentialIds,
 } from './fakes';
 
@@ -62,6 +63,7 @@ async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOr
     provider,
     clock: fixedClock('2026-12-17T15:01:00.000Z'),
     onUnknownSuccess: () => undefined,
+    refundNotifications: noRefundNotifications,
   });
   const command = {
     payerId: payer.id as string,

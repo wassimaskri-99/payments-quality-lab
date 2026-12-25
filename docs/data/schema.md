@@ -346,6 +346,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | `ledger_entries` | `uq_ledger_entries_refund_debit` | `UNIQUE btree (refund_id) WHERE (direction = 'debit'::text)` | **Débit unique** : un remboursement est débité une seule fois |
 | `payins` | `ix_payins_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les pay-ins encore sans résultat, du plus ancien au plus récent ([ADR 0013](../adr/0013-payin-reconciliation.md)) |
 | `refunds` | `ix_refunds_payin_id` | `btree (payin_id, created_at, id)` | Ce qui reste d'un pay-in, son détail, son montant remboursé, le filtre `refundStatus` |
+| `refunds` | `ix_refunds_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les remboursements encore sans résultat, du plus ancien au plus récent ([ADR 0015](../adr/0015-refunds.md)) |
 | `webhook_receipts` | `ix_webhook_receipts_resource_id` | `btree (resource_id)` | À chaque pay-in créé : son résultat a-t-il été notifié avant son écriture ? |
 | `outbox` | `ix_outbox_pending` | `btree (aggregate_id, created_at, id) WHERE (published_at IS NULL)` | Relais : le plus ancien événement en attente de chaque ressource ; ne contient que les lignes en attente |
 | `processed_events` | `ix_processed_events_processed_at` | `btree (processed_at)` | `GET /entries` : les derniers événements |

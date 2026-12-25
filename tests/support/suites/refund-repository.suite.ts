@@ -133,6 +133,50 @@ export function refundRepositorySuite(test: typeof baseTest, adapter: string, st
       expect(await find('FAILED')).toEqual([paid]);
     });
 
+    test('a refund is found by the id of Mangopay', async () => {
+      const { store } = await setUp();
+      const known = acknowledgeRefund(await store(), { providerRefundId: `refund_m_${randomUUID()}` }, at(1));
+      await inUnit(({ refunds }) => refunds.update(known));
+      expect(await inUnit(({ refunds }) => refunds.findByProviderRefundId(known.providerRefundId!))).toEqual(known);
+      expect(await inUnit(({ refunds }) => refunds.findByProviderRefundId('unknown'))).toBeUndefined();
+    });
+
+    test('one refund of Mangopay cannot be two of ours', async () => {
+      const { store } = await setUp();
+      const [first, second] = [done(await store()), await store()];
+      await inUnit(({ refunds }) => refunds.update(first));
+      const stolen = { ...done(second), providerRefundId: first.providerRefundId! };
+      await expect(inUnit(({ refunds }) => refunds.update(stolen))).rejects.toThrow();
+      expect(await inUnit(({ refunds }) => refunds.findById(second.id))).toEqual(second);
+    });
+
+    test('refunds without a result: older ones only when Mangopay has given an id; by date then id, page after page', async () => {
+      // years of its own: with PostgreSQL the other tests leave refunds in the same table
+      const then = (ms: number) => new Date(Date.UTC(2001, 0, 1) + ms);
+      const { store } = await setUp();
+      const lost = async (ms: number) => store({ createdAt: then(ms) });
+      const known = async (ms: number) => {
+        const refund = await lost(ms);
+        const acknowledged = acknowledgeRefund(refund, { providerRefundId: `refund_m_${refund.id}` }, then(ms));
+        await inUnit(({ refunds }) => refunds.update(acknowledged));
+        return acknowledged;
+      };
+      await known(9);
+      const oldest = await known(10);
+      await lost(19);
+      const [first, twin] = [await lost(20), await lost(20)].sort((a, b) => (a.id < b.id ? -1 : 1));
+      const last = await known(30);
+      await lost(31);
+      const window = { readFrom: then(10), askedFrom: then(20), to: then(30), limit: 2 };
+      const page = (after?: Refund) => inUnit(({ refunds }) => refunds.findUnsettled({ ...window, after }));
+      expect(await page()).toEqual([oldest, first]);
+      expect(await page(first)).toEqual([twin, last]);
+      expect(await page(last)).toEqual([]);
+      expect(await inUnit(({ refunds }) => refunds.countAbandoned(window))).toBe(2);
+      await inUnit(({ refunds }) => refunds.update(refuseRefund(first!, then(40))));
+      expect(await page()).toEqual([oldest, twin]);
+    });
+
     test('20 simultaneous refunds of 2.00 on 25.00, each checked under the lock of the pay-in: 12 are stored', async () => {
       const { admin, paid } = await setUp();
       const reserve = () =>

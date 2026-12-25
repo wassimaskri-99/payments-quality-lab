@@ -18,7 +18,7 @@ import {
   type PaymentProvider,
   ProviderFailure,
 } from '@payments-api/application/ports/payment-provider';
-import type { PayinRefundRequest, RefundProvider } from '@payments-api/application/ports/refund-provider';
+import type { PayinRefundRequest, RefundProvider, RefundQuery } from '@payments-api/application/ports/refund-provider';
 import type { Clock, IdGenerator } from '@payments-api/application/ports/system';
 import type { PayerIdentity } from '@payments-api/domain/payer/payer';
 import { AccountId, type Password } from '@payments-api/domain/account/value-objects';
@@ -225,6 +225,7 @@ export class FakeRefundProvider implements RefundProvider {
   refuseWith: ProviderFailure | undefined;
   /** Mangopay does the refund, but its answer is lost. */
   loseAnswerWith: ProviderFailure | undefined;
+  readonly read: string[] = [];
   /** What happens before Mangopay answers. */
   onAsk: (() => Promise<void>) | undefined;
 
@@ -241,4 +242,17 @@ export class FakeRefundProvider implements RefundProvider {
     if (this.loseAnswerWith) throw this.loseAnswerWith;
     return refund;
   }
+
+  /** What `refundPayin` made, with the result of now. */
+  async readRefund({ providerRefundId }: RefundQuery): Promise<RefundResult | undefined> {
+    this.read.push(providerRefundId);
+    await this.onAsk?.();
+    if (this.refuseWith) throw this.refuseWith;
+    return this.result;
+  }
 }
+
+/** For the tests about pay-ins only. */
+export const noRefundNotifications = {
+  execute: () => Promise.reject(new Error('no notification about a refund is expected here')),
+};

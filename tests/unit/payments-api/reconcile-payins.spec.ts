@@ -9,7 +9,7 @@ import { eventSchemaErrors } from '@support/events';
 import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import { aPayin } from '@support/payment-events';
 import { aPayer } from '@support/suites/payer-repository.suite';
-import { context, failure, FakePublisher, fixedClock, inMemoryStores } from './fakes';
+import { context, failure, FakePublisher, fixedClock, inMemoryStores, noRefundNotifications } from './fakes';
 
 const NOW = new Date('2026-12-17T15:00:00.000Z');
 const PASS = '33333333-3333-4333-8333-333333333333';
@@ -102,7 +102,7 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
     answers.set(broken.providerPayinId, down);
     answers.set(fine.providerPayinId, SUCCEEDED);
     const { settled, failures } = await pass();
-    expect([settled, failures.map(f => f.payinId)]).toEqual([1, [broken.id]]);
+    expect([settled, failures.map(f => f.id)]).toEqual([1, [broken.id]]);
     expect(failures[0]!.error).toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
     expect([await statusOf(broken), await statusOf(fine)]).toEqual(['CREATED', 'SUCCEEDED']);
   });
@@ -114,7 +114,7 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
     answers.set(refused.providerPayinId, new ProviderFailure('REJECTED', 'forbidden', 1, 403));
     const told = async () => {
       const { failures, unknown } = await pass();
-      return [failures.map(f => f.payinId), unknown];
+      return [failures.map(f => f.id), unknown];
     };
     expect(await told()).toEqual([[lost.id, refused.id], 1]);
     expect(await told()).toEqual([[refused.id], 1]);
@@ -192,7 +192,13 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
     const { unitOfWork, provider, clock, publisher, answers, reconcilerOf, stored, statusOf } = await setUp();
     const [payin] = (await stored(DAY)) as [Payin];
     answers.set(payin.providerPayinId, SUCCEEDED);
-    const notify = new ReceiveProviderNotification({ unitOfWork, provider, clock, onUnknownSuccess: () => undefined });
+    const notify = new ReceiveProviderNotification({
+      unitOfWork,
+      provider,
+      clock,
+      refundNotifications: noRefundNotifications,
+      onUnknownSuccess: () => undefined,
+    });
     const running = () => new AbortController().signal;
     const [a, b] = await Promise.all([
       reconcilerOf().execute(running()),

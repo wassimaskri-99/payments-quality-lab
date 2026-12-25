@@ -1,5 +1,5 @@
 import { ProviderFailure } from '../../application/ports/payment-provider.js';
-import type { PayinRefundRequest } from '../../application/ports/refund-provider.js';
+import type { PayinRefundRequest, RefundQuery } from '../../application/ports/refund-provider.js';
 import type { ProviderRefund, RefundResult } from '../../domain/refund/refund.js';
 import type { MangopayCreateRefundDto, MangopayRefundDto } from './mangopay.dto.js';
 import type { ProviderAnswer } from './resilient-http.js';
@@ -27,4 +27,19 @@ export function fromCreatedRefundDto({ body, attempts }: ProviderAnswer): Provid
   }
   const result = resultOf(dto);
   return { providerRefundId: dto.Id, ...(result ? { result } : {}) };
+}
+
+/** The result of the refund we ask about, of this pay-in and this amount: anything else proves nothing. */
+export function toRefundResult({ body, attempts }: ProviderAnswer, query: RefundQuery): RefundResult | undefined {
+  const dto = (body ?? {}) as Partial<MangopayRefundDto>;
+  const { value, currency } = query.amount;
+  const ours =
+    dto.Id === query.providerRefundId &&
+    dto.InitialTransactionId === query.providerPayinId &&
+    dto.DebitedFunds?.Amount === value &&
+    dto.DebitedFunds.Currency === currency;
+  if (!ours) {
+    throw new ProviderFailure('UNAVAILABLE', 'Provider answered about another refund, pay-in or amount', attempts);
+  }
+  return resultOf(dto);
 }

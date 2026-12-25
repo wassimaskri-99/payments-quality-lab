@@ -74,6 +74,27 @@ export const payinIs = (
     },
   });
 
+/** Mangopay now says this of the refund (GET /refunds/{id}). */
+export const refundIs = (
+  refund: { providerRefundId: string; amount: { value: number; currency: string } },
+  { providerPayinId }: { providerPayinId: string },
+  state: { Status: string; ResultCode?: string },
+) =>
+  stub({
+    priority: 1,
+    request: { method: 'GET', urlPathPattern: `/v2.01/[^/]+/refunds/${refund.providerRefundId}` },
+    response: {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+      jsonBody: {
+        Id: refund.providerRefundId,
+        InitialTransactionId: providerPayinId,
+        DebitedFunds: { Currency: refund.amount.currency, Amount: refund.amount.value },
+        ...state,
+      },
+    },
+  });
+
 /** Requests that asked Mangopay for the original answer of an Idempotency-Key, oldest first. */
 export const lookupCalls = () => callsTo('GET', RESPONSES_PATH);
 

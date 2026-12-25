@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { CatchUpPayinDeps } from '../application/use-cases/catch-up-payin.js';
+import type { ReceiveRefundNotificationDeps } from '../application/use-cases/receive-refund-notification.js';
 import type { AdminsReport } from '../application/use-cases/sync-admins.js';
 import type { CreateRefundDeps } from '../application/use-cases/create-refund.js';
 import type { ReceiveProviderNotificationDeps } from '../application/use-cases/receive-provider-notification.js';
@@ -11,6 +12,7 @@ import type { OnStorageProblem } from '../infrastructure/persistence/postgres/po
 export interface Alerts {
   readonly onStorageProblem: OnStorageProblem;
   readonly onUnknownSuccess: ReceiveProviderNotificationDeps['onUnknownSuccess'];
+  readonly onUnknownRefundSuccess: ReceiveRefundNotificationDeps['onUnknownSuccess'];
   readonly onCatchUpFailure: CatchUpPayinDeps['onFailure'];
   readonly onUnknownRefund: CreateRefundDeps['onUnknownResult'];
   readonly onAdminsStored: (report: AdminsReport) => void;
@@ -22,6 +24,11 @@ export const alertsIn = (log: FastifyBaseLogger): Alerts => ({
     log.warn(
       { requestId, resourceId: loggableId(resourceId) },
       'success notified for a pay-in we do not know: no credit so far',
+    ),
+  onUnknownRefundSuccess: ({ resourceId }, { requestId }) =>
+    log.warn(
+      { requestId, resourceId: loggableId(resourceId) },
+      'success notified for a refund we do not know: found in the next minutes if it is ours, otherwise made elsewhere',
     ),
   onCatchUpFailure: ({ id }, error) =>
     log.warn({ payinId: id, reason: failureReason(error) }, 'result notified early not read, next try later'),

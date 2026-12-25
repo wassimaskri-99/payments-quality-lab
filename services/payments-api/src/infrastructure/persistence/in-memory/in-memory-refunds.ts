@@ -1,8 +1,14 @@
-import type { RefundRepository } from '../../../application/ports/refund-repository.js';
+import type { RefundRepository, UnsettledRefunds } from '../../../application/ports/refund-repository.js';
 import type { PayinId } from '../../../domain/payin/value-objects.js';
 import type { Refund, RefundId, RefundStatus } from '../../../domain/refund/refund.js';
 import type { Journal } from './journal.js';
 import { isAfter } from './newest-first.js';
+
+/** The oldest date of creation at which this refund is still looked at. */
+const oldest = (
+  { providerRefundId }: Refund,
+  { readFrom, askedFrom }: Pick<UnsettledRefunds, 'readFrom' | 'askedFrom'>,
+) => (providerRefundId === undefined ? askedFrom : readFrom);
 
 /** Refunds of this process (PERSISTENCE=memory). */
 export class InMemoryRefunds {
@@ -19,8 +25,11 @@ export class InMemoryRefunds {
       update: refund => this.update(refund, journal),
       findById: id => Promise.resolve(this.refunds.get(id)),
       findByRequestKey: key => Promise.resolve(this.all().find(({ requestKey }) => requestKey === key)),
+      findByProviderRefundId: id => Promise.resolve(this.all().find(refund => refund.providerRefundId === id)),
       findByPayin: payinId => Promise.resolve(this.of(payinId)),
       refundedCents: ids => Promise.resolve(this.refundedCents(ids)),
+      findUnsettled: window => Promise.resolve(this.unsettled(window)),
+      countAbandoned: limits => Promise.resolve(this.running().filter(r => r.createdAt < oldest(r, limits)).length),
     };
   }
 
@@ -36,6 +45,10 @@ export class InMemoryRefunds {
     await journal.lock(`refund:${refund.id}`);
     const stored = this.refunds.get(refund.id);
     if (stored?.status !== 'CREATED') return false;
+    const { id, providerRefundId } = refund;
+    if (providerRefundId && this.all().some(r => r.id !== id && r.providerRefundId === providerRefundId)) {
+      throw new Error('Provider refund already linked to another refund');
+    }
     this.refunds.set(refund.id, refund);
     journal.onRollback(() => this.refunds.set(refund.id, stored));
     return true;
@@ -47,6 +60,17 @@ export class InMemoryRefunds {
       return [id, done.reduce((sum, { amount }) => sum + amount.value, 0)] as const;
     });
     return new Map(cents.filter(([, sum]) => sum > 0));
+  }
+
+  private unsettled({ after, limit, to, ...limits }: UnsettledRefunds): readonly Refund[] {
+    return this.running()
+      .filter(r => r.createdAt >= oldest(r, limits) && r.createdAt <= to && (!after || isAfter(r, after)))
+      .sort((a, b) => (isAfter(a, b) ? 1 : -1))
+      .slice(0, limit);
+  }
+
+  private running(): Refund[] {
+    return this.all().filter(({ status }) => status === 'CREATED');
   }
 
   private of(payinId: PayinId): readonly Refund[] {

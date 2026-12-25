@@ -77,6 +77,35 @@ test.describe('MangopayRefundGateway (unit, scripted Mangopay)', () => {
     expect([outcome, calls.length]).toEqual(['UNAVAILABLE 401', 2]);
   });
 
+  const query = { providerRefundId: 'refund_m_1', providerPayinId: 'payin_m_1', amount: request.amount };
+  const refund = {
+    Id: 'refund_m_1',
+    Status: 'SUCCEEDED',
+    InitialTransactionId: 'payin_m_1',
+    DebitedFunds: { Currency: 'EUR', Amount: 1000 },
+  };
+  const read = (body: object) =>
+    answersOf([says(body)], async gateway => (await gateway.readRefund(query, context())) ?? 'running');
+
+  test('a refund is read by its id', async () => {
+    const { outcome, calls } = await read(refund);
+    expect(outcome).toEqual({ status: 'SUCCEEDED' });
+    expect(calls.map(c => `${c.method} ${c.path}`)).toEqual(['GET /v2.01/c/refunds/refund_m_1']);
+    expect((await read({ ...refund, Status: 'CREATED' })).outcome).toBe('running');
+  });
+
+  for (const change of [
+    { Id: 'refund_m_2' },
+    { InitialTransactionId: 'payin_m_2' },
+    { DebitedFunds: { Currency: 'EUR', Amount: 999 } },
+    { DebitedFunds: { Currency: 'USD', Amount: 1000 } },
+    { DebitedFunds: undefined },
+  ]) {
+    test(`an answer about something else proves nothing: ${JSON.stringify(change)}`, async () => {
+      expect((await read({ ...refund, ...change })).outcome).toBe('UNAVAILABLE');
+    });
+  }
+
   test('already asked (409): the first answer is read, whatever it was', async () => {
     const already = (StatusCode: string, Resource: object) =>
       ask({ status: 409 }, says({ StatusCode, Resource })).then(({ outcome }) => outcome);

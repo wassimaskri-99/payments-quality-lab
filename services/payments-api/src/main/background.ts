@@ -10,35 +10,50 @@ import type { Container } from './container.js';
 const MAX_RELAY_PAUSE_MS = 5_000;
 const DAY_MS = 86_400_000;
 
-/** Reads at Mangopay the pay-ins without a result, pass after pass (docs/adr/0013). */
-function startReconciliation({ reconcilePayins }: Container, intervalMs: number, log: FastifyBaseLogger): RunningLoop {
+/** How a pass is told in the logs. */
+interface Reconciled {
+  readonly what: 'pay-in' | 'refund';
+  readonly abandoned: string;
+}
+const PAYINS: Reconciled = { what: 'pay-in', abandoned: 'pay-ins without a result for 7 days, not read any more' };
+const REFUNDS: Reconciled = {
+  what: 'refund',
+  abandoned: 'refunds without a result, not asked any more: look at them in the dashboard of Mangopay',
+};
+
+/** Asks Mangopay about the operations without a result, pass after pass (docs/adr/0013, 0015). */
+function startReconciliation(
+  reconcile: Pick<Container['reconcilePayins'] | Container['reconcileRefunds'], 'execute'>,
+  { what, abandoned: abandonedMessage }: Reconciled,
+  { intervalMs, log }: { readonly intervalMs: number; readonly log: FastifyBaseLogger },
+): RunningLoop {
+  const idName = what === 'pay-in' ? 'payinId' : 'refundId';
   return startPassLoop({
     intervalMs,
     pass: async stop => {
-      const { requestId, settled, failures, unknown, abandoned } = await reconcilePayins.execute(stop);
-      for (const { payinId, error } of failures) {
+      const { requestId, settled, failures, unknown, abandoned } = await reconcile.execute(stop);
+      for (const { id, error } of failures) {
         log.warn(
-          { requestId, payinId, reason: failureReason(error), unknownAtMangopay: unknown },
-          'pay-in not reconciled, next try later',
+          { requestId, [idName]: id, reason: failureReason(error), unknownAtMangopay: unknown },
+          `${what} not reconciled, next try later`,
         );
       }
-      if (settled > 0) log.info({ requestId, settled }, 'pay-ins settled without a notification');
-      if (abandoned > 0) log.warn({ abandoned }, 'pay-ins without a result for 7 days, not read any more');
+      if (settled > 0) log.info({ requestId, settled }, `${what}s settled without a notification`);
+      if (abandoned > 0) log.warn({ abandoned }, abandonedMessage);
     },
-    onError: error => log.warn({ reason: failureReason(error) }, 'reconciliation of pay-ins failed, next try later'),
+    onError: error => log.warn({ reason: failureReason(error) }, `reconciliation of ${what}s failed, next try later`),
   });
 }
 
 export interface BackgroundWork {
-  /** The API is stopping: no other pay-in is reconciled while the last requests are answered. */
+  /** The API is stopping: nothing else is reconciled while the last requests are answered. */
   readonly beginStop: () => void;
   /** Stops everything; resolves once what was begun is finished. */
   readonly stop: () => Promise<void>;
 }
 
-/** Work that no request asks for: relay of the outbox, reconciliation of pay-ins, purges. */
-export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBaseLogger): BackgroundWork {
-  const reconciliation = startReconciliation(c, cfg.payinReconcileIntervalMs, log);
+/** Returns the functions that stop them. */
+function startPurges(c: Container, cfg: AppConfig, log: FastifyBaseLogger): readonly (() => void)[] {
   const purge = (what: string, run: () => Promise<number>) =>
     startPurge({
       purge: run,
@@ -47,7 +62,7 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
       onError: err => log.warn({ err }, `purge of ${what} failed, next try at the next interval`),
     });
   const now = () => systemClock.now();
-  const stopPurges = [
+  return [
     purge('sessions', () => c.storage.sessions.purgeExpired(now())),
     purge('sign-in attempts', () => c.storage.attempts.purgeExpired(now())),
     purge('idempotency keys', () => c.idempotency.purgeExpired()),
@@ -55,6 +70,17 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
       c.storage.purgeEvents(new Date(now().getTime() - cfg.outbox.retentionDays * DAY_MS)),
     ),
   ];
+}
+
+/** Work that no request asks for: relay of the outbox, reconciliation of pay-ins and refunds, purges. */
+export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBaseLogger): BackgroundWork {
+  const loop = { intervalMs: cfg.payinReconcileIntervalMs, log };
+  const reconciliations = [
+    startReconciliation(c.reconcilePayins, PAYINS, loop),
+    startReconciliation(c.reconcileRefunds, REFUNDS, loop),
+  ];
+  const stopReconciliations = () => reconciliations.forEach(({ stop }) => stop());
+  const stopPurges = startPurges(c, cfg, log);
   const { relayOutbox } = c;
   const stopRelay =
     relayOutbox &&
@@ -65,12 +91,12 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
       onFailure: failure => log.warn(failure, 'outbox not published, next try soon'),
     });
   return {
-    beginStop: reconciliation.stop,
+    beginStop: stopReconciliations,
     stop: async () => {
       for (const stop of stopPurges) stop();
-      reconciliation.stop();
-      // the pay-in being settled and the running batch are finished before the connections close
-      await Promise.all([reconciliation.ended, stopRelay?.()]);
+      stopReconciliations();
+      // the operations being settled and the running batch are finished before the connections close
+      await Promise.all([...reconciliations.map(({ ended }) => ended), stopRelay?.()]);
     },
   };
 }

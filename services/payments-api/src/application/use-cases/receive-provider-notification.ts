@@ -2,23 +2,26 @@ import { type Payin, type PayinOutcome, settlePayin } from '../../domain/payin/p
 import type { PayinId } from '../../domain/payin/value-objects.js';
 import {
   announcedResult,
+  isAboutRefund,
   type PaymentEvent,
   paymentEventFrom,
   withPayin,
 } from '../../domain/payment-event/payment-event.js';
-import { ApplicationError } from '../application-error.js';
 import type { NotificationOutcome, ProviderNotificationCommand } from '../dto/notification.dto.js';
 import type { RequestContext } from '../dto/request-context.js';
 import type { PayinProvider } from '../ports/payment-provider.js';
 import type { PayinRepository } from '../ports/payin-repository.js';
 import type { Clock } from '../ports/system.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
+import { unconfirmed } from './notification-errors.js';
 import { fromProvider } from './provider-call.js';
+import type { ReceiveRefundNotification } from './receive-refund-notification.js';
 
 export interface ReceiveProviderNotificationDeps {
   readonly unitOfWork: UnitOfWork;
   readonly provider: Pick<PayinProvider, 'readPayinOutcome'>;
   readonly clock: Clock;
+  readonly refundNotifications: Pick<ReceiveRefundNotification, 'execute'>;
   /** Money may have been paid that we cannot credit: its event leaves without a pay-in (docs/adr/0013). */
   readonly onUnknownSuccess: (event: PaymentEvent, ctx: RequestContext) => void;
 }
@@ -34,6 +37,7 @@ export class ReceiveProviderNotification {
 
   async execute(cmd: ProviderNotificationCommand, ctx: RequestContext): Promise<NotificationOutcome> {
     const event = paymentEventFrom(cmd, this.deps.clock.now());
+    if (isAboutRefund(event)) return this.deps.refundNotifications.execute(event, ctx);
     const { unitOfWork, onUnknownSuccess } = this.deps;
     const payin = await unitOfWork.run(({ payins }) => payins.findByProviderPayinId(event.resourceId));
     const outcome = payin && (await this.confirmedOutcome(event, payin, ctx)); // network: outside the unit of work
@@ -66,8 +70,6 @@ export class ReceiveProviderNotification {
     throw unconfirmed();
   }
 }
-
-const unconfirmed = () => new ApplicationError('PROVIDER_UNAVAILABLE', 'The provider does not confirm this result yet');
 
 /**
  * The pay-in with its result. Another notification may have settled it first: then what is stored wins.

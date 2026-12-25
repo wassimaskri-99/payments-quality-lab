@@ -1,5 +1,5 @@
 import type { Money } from '../../domain/payin/value-objects.js';
-import type { ProviderRefund, RefundId } from '../../domain/refund/refund.js';
+import type { ProviderRefund, RefundId, RefundResult } from '../../domain/refund/refund.js';
 import type { RequestContext } from '../dto/request-context.js';
 
 export interface PayinRefundRequest {
@@ -10,6 +10,13 @@ export interface PayinRefundRequest {
   readonly amount: Money;
 }
 
+/** A refund, and what it must be: anything else proves nothing. */
+export interface RefundQuery {
+  readonly providerRefundId: string;
+  readonly providerPayinId: string;
+  readonly amount: Money;
+}
+
 /** Port to the payment provider, for refunds. Throws only ProviderFailure. */
 export interface RefundProvider {
   /**
@@ -17,4 +24,6 @@ export interface RefundProvider {
    * tells nothing: the refund may exist.
    */
   refundPayin(request: PayinRefundRequest, ctx: RequestContext): Promise<ProviderRefund>;
+  /** How the provider ended this refund; undefined = not ended. The only source of truth for a result. */
+  readRefund(query: RefundQuery, ctx: RequestContext): Promise<RefundResult | undefined>;
 }

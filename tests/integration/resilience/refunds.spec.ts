@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, test } from '@playwright/test';
+import { eventSchemaErrors, hookUrl } from '@support/events';
 import { newKey } from '@support/keys';
 import { newPaidPayin, refund } from '@support/payins';
 import { asAdmin } from '@support/sessions';
-import { faults, refundCalls, refundsPath, resetWireMock } from '@support/wiremock';
+import { faults, refundCalls, refundIs, refundsPath, resetWireMock } from '@support/wiremock';
 
+const DATE = 1_766_000_000;
+interface Published {
+  readonly key: string;
+  readonly headers: Record<string, string>;
+  readonly value: object;
+}
 const detailsOf = async (request: APIRequestContext, payinId: string, headers: Record<string, string>) =>
   (await (await request.get(`/admin/payins/${payinId}`, { headers })).json()) as {
     payin: { refundedAmount?: object };
@@ -79,6 +86,44 @@ test.describe('Refund, with Mangopay', () => {
       expect((await detailsOf(request, payin.id, headers)).payin).not.toHaveProperty('refundedAmount');
     });
   }
+
+  test('still running at Mangopay, then notified: 502 while it does not confirm, then stored with one event', async ({
+    request,
+  }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const Id = `refund_m_${randomUUID()}`;
+    await faults.alwaysAnswers(JSON.stringify({ Id, Status: 'CREATED' }), refundsPath(payin.providerPayinId));
+    const requestId = randomUUID();
+    const made = await (await refund(request, payin.id, 1000, { ...headers, 'X-Request-Id': requestId })).json();
+    expect(made).toMatchObject({ status: 'CREATED', providerRefundId: Id });
+
+    const notify = (Date: number, EventType = 'PAYIN_REFUND_SUCCEEDED') =>
+      request.get(hookUrl({ EventType, RessourceId: Id, Date }));
+    const published = async () =>
+      ((await (await request.get('/__test/published')).json()) as Published[]).filter(e => e.key === Id);
+    await refundIs(made, payin, { Status: 'CREATED' });
+    expect((await notify(DATE)).status()).toBe(502);
+    await refundIs({ ...made, amount: { value: 1, currency: 'EUR' } }, payin, { Status: 'SUCCEEDED' });
+    expect((await notify(DATE)).status()).toBe(502);
+    expect((await detailsOf(request, payin.id, headers)).refunds).toEqual([made]);
+    expect(await published()).toEqual([]);
+
+    await refundIs(made, payin, { Status: 'SUCCEEDED' });
+    const accepted = await Promise.all([notify(DATE), notify(DATE), notify(DATE + 1)]);
+    expect(accepted.map(r => r.status())).toEqual([200, 200, 200]);
+    const { refunds, payin: after } = await detailsOf(request, payin.id, headers);
+    expect(refunds).toMatchObject([{ id: made.id, status: 'SUCCEEDED' }]);
+    expect(after.refundedAmount).toEqual({ value: 1000, currency: 'EUR' });
+    await expect.poll(async () => (await published()).length).toBe(1);
+    const [event] = await published();
+    expect(eventSchemaErrors(event!.value)).toEqual([]);
+    expect(event!.value).toMatchObject({
+      payin: { payinId: payin.id, status: 'SUCCEEDED' },
+      refund: { refundId: made.id, status: 'SUCCEEDED', amount: made.amount },
+    });
+    expect(event!.headers['x-request-id']).toBe(requestId);
+  });
 
   test('Mangopay refuses (400): one call, FAILED, and the amount can be refunded again', async ({ request }) => {
     const { payin } = await newPaidPayin(request);

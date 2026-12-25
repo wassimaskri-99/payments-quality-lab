@@ -4,9 +4,9 @@ export interface Position {
   readonly id: string;
 }
 
-/** A part of a list, the newest first. */
+/** A part of a list. */
 export interface PageRequest {
-  /** Only the items that come after this one, so older; undefined = from the newest. */
+  /** Only the items that come after this one in the order of the list; undefined = from the first. */
   readonly after: Position | undefined;
   readonly limit: number;
 }

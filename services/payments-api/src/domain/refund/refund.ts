@@ -66,6 +66,13 @@ export function refundObstacle(
 const reservedCents = (refunds: readonly Refund[]): number =>
   refunds.filter(({ status }) => status !== 'FAILED').reduce((sum, { amount }) => sum + amount.value, 0);
 
+/** Mangopay forgets an Idempotency-Key after 24 hours: the same request would then be a second refund. */
+export const ASKED_AGAIN_FOR_MS = 23 * 3_600_000;
+
+/** Whether asking Mangopay for it (again) can only give this one refund. */
+export const canBeAsked = ({ status, providerRefundId, createdAt }: Refund, now: Date): boolean =>
+  status === 'CREATED' && providerRefundId === undefined && now.getTime() - createdAt.getTime() <= ASKED_AGAIN_FOR_MS;
+
 const FAILURE_CODE = /^[0-9]{6}$/;
 
 /** The refund with what Mangopay says of it. SUCCEEDED and FAILED are final, and the id of Mangopay never changes. */

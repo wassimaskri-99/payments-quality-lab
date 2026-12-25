@@ -4,6 +4,9 @@ import { CreateAccount } from '../application/use-cases/create-account.js';
 import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { CreatePayin } from '../application/use-cases/create-payin.js';
 import { CreateRefund } from '../application/use-cases/create-refund.js';
+import { ReceiveRefundNotification } from '../application/use-cases/receive-refund-notification.js';
+import { ReconcileRefunds } from '../application/use-cases/reconcile-refunds.js';
+import { SettleRefund } from '../application/use-cases/settle-refund.js';
 import { SendRefund } from '../application/use-cases/send-refund.js';
 import { GetPayer } from '../application/use-cases/get-payer.js';
 import { GetPayin } from '../application/use-cases/get-payin.js';
@@ -42,10 +45,12 @@ import { untilDone } from './until-done.js';
 const idempotencyFor = <T>(codec: Codec<T>, { idempotencyRecords }: Storage, { idempotency }: AppConfig) =>
   new LeasedIdempotencyStore<T>({ records: idempotencyRecords, codec, clock: systemClock, sleep, policy: idempotency });
 
-/** Reads a result that nobody waits for: one attempt, because the reconciliation comes back later by itself. */
-function buildSettlePayin({ provider }: AppConfig, unitOfWork: UnitOfWork): SettlePayin {
-  const client = new MangopayClient({ ...provider, maxAttempts: 1 }, { clock: systemClock, sleep });
-  const gateway = new MangopayPayinGateway(client, provider.walletId);
+/** For a result that nobody waits for: one attempt, because the reconciliation comes back later by itself. */
+const onceClient = ({ provider }: AppConfig) =>
+  new MangopayClient({ ...provider, maxAttempts: 1 }, { clock: systemClock, sleep });
+
+function buildSettlePayin(cfg: AppConfig, unitOfWork: UnitOfWork): SettlePayin {
+  const gateway = new MangopayPayinGateway(onceClient(cfg), cfg.provider.walletId);
   return new SettlePayin({ unitOfWork, provider: gateway, clock: systemClock });
 }
 
@@ -77,12 +82,34 @@ function buildAccounts(cfg: AppConfig, storage: Storage, { provider, alerts }: A
   };
 }
 
-function buildRefunds({ unitOfWork, payers }: Storage, mangopay: MangopayClient, alerts: Alerts) {
+interface RefundsDeps {
+  readonly mangopay: MangopayClient;
+  readonly alerts: Alerts;
+}
+
+/** Refunds: asked by an admin, told by Mangopay, or found again later (docs/adr/0015-refunds.md). */
+function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopay, alerts }: RefundsDeps) {
+  const deps = { unitOfWork, payers, clock: systemClock };
   const provider = new MangopayRefundGateway(mangopay);
-  const sendRefund = new SendRefund({ provider, unitOfWork, payers, clock: systemClock });
-  const onUnknownResult = alerts.onUnknownRefund;
+  const once = new MangopayRefundGateway(onceClient(cfg));
+  const settleRefund = new SettleRefund({
+    ...deps,
+    provider: once,
+    sendRefund: new SendRefund({ ...deps, provider: once }),
+  });
   return {
-    createRefund: new CreateRefund({ unitOfWork, sendRefund, clock: systemClock, ids: randomIds, onUnknownResult }),
+    createRefund: new CreateRefund({
+      ...deps,
+      sendRefund: new SendRefund({ ...deps, provider }),
+      ids: randomIds,
+      onUnknownResult: alerts.onUnknownRefund,
+    }),
+    refundNotifications: new ReceiveRefundNotification({
+      unitOfWork,
+      provider,
+      onUnknownSuccess: alerts.onUnknownRefundSuccess,
+    }),
+    reconcileRefunds: new ReconcileRefunds({ ...deps, settleRefund, newRequestId: randomUUID }),
   };
 }
 
@@ -100,12 +127,14 @@ const buildReads = ({ unitOfWork, payers }: Storage) => ({
 export function buildContainer(cfg: AppConfig, alerts: Alerts) {
   const publisher = createEventPublisher(cfg.kafka);
   const storage = createStorage(cfg.database, publisher, alerts.onStorageProblem);
-  const { payers, pendingEvents } = storage;
+  const { payers, pendingEvents, unitOfWork } = storage;
+  const { batchSize } = cfg.outbox;
   const idempotency = idempotencyFor(payerResponseCodec, storage, cfg);
   const mangopay = new MangopayClient(cfg.provider, { clock: systemClock, sleep });
   const payinProvider = new MangopayPayinGateway(mangopay, cfg.provider.walletId);
-  const { unitOfWork } = storage;
   const settlePayin = buildSettlePayin(cfg, unitOfWork);
+  const refunds = buildRefunds(cfg, storage, { mangopay, alerts });
+  const { refundNotifications } = refunds;
   const payerProvider = new MangopayGateway(mangopay);
   const shared = { payers, clock: systemClock, ids: randomIds };
   return {
@@ -124,17 +153,13 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
       catchUpPayin: new CatchUpPayin({ unitOfWork, settlePayin, onFailure: alerts.onCatchUpFailure }),
     }),
     ...buildReads(storage),
-    ...buildRefunds(storage, mangopay, alerts),
+    ...refunds,
     receiveNotification: new ReceiveProviderNotification({
-      unitOfWork,
-      provider: payinProvider,
-      clock: systemClock,
+      ...{ unitOfWork, provider: payinProvider, clock: systemClock, refundNotifications },
       onUnknownSuccess: alerts.onUnknownSuccess,
     }),
     reconcilePayins: new ReconcilePayins({ unitOfWork, settlePayin, clock: systemClock, newRequestId: randomUUID }),
-    relayOutbox:
-      pendingEvents &&
-      new RelayOutbox({ pendingEvents, publisher, metrics: noopMetrics, batchSize: cfg.outbox.batchSize }),
+    relayOutbox: pendingEvents && new RelayOutbox({ pendingEvents, publisher, metrics: noopMetrics, batchSize }),
   };
 }
 

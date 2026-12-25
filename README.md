@@ -112,7 +112,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `IDEMPOTENCY_WAIT_MS` | payments-api | `10000` (0–60000) | Wait for a running request with the same key, then 409 |
 | `IDEMPOTENCY_TTL_HOURS` | payments-api | `24` (1–720) | How long a response can be replayed |
 | `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges (expired keys, old receipts and published events) |
-| `PAYIN_RECONCILE_INTERVAL_MS` | payments-api | `300000` (100–86400000) | Pause between two passes that read at Mangopay the pay-ins left without a result, 20 minutes to 7 days old, 100 per pass at most ([ADR 0013](docs/adr/0013-payin-reconciliation.md)) |
+| `PAYIN_RECONCILE_INTERVAL_MS` | payments-api | `300000` (100–86400000) | Pause between two passes that read at Mangopay the pay-ins left without a result, 20 minutes to 7 days old, 100 per pass at most ([ADR 0013](docs/adr/0013-payin-reconciliation.md)). The same for refunds, from 5 minutes; one without an id at Mangopay is asked again with the same key during 23 hours only ([ADR 0015](docs/adr/0015-refunds.md)) |
 | `OUTBOX_POLL_INTERVAL_MS` | payments-api | `200` (10–60000) | Pause of the outbox relay when there is nothing to publish |
 | `OUTBOX_BATCH_SIZE` | payments-api | `20` (1–100) | Events published in one transaction |
 | `WEBHOOK_RETENTION_DAYS` | payments-api | `30` (4–365) | Life of webhook receipts and published events; longer than the retries of Mangopay (3 days) |

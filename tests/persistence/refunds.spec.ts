@@ -1,5 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
+import { buildApp } from '@payments-api/main/app';
+import { loadConfig } from '@payments-api/main/config';
 import { adminSettings, appSettings, refusal, sql } from '@support/database';
 import { insert, type Row } from '@support/insert';
 import { newKey } from '@support/keys';
@@ -8,7 +10,7 @@ import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
 import { ApiProcess } from '@support/service-process';
 import { asAdmin } from '@support/sessions';
-import { faults, refundCalls, refundsPath, resetWireMock, WIREMOCK } from '@support/wiremock';
+import { faults, refundCalls, refundIs, refundsPath, resetWireMock, WIREMOCK } from '@support/wiremock';
 
 const refundSettings = (database: string) => {
   const { user, password } = appSettings(database);
@@ -64,6 +66,107 @@ test.describe('A refund and the death of the API (persistence)', () => {
     expect((await refund(request, payin.id, 501, again)).status()).toBe(422);
     expect(await refundCalls(payin.providerPayinId)).toHaveLength(1);
     expect(await rows()).toHaveLength(1);
+  });
+});
+
+// Refunds whose result nobody told (docs/adr/0015-refunds.md), with real API processes that look again every 100 ms.
+test.describe('Reconciliation of refunds (persistence)', () => {
+  let api: ApiProcess;
+  let request: APIRequestContext;
+
+  test.beforeEach(async ({ freshDatabase, playwright }) => {
+    await resetWireMock();
+    api = new ApiProcess({ ...refundSettings(freshDatabase), LOG: 'on', PAYIN_RECONCILE_INTERVAL_MS: '100' });
+    await api.start();
+    request = await playwright.request.newContext({ baseURL: api.url });
+  });
+  test.afterEach(async () => {
+    await request.dispose();
+    await api.stop();
+  });
+
+  /** A refund of 10.00 whose answer was lost: Mangopay answers 503 and does not know it. */
+  const lost = async () => {
+    const { payin, owner } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    await faults.always(503, refundsPath(payin.providerPayinId));
+    const made = await (await refund(request, payin.id, 1000, headers)).json();
+    expect(made.status).toBe('CREATED');
+    return { payin, owner, made: made as { id: string; amount: { value: number; currency: string } } };
+  };
+  const age = (database: string, id: string, interval: string) =>
+    sql(
+      adminSettings(database),
+      'UPDATE app.refunds SET created_at = now() - $2::interval, updated_at = now() - $2::interval WHERE id = $1',
+      [id, interval],
+    );
+  const rowOf = async (database: string, id: string) =>
+    (
+      await sql<{ status: string; provider_refund_id: string | null }>(
+        adminSettings(database),
+        'SELECT status, provider_refund_id FROM app.refunds WHERE id = $1',
+        [id],
+      )
+    )[0]!;
+  const events = (database: string, resourceId: string) =>
+    sql(adminSettings(database), 'SELECT event_type FROM app.outbox WHERE aggregate_id = $1', [resourceId]);
+
+  test('killed after the answer of Mangopay: asked again with the same key after 5 minutes, one refund, one event', async ({
+    freshDatabase,
+  }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const Resource = { Id: `refund_m_${randomUUID()}`, Status: 'SUCCEEDED' };
+    await faults.processedOnce(900, { StatusCode: '200', Resource }, refundsPath(payin.providerPayinId));
+    const answer = refund(request, payin.id, 1000, headers).catch(() => 'connection lost');
+    await expect.poll(async () => (await refundCalls(payin.providerPayinId)).length).toBe(1);
+    await api.stop('SIGKILL');
+    expect(await answer).toBe('connection lost');
+    const [row] = await sql<{ id: string }>(adminSettings(freshDatabase), 'SELECT id FROM app.refunds');
+    await age(freshDatabase, row!.id, '6 min');
+    const second = buildApp(
+      loadConfig({ ...refundSettings(freshDatabase), PAYIN_RECONCILE_INTERVAL_MS: '100', LOG: 'off' }),
+    );
+    await Promise.all([api.start(), second.ready()]); // two instances look for it at once
+
+    const done = { status: 'SUCCEEDED', provider_refund_id: Resource.Id };
+    await expect.poll(() => rowOf(freshDatabase, row!.id)).toEqual(done);
+    await second.close();
+    const keys = (await refundCalls(payin.providerPayinId)).map(call => call.headers['Idempotency-Key']);
+    expect(keys.length).toBeGreaterThan(1);
+    expect(new Set(keys).size).toBe(1);
+    expect(await events(freshDatabase, Resource.Id)).toEqual([{ event_type: 'PAYIN_REFUND_SUCCEEDED' }]);
+  });
+
+  test('22 h 59: asked again; 23 h 01: never, it stays reserved and the logs say so', async ({ freshDatabase }) => {
+    const [old, young] = [await lost(), await lost()];
+    const calls = async ({ payin }: typeof old) => (await refundCalls(payin.providerPayinId)).length;
+    const before = await calls(old);
+    await age(freshDatabase, old.made.id, '23 h 1 min');
+    await resetWireMock();
+    await age(freshDatabase, young.made.id, '22 h 59 min');
+    await expect.poll(async () => (await rowOf(freshDatabase, young.made.id)).status).toBe('SUCCEEDED');
+    await expect.poll(() => api.output).toContain('refunds without a result, not asked any more');
+    expect([before, await calls(old)]).toEqual([1, 0]);
+    expect(await rowOf(freshDatabase, old.made.id)).toEqual({ status: 'CREATED', provider_refund_id: null });
+    const { headers } = await asAdmin(request);
+    expect((await refund(request, old.payin.id, 1501, headers)).status()).toBe(422);
+    expect(await calls(old)).toBe(0);
+  });
+
+  test('known by Mangopay, never notified: read again, not asked again', async ({ freshDatabase }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const Id = `refund_m_${randomUUID()}`;
+    await faults.alwaysAnswers(JSON.stringify({ Id, Status: 'CREATED' }), refundsPath(payin.providerPayinId));
+    const made = await (await refund(request, payin.id, 1000, headers)).json();
+    await refundIs(made, payin, { Status: 'FAILED', ResultCode: '101101' });
+    await age(freshDatabase, made.id, '2 days');
+    await expect.poll(async () => (await rowOf(freshDatabase, made.id)).status).toBe('FAILED');
+    expect(await refundCalls(payin.providerPayinId)).toHaveLength(1);
+    expect(await events(freshDatabase, Id)).toEqual([{ event_type: 'PAYIN_REFUND_FAILED' }]);
+    await resetWireMock();
+    expect((await refund(request, payin.id, 2500, headers)).status()).toBe(201); // its amount is free again
   });
 });
 

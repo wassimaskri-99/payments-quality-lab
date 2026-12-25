@@ -1,4 +1,4 @@
-// Mangopay mock that remembers: a card pay-in, its payment page, its result and the notification of this result.
+// Mangopay mock that remembers: a card pay-in, its payment page, its result, its refunds, and the notifications of the results.
 // Everything else goes to Prism, which only knows the contract. Used by the front-end (scripts/front.sh, tests/front).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomInt } from 'node:crypto';
@@ -12,21 +12,38 @@ const HOOK_URL = process.env['HOOK_URL'];
 /** The payer is back on the shop before the notification arrives, as with the real Mangopay. */
 const HOOK_DELAY_MS = Number(process.env['HOOK_DELAY_MS'] ?? 1500);
 const HOOK_ATTEMPTS = 5;
+/** `later`: a refund is answered CREATED, and its result comes with the notification. Otherwise it is done at once. */
+const REFUNDS_LATER = process.env['REFUND_RESULT'] === 'later';
+
+interface Funds {
+  readonly Amount: number;
+  readonly Currency: string;
+}
 
 interface Payin {
   readonly Id: string;
+  readonly AuthorId: string;
   readonly ReturnURL: string;
   readonly RedirectURL: string;
-  readonly DebitedFunds: { readonly Amount: number; readonly Currency: string };
+  readonly DebitedFunds: Funds;
   Status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
   ResultCode: string | null;
   ResultMessage: string | null;
   [other: string]: unknown;
 }
 
+interface Refund {
+  readonly Id: string;
+  readonly InitialTransactionId: string;
+  readonly DebitedFunds: Funds;
+  Status: 'CREATED' | 'SUCCEEDED';
+  [other: string]: unknown;
+}
+
 const payins = new Map<string, Payin>();
+const refunds = new Map<string, Refund>();
 /** First answer of each Idempotency-Key: Mangopay gives 409 to a key it knows (docs/adr/0012-mangopay-idempotency.md). */
-const answers = new Map<string, Payin>();
+const answers = new Map<string, Payin | Refund>();
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const randomId = (length: number) => Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -46,10 +63,15 @@ function html(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(body);
 }
 
+const KEY_USED = { Message: 'Idempotency key already used' };
+const keyOf = (req: IncomingMessage) => String(req.headers['idempotency-key'] ?? '');
+const isKnownKey = (req: IncomingMessage) => answers.has(keyOf(req));
+const remember = (req: IncomingMessage, answer: Payin | Refund) =>
+  void (keyOf(req) && answers.set(keyOf(req), { ...answer }));
+
 async function createPayin(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const request = JSON.parse(await textOf(req)) as Pick<Payin, 'ReturnURL' | 'DebitedFunds'>;
-  const key = req.headers['idempotency-key'];
-  if (typeof key === 'string' && answers.has(key)) return json(res, 409, { Message: 'Idempotency key already used' });
+  const request = JSON.parse(await textOf(req)) as Pick<Payin, 'AuthorId' | 'ReturnURL' | 'DebitedFunds'>;
+  if (isKnownKey(req)) return json(res, 409, KEY_USED);
   const Id = `payin_m_${randomId(26)}`;
   const payin: Payin = {
     ...request,
@@ -66,14 +88,48 @@ async function createPayin(req: IncomingMessage, res: ServerResponse): Promise<v
     ExecutionDate: null,
   };
   payins.set(Id, payin);
-  if (typeof key === 'string') answers.set(key, { ...payin });
+  remember(req, payin);
   json(res, 200, payin);
 }
 
+/** Why Mangopay refuses this refund; undefined = it does it. */
+function refusal(payin: Payin, author: string, { Amount, Currency }: Funds): string | undefined {
+  if (payin.Status !== 'SUCCEEDED') return 'The pay-in has not succeeded';
+  if (author !== payin.AuthorId) return 'The author is not the one of the pay-in';
+  const given = [...refunds.values()].filter(refund => refund.InitialTransactionId === payin.Id);
+  const left = given.reduce((amount, refund) => amount - refund.DebitedFunds.Amount, payin.DebitedFunds.Amount);
+  return Currency !== payin.DebitedFunds.Currency || Amount > left ? 'More than what is left' : undefined;
+}
+
+async function createRefund(req: IncomingMessage, res: ServerResponse, payinId: string): Promise<void> {
+  const request = JSON.parse(await textOf(req)) as { AuthorId: string; DebitedFunds?: Funds };
+  if (isKnownKey(req)) return json(res, 409, KEY_USED);
+  const payin = payins.get(payinId);
+  if (!payin) return json(res, 404, { Message: 'Pay-in not found' });
+  const DebitedFunds = request.DebitedFunds ?? payin.DebitedFunds;
+  const Message = refusal(payin, request.AuthorId, DebitedFunds);
+  if (Message) return json(res, 400, { Message });
+  const refund: Refund = {
+    ...request,
+    Id: `refund_m_${randomId(26)}`,
+    DebitedFunds,
+    InitialTransactionId: payin.Id,
+    Status: REFUNDS_LATER ? 'CREATED' : 'SUCCEEDED',
+    Nature: 'REFUND',
+    CreationDate: seconds(),
+  };
+  refunds.set(refund.Id, refund);
+  remember(req, refund);
+  json(res, 200, refund);
+  if (REFUNDS_LATER) await new Promise(resolve => setTimeout(resolve, HOOK_DELAY_MS));
+  Object.assign(refund, { Status: 'SUCCEEDED', ResultCode: '000000', ResultMessage: 'Success' });
+  await notify(refund.Id, 'PAYIN_REFUND_SUCCEEDED');
+}
+
 /** Sends the result until it is accepted. Quicker than Mangopay (10 minutes between two tries). */
-async function notify(payin: Payin): Promise<void> {
+async function notify(id: string, eventType: string): Promise<void> {
   if (!HOOK_URL) return;
-  const query = `EventType=PAYIN_NORMAL_${payin.Status}&RessourceId=${payin.Id}&Date=${seconds()}`;
+  const query = `EventType=${eventType}&RessourceId=${id}&Date=${seconds()}`;
   for (let attempt = 1; attempt <= HOOK_ATTEMPTS; attempt++) {
     await new Promise(resolve => setTimeout(resolve, HOOK_DELAY_MS * attempt));
     const status = await fetch(`${HOOK_URL}?${query}`).then(
@@ -81,7 +137,7 @@ async function notify(payin: Payin): Promise<void> {
       () => 0,
     );
     if (status === 200) return;
-    console.error(`mangopay mock: notification of ${payin.Id} not accepted (${status || 'no answer'})`);
+    console.error(`mangopay mock: notification of ${id} not accepted (${status || 'no answer'})`);
   }
 }
 
@@ -95,7 +151,7 @@ function finish(res: ServerResponse, payin: Payin, choice: Buttons): void {
       ResultMessage: message,
       ExecutionDate: seconds(),
     });
-    void notify(payin);
+    void notify(payin.Id, `PAYIN_NORMAL_${payin.Status}`);
   }
   const back = new URL(payin.ReturnURL);
   back.searchParams.set('transactionId', payin.Id);
@@ -120,20 +176,30 @@ async function toPrism(req: IncomingMessage, res: ServerResponse): Promise<void>
   res.end(await answer.text());
 }
 
-/** What this mock remembers of a GET: a pay-in, or the first answer to an Idempotency-Key. */
+/** What this mock remembers of a GET: a pay-in, a refund, or the first answer to an Idempotency-Key. */
 function remembered(path: string): object | undefined {
   const original = answers.get(path.replace('/responses/', ''));
-  return original ? { StatusCode: '200', Resource: original } : payins.get(path.replace('/payins/', ''));
+  if (original) return { StatusCode: '200', Resource: original };
+  return payins.get(path.replace('/payins/', '')) ?? refunds.get(path.replace('/refunds/', ''));
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const [, first, second, third] = new URL(req.url ?? '/', SELF).pathname.split('/');
   if (first === 'secure-mode' && second) return securePage(req, res, second, third);
   const path = (req.url ?? '').replace(/^\/v2\.01\/[^/]+/, '');
-  if (req.method === 'POST' && path === '/payins/card/web') return createPayin(req, res);
+  return req.method === 'POST' ? create(req, res, path) : read(req, res, path);
+}
+
+async function create(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  if (path === '/payins/card/web') return createPayin(req, res);
+  const refunded = /^\/payins\/([^/]+)\/refunds$/.exec(path)?.[1];
+  return refunded ? createRefund(req, res, refunded) : toPrism(req, res);
+}
+
+async function read(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   const known = remembered(path);
   if (known) return json(res, 200, known);
-  if (path.startsWith('/payins/')) return json(res, 404, { Message: 'Pay-in not found' });
+  if (/^\/(payins|refunds)\//.test(path)) return json(res, 404, { Message: 'Resource not found' });
   return toPrism(req, res);
 }
 

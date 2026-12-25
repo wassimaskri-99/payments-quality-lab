@@ -1,10 +1,10 @@
 import type { RequestContext } from '../../application/dto/request-context.js';
 import { ProviderFailure } from '../../application/ports/payment-provider.js';
-import type { PayinRefundRequest, RefundProvider } from '../../application/ports/refund-provider.js';
-import type { ProviderRefund } from '../../domain/refund/refund.js';
+import type { PayinRefundRequest, RefundProvider, RefundQuery } from '../../application/ports/refund-provider.js';
+import type { ProviderRefund, RefundResult } from '../../domain/refund/refund.js';
 import { providerIdempotencyKey } from './idempotency-key.js';
 import type { MangopayClient } from './mangopay-client.js';
-import { fromCreatedRefundDto, toCreateRefundDto } from './mangopay-refund.mapper.js';
+import { fromCreatedRefundDto, toCreateRefundDto, toRefundResult } from './mangopay-refund.mapper.js';
 
 /**
  * Refusals given before Mangopay looks at the Idempotency-Key: they say nothing of an earlier try with the same key, which may
@@ -22,6 +22,11 @@ export class MangopayRefundGateway implements RefundProvider {
     const idempotencyKey = providerIdempotencyKey(path, request.refundId, body);
     const answer = this.client.send({ method: 'POST', path, body, idempotencyKey, ctx });
     return fromCreatedRefundDto(await answer.catch(asUnknownUnlessRefused));
+  }
+
+  async readRefund(query: RefundQuery, ctx: RequestContext): Promise<RefundResult | undefined> {
+    const path = `/refunds/${encodeURIComponent(query.providerRefundId)}`;
+    return toRefundResult(await this.client.send({ method: 'GET', path, ctx }), query);
   }
 }
 

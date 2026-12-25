@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
-import { FakePayinProvider, FakePublisher, context, fixedClock, inMemoryStores } from './fakes';
+import { FakePayinProvider, FakePublisher, context, fixedClock, inMemoryStores, noRefundNotifications } from './fakes';
 
 const cmd = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };
 
@@ -12,6 +12,7 @@ function setup(publisher: PaymentEventPublisher = new FakePublisher(), unknownSu
     unitOfWork,
     provider: new FakePayinProvider(),
     clock: fixedClock(),
+    refundNotifications: noRefundNotifications,
     onUnknownSuccess: ({ resourceId }, { requestId }) => void unknownSuccesses.push(`${resourceId} ${requestId}`),
   });
 }

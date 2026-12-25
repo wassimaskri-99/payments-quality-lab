@@ -32,7 +32,8 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   reserved, and the dashboard says `REFUNDS_WITHOUT_RESULT`: a person looks in Mangopay's own dashboard.
 - **Event and ledger.** `PAYIN_REFUND_*` with the blocks `payin` and `refund`. The worker writes one `debit` of the amount of the refund when
   the type and `refund.status` both say succeeded; new column `refund_id`, unique for a debit. The key of the message is the refund, so a
-  debit can arrive before the credit of its pay-in: a sum does not mind. No event for a refund that never got an id at Mangopay.
+  debit can arrive before the credit of its pay-in: a sum does not mind. One event for each result: a notification of a result that we
+  have already read adds none, and is answered `duplicate`. No event for a refund that never got an id at Mangopay.
 - **Pay-in.** Its status stays `SUCCEEDED` (final) and `updatedAt` does not move: it is the date of the receipt. `refundedAmount`
   (sum of the `SUCCEEDED` refunds) is added to it when there is one.
 - **Audit.** The row is the audit: who (`requested_by`), what, when, `X-Request-Id`; it is never deleted, its amount never updated (rights
