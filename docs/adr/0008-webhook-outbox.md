@@ -15,7 +15,7 @@ it twice, and the memory of one process knew the duplicates.
 | Kafka down: webhook | `200`, published when Kafka is back | `503 EVENT_BUS_UNAVAILABLE`, nothing kept: Mangopay retries |
 | Kafka down: `GET /ready` | `200`: the outbox absorbs the outage | `503 NOT_READY` |
 | Database down | `503 STORAGE_UNAVAILABLE` (webhook), `503` (`/ready`) | no database |
-| No `KAFKA_BROKERS` (development only) | `200`, marked published, the event goes nowhere | the same; the API logs a warning at start-up |
+| No `KAFKA_BROKERS` (development only) | `200`, the event waits: no relay runs until a broker is set (PQL-48; before, it was marked published and lost) | `200`, the event goes nowhere |
 | API restarted | nothing lost, duplicates still known | nothing accepted is lost; duplicates forgotten, absorbed by `eventId` in the consumers |
 
 **Decision with PostgreSQL.** The webhook only writes to PostgreSQL. In **one transaction** (port `UnitOfWork`): the receipt
@@ -32,13 +32,17 @@ it twice, and the memory of one process knew the duplicates.
 | At least once | relay killed before its commit, or acknowledgement of Kafka lost or too late: PostgreSQL frees the rows, they are sent again. One attempt = one request to Kafka (no retry inside kafkajs), and an attempt given up before it sends never sends. One given up *while* it sends can still arrive late, so a slow Kafka can show an old event again after a newer one: consumers must deduplicate by `eventId`. `ledger-worker` ignores an `eventId` it already has (primary key) |
 | Order per resource | only the oldest pending event of a resource can be taken, Kafka key = resource id. A lock per resource, kept until the commit, makes the order of the outbox the order of the commits |
 | Several instances | `SKIP LOCKED`: two relays never hold the same row |
-| A message Kafka refuses | `attempts` + 1, the least failed go first: it blocks its own resource; the others wait 5 s at most. Logged each time with its `eventId` and `X-Request-Id` |
+| A message Kafka refuses | `attempts` + 1, the least failed go first: it blocks its own resource; the others wait 5 s at most. Logged each time with its `eventId`, its resource, its number of tries, since when it waits and its `X-Request-Id`; [what an operator does](../flows.md#an-event-that-kafka-always-refuses) |
 | Kafka down | one failure per batch, then a pause that doubles up to 5 s (no doubling when the batch has published something) |
 | Relay cut from the network | `idle_in_transaction_session_timeout` ends its transaction (longest batch + 10 s) |
 | SIGTERM | the running batch is finished before the connections close (30 s at worst, after the last requests: 77 s at worst, cut at 80 s by `SHUTDOWN_REQUESTS_TIMEOUT_MS`; `stop_grace_period` 120 s) |
 
 The `status` of the answer keeps its values: `published` means "accepted for publication" (with `memory`: already
 published). `EVENT_BUS_UNAVAILABLE` is sent with `memory` only.
+
+**No broker.** Both modes log a warning at start-up. With PostgreSQL the outbox then only grows, since the purge deletes published events
+only: accepted, for development. With `TEST_HOOKS=1` the relay runs on the bus in memory, which plays Kafka for the tests: there, events are marked
+published and go nowhere.
 
 **Decision with memory.** The same use case runs on another adapter of the `Outbox` port, `DirectOutbox`, which publishes
 at once. If Kafka does not acknowledge within `KAFKA_PUBLISH_TIMEOUT_MS`, the receipt is undone and the answer is `503`.
