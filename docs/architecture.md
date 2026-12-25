@@ -52,47 +52,16 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 | PostgreSQL | row types + one mapper per table | `PayerRow` (snake_case) -> `Payer` ([schema](data/schema.md)) |
 | Kafka | `PaymentEventMessage` (JSON Schema) | dates as ISO strings, key = resourceId |
 
-## From the webhook to the ledger (`PERSISTENCE=postgres`)
+## Flows
 
-```
-Mangopay -> GET /hooks/mangopay -> [receipt + event] one transaction -> 200
-                                          |
-             relay (each API instance) <- outbox -> Kafka payments.events -> ledger-worker
-                                                                              |
-                                        [processed event + ledger entry] one statement -> offset committed
-```
+What starts each flow, its states, what is stored in which transaction, what happens when Mangopay, PostgreSQL, Kafka or a process
+fails, who does it again and which test proves it: [flows.md](flows.md). Three rules hold for all of them:
 
-At least once at every arrow, once in the ledger: `processed_events.event_id` is a primary key, and a unique index allows
-one credit per pay-in, another one debit per refund. With `PERSISTENCE=memory` there is no outbox: the webhook publishes on Kafka before its `200`, or
-answers `503`. Failure by failure: [ADR 0008](adr/0008-webhook-outbox.md). The worker does not commit the offset of an event its database could not store:
-Kafka gives it again. An event the database can never accept goes to the DLQ.
+- Neither the return address nor a notification is believed: only what Mangopay answers to the API ([ADR 0006](adr/0006-card-web-payin.md)).
+- A change of status and its event are stored in one transaction, and Mangopay is never called inside one ([ADR 0008](adr/0008-webhook-outbox.md)).
+- At least once at every step, once in the ledger: unique constraints absorb what comes twice.
 
-## A card payment
-
-```
-front -> POST /payins -> Mangopay creates it (CREATED) -> front -> page of Mangopay (card) -> back to returnUrl
-                                                                        |
-front -> GET /payins/{id} until the result          Mangopay -> GET /hooks/mangopay (says only "look at it")
-                                                                        |
-                              API reads the pay-in at Mangopay -> [receipt + status + event] one transaction -> 200
-```
-
-Neither the return address nor the notification is believed: only what Mangopay answers to the API
-([ADR 0006](adr/0006-card-web-payin.md)). A result that is never notified, or before the pay-in is stored, is read by the
-API itself: at once when the pay-in is stored, otherwise every 5 minutes ([ADR 0013](adr/0013-payin-reconciliation.md)).
-
-## A refund
-
-```
-admin -> POST /admin/payins/{id}/refunds -> [lock pay-in + check what is left + refund CREATED] one transaction
-                                                   |
-                    Mangopay, asked with a key made from our refund id (the same for every try)
-                                                   |
-                    [status + Mangopay id + event] one transaction -> 201 with the refund as it is
-```
-
-Without an answer the refund stays `CREATED` and keeps its amount; the webhook or the reconciliation ends it, and nobody asks
-again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 0014](adr/0014-accounts-sessions-authorisation.md).
+Who can call what: [ADR 0014](adr/0014-accounts-sessions-authorisation.md).
 
 ## Enforced, not just written
 
@@ -105,7 +74,8 @@ again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 
 - `npm run lint` (`eslint.config.mjs`), what no import shows: `process.env` only in `main/`, `fetch` and the storage of the browser only in
   `infrastructure/`, no clock, timer or random value in domain and application.
 - `tests/architecture`: a violation is planted for each of these rules, and must be caught. The TypeScript types that repeat a contract by
-  hand (checkout-client, the Kafka message on both sides, `GET /totals`) are compared with its schema by the compiler.
+  hand (checkout-client, the Kafka message on both sides, `GET /totals`) are compared with its schema by the compiler. The states,
+  topics, event types, alerts and names of [flows.md](flows.md) are compared with the code.
 - `npm run typecheck`: `strict` + `noUncheckedIndexedAccess`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`.
 - `npm run lint` again: ESLint (typescript-eslint strict + stylistic, max 40 lines per function, complexity ≤ 10, no `any`) + Prettier.
 - All of it runs in CI before the tests; `npm run verify` runs it locally.
@@ -115,7 +85,7 @@ again after 23 hours ([ADR 0015](adr/0015-refunds.md)). Who can call what: [ADR 
 | Level | Where | What |
 | --- | --- | --- |
 | Unit | `tests/unit` | domain value objects, use cases with fake ports (provider, publisher, metrics, clock, ids), mappers, config, logs, ledger use case, KPI catalogue ↔ code |
-| Architecture | `tests/architecture` | every rule of dependency-cruiser and ESLint about the layers catches its violation; the types that repeat a contract match it |
+| Architecture | `tests/architecture` | every rule of dependency-cruiser and ESLint about the layers catches its violation; the types that repeat a contract match it; `flows.md` names what the code has |
 | API / contract | `tests/integration/api`, Postman, Karate | every route and status against the OpenAPI schemas; X-Request-Id; readiness. Also run against the deployed test environment: nothing here may need WireMock |
 | Resilience | `tests/integration/resilience` | WireMock faults: 5xx, 429 and `Retry-After`, 401, unreadable 200, timeout, reset; Kafka unreachable in memory mode; idempotency under concurrency; X-Request-Id sent to Mangopay; invalid input refused before any call to Mangopay |
 | Persistence | `tests/persistence` (with `PERSISTENCE=postgres`), `tests/e2e-persistence` (and `KAFKA_BROKERS`: real processes killed or cut from Kafka and PostgreSQL) | a real PostgreSQL: contract suites shared with the in-memory adapters, constraints, roles, migrations, schema ↔ doc, outages, restart and kill of the API |

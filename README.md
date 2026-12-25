@@ -39,7 +39,7 @@ tests/
 infra/postgres/         init script: databases and roles
 config/env/             test.env · preprod.env · prod.env (non-secret settings per environment)
 scripts/                setup-github.sh (branches, environments, protections) · db/ (migrate, backup, restore, restore drill)
-docs/                   architecture.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · prompts/
+docs/                   architecture.md · flows.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · prompts/
 ```
 
 ## Environments: test, preprod, prod
@@ -48,7 +48,8 @@ docs/                   architecture.md · git-workflow.md · adr/ · data/ (sch
 
 ## Architecture & quality gates
 
-Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
+Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md).
+Each flow step by step, with its failures and who repairs them: [`docs/flows.md`](docs/flows.md). Decisions: [`docs/adr/`](docs/adr).
 `npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + contracts
 (`lint:contracts`) + duplication under 3 % (`lint:dup`, jscpd) + all tests. CI runs the same gates, plus
 `scripts/check-images.sh` (images build, start healthy as a non-root user, pass the smoke, Postman and Karate tests on
