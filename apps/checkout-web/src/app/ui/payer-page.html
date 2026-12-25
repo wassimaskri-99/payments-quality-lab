@@ -19,7 +19,7 @@
 <app-pay-form [payerId]="result.payer.id" />
 } @else if (result?.kind === 'failed') {
 <h1>Votre dossier</h1>
-<app-failure-notice attempt="find" [failure]="result.failure" [busy]="loading()" (retry)="load(id())" />
+<app-failure-notice attempt="find" [failure]="result.failure" [busy]="loading()" (retry)="retry()" />
 <a routerLink="/">Saisir mes coordonnées</a>
 } @else {
 <h1>Votre dossier</h1>

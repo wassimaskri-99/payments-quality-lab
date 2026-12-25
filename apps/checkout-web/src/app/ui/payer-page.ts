@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, signal } fro
 import { RouterLink } from '@angular/router';
 import { FindPayer, type PayerLookup } from '../application/find-payer';
 import { FailureNotice } from './failure-notice';
+import { focusKeeper } from './keep-focus';
 import { PayForm } from './pay-form';
 
 @Component({
@@ -12,6 +13,7 @@ import { PayForm } from './pay-form';
 })
 export class PayerPage {
   private readonly findPayer = inject(FindPayer);
+  private readonly keepFocus = focusKeeper();
   /** From the address of the page: /payeurs/:id */
   readonly id = input.required<string>();
   protected readonly lookup = signal<PayerLookup | undefined>(undefined);
@@ -25,7 +27,12 @@ export class PayerPage {
     });
   }
 
-  protected async load(id: string): Promise<void> {
+  protected async retry(): Promise<void> {
+    await this.load(this.id());
+    this.keepFocus();
+  }
+
+  private async load(id: string): Promise<void> {
     this.loading.set(true);
     const result = await this.findPayer.execute(id);
     if (id !== this.id()) return; // the person has moved on to another payer

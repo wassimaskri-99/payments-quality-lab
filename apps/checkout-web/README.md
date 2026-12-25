@@ -43,6 +43,7 @@ de l'API, qui l'a relu chez Mangopay.
   refusé, il pourrait vouloir dire 25,50. Le formulaire demande des euros ; un paiement créé ailleurs s'affiche dans sa devise.
 - Adresse avec un numéro inconnu ou impossible : « Dossier introuvable » ou « Paiement introuvable ».
 - Clavier : « Réessayer » garde le focus pendant l'appel et après un nouvel échec ; s'il disparaît, le focus va au message.
+  Quand « Réessayer » ou « Vérifier de nouveau » laisse la place à la réponse, le focus va à la page.
 
 ## Couches (vérifiées par `npm run lint:arch`)
 
