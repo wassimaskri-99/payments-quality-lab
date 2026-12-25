@@ -9,6 +9,7 @@ import { payinsRoutes } from '../interface/http/routes/payins.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
 import { testHookRoutes } from '../interface/http/routes/test-hooks.routes.js';
 import { webhookRoutes } from '../interface/http/routes/webhooks.routes.js';
+import { answerUnreadable, answerUnroutable, registerUnknownRoute } from '../interface/http/unroutable.js';
 import { startBackgroundWork } from './background.js';
 import type { AppConfig } from './config.js';
 import { buildContainer } from './container.js';
@@ -24,6 +25,13 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     logger: cfg.logging ? { redact: LOG_REDACTION, ...(logDestination ? { stream: logDestination } : {}) } : false,
     genReqId: req => requestIdFrom(req.headers['x-request-id'], randomUUID),
     requestIdLogLabel: 'requestId',
+    frameworkErrors: answerUnroutable,
+    clientErrorHandler: (error, socket) => {
+      const requestId = randomUUID();
+      // never the error itself: it holds the bytes received
+      if (error.code !== 'ECONNRESET') app.log.info({ requestId, reason: error.code }, 'unreadable request refused');
+      answerUnreadable(error, socket, requestId);
+    },
     // Reject unknown fields instead of silently dropping them (Fastify's default is removeAdditional: true).
     // `example` is an OpenAPI keyword of the contract, not a validation rule: declared so ajv strict mode accepts it
     // A value of the wrong type is refused, not converted: "2500" is not an amount
@@ -35,6 +43,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   registerCorrelation(app);
   registerGracefulClose(app);
   registerErrorPresenter(app);
+  registerUnknownRoute(app);
   healthRoutes(app, {
     providerMode: cfg.provider.mode,
     eventBus: () => c.publisher.kind,

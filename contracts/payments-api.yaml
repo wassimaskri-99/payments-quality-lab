@@ -7,6 +7,8 @@ info:
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
     (missing, malformed) is replaced by a new UUID; the id is in every log line, sent to Mangopay and in the
     x-request-id header of the Kafka messages (docs/adr/0007-correlation-id.md).
+    Every error is { code, message }. An address or a method that is not below answers 404 NOT_FOUND, an address that
+    cannot be decoded 400 VALIDATION_ERROR, and the address is never repeated.
     Operations marked `x-planned-in` are part of the contract but not served yet (contract first).
 servers:
   - url: http://localhost:3000
@@ -145,6 +147,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':
@@ -216,6 +220,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payin'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':
