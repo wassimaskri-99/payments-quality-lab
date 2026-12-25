@@ -307,6 +307,7 @@ made of the type and the resource, never of a date: it is not the one of a notif
 | --- | --- | --- | --- |
 | Mangopay, for one pay-in | `CREATED`, a warning with our id | the next pass | `unit/payments-api/reconcile-payins.spec.ts` |
 | Three failures in a row | the pass ends | the next pass, from where this one ended | `unit/payments-api/reconcile-payins.spec.ts` |
+| Mangopay refuses our key or our rights (401, 403) | counts as one of these three failures; any other 4xx does not | the same | `unit/payments-api/reconciliation-refused.spec.ts` |
 | Mangopay does not know it (404) | `CREATED`, told once per process | each pass | `unit/payments-api/reconcile-payins.spec.ts` |
 | PostgreSQL | nothing changed | the next pass | `unit/payments-api/pass-loop.spec.ts` |
 | Kafka | the event waits in the outbox; with `memory`, the status is undone | flow 4; the next pass | `unit/payments-api/reconcile-payins.spec.ts` |

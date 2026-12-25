@@ -34,7 +34,10 @@ A paid pay-in is unknown to us only if its row was lost **after** the insert: re
   for the same result, and with the same `eventId` the ledger would take ours for a duplicate and never credit.
   The worker validates `source` against a closed list: a new value would go to the DLQ of a worker not yet updated.
 - Mangopay fails for one pay-in: logged with our id, the next one is read. Three failures in a row end the pass, whatever fails
-  (Mangopay, the database, Kafka with `memory`), except `REJECTED`: Mangopay does answer. A pay-in that Mangopay
+  (Mangopay, the database, Kafka with `memory`), except a `REJECTED` about this pay-in only: Mangopay does answer. A `401` or a
+  `403` is not one of those: our key or our rights are refused, so the next ones would be too, and it counts (PQL-47; before,
+  120 late pay-ins gave 200 reads and 100 warnings per pass). The next pass goes on after them: one pay-in that alone gets a
+  `403` stops nobody, and three in a row only delay the others by one pass. A pay-in that Mangopay
   does not know (`404`) is logged once per process, not at every pass, and still counted and read. Pay-ins older than 7 days are
   counted in one warning per pass, never closed by us.
 - A success notified for an unknown pay-in keeps its `200` and its event without `payin`, and is now **logged as a warning**
@@ -62,6 +65,6 @@ task works until the next restart only. A forged notification can write a warnin
 
 - `application/use-cases/settle-payin.ts` (one pay-in), `reconcile-payins.ts` (one pass), `catch-up-payin.ts` (at once);
   `infrastructure/pass-loop.ts`, `main/background.ts`; migration `1766707200000_index-payins-to-reconcile.sql`.
-- Tests: `tests/unit/payments-api/reconcile-payins.spec.ts`, `card-payin.spec.ts`, `pass-loop.spec.ts`;
+- Tests: `tests/unit/payments-api/reconcile-payins.spec.ts`, `reconciliation-refused.spec.ts`, `card-payin.spec.ts`, `pass-loop.spec.ts`;
   `tests/support/suites/unit-of-work.suite.ts` (memory and PostgreSQL); `tests/integration/resilience/card-payin.spec.ts`;
   `tests/persistence/payin-reconciliation.spec.ts` (two instances, SIGTERM, API killed).
