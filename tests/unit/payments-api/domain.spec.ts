@@ -26,12 +26,15 @@ test.describe('domain (unit)', () => {
     const name = 'x'.repeat(100);
     const email = `${'a'.repeat(249)}@b.co`; // 254 chars
     expect(PersonName.parse(name, 'firstName')).toBe(name);
+    const outsideTheBasicPlane = '\u{20BB7}'.repeat(100); // 200 UTF-16 units, 100 characters
+    expect(PersonName.parse(outsideTheBasicPlane, 'firstName')).toBe(outsideTheBasicPlane);
+    expect(() => PersonName.parse(`${outsideTheBasicPlane}x`, 'firstName')).toThrow('1 to 100');
     expect(Email.parse(email)).toBe(email);
   });
 
   // rule + message: the message is what the client reads in the 400 body
   for (const [label, build, rule, message] of [
-    ['payer id with wrong prefix', () => PayerId.parse('usr_XYZ'), 'payer-id-format', 'Invalid payer id: usr_XYZ'],
+    ['payer id with wrong prefix', () => PayerId.parse('usr_XYZ'), 'payer-id-format', 'Invalid payer id'],
     ['payer id with text before', () => PayerId.parse('xusr_0123456789ab'), 'payer-id-format', /Invalid payer id/],
     ['payer id with text after', () => PayerId.parse('usr_0123456789abX'), 'payer-id-format', /Invalid payer id/],
     ['email without domain dot', () => Email.parse('a@b'), 'email-format', 'Invalid email format'],
@@ -55,6 +58,12 @@ test.describe('domain (unit)', () => {
       expect(ruleOf(build)).toBe(rule);
     });
   }
+
+  test('a notification whose resource id cannot be stored is refused', () => {
+    const build = () => paymentEventFrom({ ...notification, resourceId: 'payin\0' }, new Date());
+    expect(ruleOf(build)).toBe('resource-id');
+    expect(build).toThrow('Resource id has a character that is not allowed');
+  });
 
   test('eventId is stable for the same notification and changes with the date', () => {
     expect(eventIdOf(notification)).toBe(eventIdOf({ ...notification }));

@@ -11,4 +11,6 @@ reports/
 .DS_Store
 tests/karate/target/
 build/
+apps/*/dist/
+apps/*/.angular/
 backups/
