@@ -179,6 +179,16 @@ Start again from nothing (**deletes the local data**): `docker compose --profile
 The tests start their own PostgreSQL (Testcontainers, port 5440 + lane offset, random passwords): they never use the
 database of docker compose. Each test worker gets its own database.
 
+## Accounts
+
+`POST /accounts` signs up: the payer at Mangopay and the account to sign in with, stored together
+([ADR 0014](docs/adr/0014-accounts-sessions-authorisation.md)). The password (12 to 128 characters) is only stored as a salted
+scrypt hash. At most 2 hashes run and 20 wait per process, then `429`.
+
+```bash
+read -rs P && printf %s "$P" | npm run -s password:hash; unset P   # the hash of a password, typed without echo
+```
+
 ## Postman / Newman
 
 `tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions, + 5 requests and 5 assertions while Kafka is down when `persistence` is set (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).

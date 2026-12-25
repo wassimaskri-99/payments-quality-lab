@@ -5,6 +5,7 @@ import { requestLine } from '../infrastructure/logging/request-line.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
+import { accountsRoutes } from '../interface/http/routes/accounts.routes.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
 import { payinsRoutes } from '../interface/http/routes/payins.routes.js';
 import { payersRoutes } from '../interface/http/routes/payers.routes.js';
@@ -14,7 +15,7 @@ import { answerUnreadable, answerUnroutable, registerUnknownRoute } from '../int
 import { alertsIn } from './alerts.js';
 import { startBackgroundWork } from './background.js';
 import type { AppConfig } from './config.js';
-import { buildContainer } from './container.js';
+import { buildContainer, type Container } from './container.js';
 
 /** Where JSON log lines go (stdout by default; tests pass a stream to read them). */
 export interface LogDestination {
@@ -68,18 +69,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   registerGracefulClose(app, cfg.shutdownRequestsTimeoutMs);
   registerErrorPresenter(app);
   registerUnknownRoute(app);
-  healthRoutes(app, {
-    providerMode: cfg.provider.mode,
-    eventBus: () => c.publisher.kind,
-    // with a durable outbox, Kafka down only delays the events
-    eventsAccepted: () => (c.storage.pendingEvents ? Promise.resolve(true) : c.publisher.isReady()),
-    storageReady: () => c.storage.isReady(),
-  });
-  payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
-  payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin });
-  webhookRoutes(app, { receive: c.receiveNotification });
-  if (cfg.testHooks)
-    testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
+  registerRoutes(app, c, cfg);
 
   app.addHook('preClose', async () => background.beginStop());
   app.addHook('onClose', async () => {
@@ -87,4 +77,20 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     await Promise.all([c.publisher.close(), c.storage.close()]);
   });
   return app;
+}
+
+function registerRoutes(app: FastifyInstance, c: Container, cfg: AppConfig): void {
+  healthRoutes(app, {
+    providerMode: cfg.provider.mode,
+    eventBus: () => c.publisher.kind,
+    // with a durable outbox, Kafka down only delays the events
+    eventsAccepted: () => (c.storage.pendingEvents ? Promise.resolve(true) : c.publisher.isReady()),
+    storageReady: () => c.storage.isReady(),
+  });
+  accountsRoutes(app, { createAccount: c.createAccount });
+  payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
+  payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin });
+  webhookRoutes(app, { receive: c.receiveNotification });
+  if (cfg.testHooks)
+    testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
 }

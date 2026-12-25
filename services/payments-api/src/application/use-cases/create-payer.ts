@@ -1,5 +1,4 @@
-import { registerPayer, type Payer, type PayerIdentity } from '../../domain/payer/payer.js';
-import { Email, PersonName } from '../../domain/payer/value-objects.js';
+import { parseIdentity, registerPayer, type Payer, type PayerIdentity } from '../../domain/payer/payer.js';
 import type { CreatePayerCommand, CreatePayerResult } from '../dto/payer.dto.js';
 import type { RequestContext } from '../dto/request-context.js';
 import { toPayerView } from '../dto/payer.mapper.js';
@@ -24,11 +23,7 @@ export class CreatePayer {
 
   async execute(cmd: CreatePayerCommand, ctx: RequestContext): Promise<CreatePayerResult> {
     const key = requireKey(cmd.idempotencyKey);
-    const identity: PayerIdentity = {
-      firstName: PersonName.parse(cmd.firstName, 'firstName'),
-      lastName: PersonName.parse(cmd.lastName, 'lastName'),
-      email: Email.parse(cmd.email),
-    };
+    const identity = parseIdentity(cmd);
     const content = [identity.firstName, identity.lastName, identity.email];
     const { value, replayed } = await oncePerKey(this.deps.idempotency, key, content, () =>
       this.register(identity, key, ctx),

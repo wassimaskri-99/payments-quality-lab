@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CatchUpPayin } from '../application/use-cases/catch-up-payin.js';
+import { CreateAccount } from '../application/use-cases/create-account.js';
 import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { CreatePayin } from '../application/use-cases/create-payin.js';
 import { GetPayer } from '../application/use-cases/get-payer.js';
@@ -16,6 +17,8 @@ import { MangopayPayinGateway } from '../infrastructure/mangopay/mangopay-payin-
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
 import { noopMetrics } from '../infrastructure/metrics/noop-metrics.js';
+import { ScryptPasswordHasher } from '../infrastructure/security/scrypt-password-hasher.js';
+import type { PaymentProvider } from '../application/ports/payment-provider.js';
 import type { UnitOfWork } from '../application/ports/unit-of-work.js';
 import { randomIds, sleep, systemClock } from '../infrastructure/system/system.js';
 import type { Alerts } from './alerts.js';
@@ -33,6 +36,19 @@ function buildSettlePayin({ provider }: AppConfig, unitOfWork: UnitOfWork): Sett
   return new SettlePayin({ unitOfWork, provider: gateway, clock: systemClock });
 }
 
+/** The use cases of the people who sign in (docs/adr/0014-accounts-sessions-authorisation.md). */
+const buildAccounts = (cfg: AppConfig, storage: Storage, provider: PaymentProvider) => ({
+  createAccount: new CreateAccount({
+    provider,
+    hasher: new ScryptPasswordHasher(),
+    accounts: storage.accounts,
+    unitOfWork: storage.unitOfWork,
+    idempotency: idempotencyFor(payerResponseCodec, storage, cfg),
+    clock: systemClock,
+    ids: randomIds,
+  }),
+});
+
 /** Composition root: picks the adapters for each port and builds the use cases. */
 export function buildContainer(cfg: AppConfig, alerts: Alerts) {
   const publisher = createEventPublisher(cfg.kafka);
@@ -43,13 +59,15 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
   const payinProvider = new MangopayPayinGateway(mangopay, cfg.provider.walletId);
   const { unitOfWork } = storage;
   const settlePayin = buildSettlePayin(cfg, unitOfWork);
+  const payerProvider = new MangopayGateway(mangopay);
   const shared = { payers, clock: systemClock, ids: randomIds };
   return {
     payers,
     storage,
     idempotency,
     publisher,
-    createPayer: new CreatePayer({ ...shared, provider: new MangopayGateway(mangopay), idempotency }),
+    createPayer: new CreatePayer({ ...shared, provider: payerProvider, idempotency }),
+    ...buildAccounts(cfg, storage, payerProvider),
     createPayin: new CreatePayin({
       ...shared,
       unitOfWork,

@@ -292,7 +292,6 @@ paths:
   /accounts:
     post:
       operationId: createAccount
-      x-planned-in: PQL-21
       summary: Sign up - creates the payer at Mangopay and the account to sign in with
       description: >
         Idempotent like POST /users. Opens no session: the client then calls POST /session. The password is stored as a

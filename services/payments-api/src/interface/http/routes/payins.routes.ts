@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { CreatePayin } from '../../../application/use-cases/create-payin.js';
 import type { GetPayin } from '../../../application/use-cases/get-payin.js';
 import { contextOf } from '../correlation.js';
+import { idempotencyKeyOf } from '../idempotency-key.js';
 import { bodySchema } from '../openapi-contract.js';
 
 /** HTTP body of POST /payins (schema CreatePayinRequest of the contract). */
@@ -16,9 +17,8 @@ export function payinsRoutes(app: FastifyInstance, useCases: { createPayin: Crea
     '/payins',
     { schema: { body: bodySchema('CreatePayinRequest') } },
     async (req, reply) => {
-      const key = req.headers['idempotency-key'];
       const { payin, replayed } = await useCases.createPayin.execute(
-        { ...req.body, idempotencyKey: typeof key === 'string' ? key : undefined },
+        { ...req.body, idempotencyKey: idempotencyKeyOf(req) },
         contextOf(req),
       );
       return reply.code(201).header('Idempotent-Replayed', String(replayed)).send(payin);
