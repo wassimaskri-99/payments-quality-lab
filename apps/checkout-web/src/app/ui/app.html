@@ -1,0 +1,29 @@
+<header>
+  @if (menu()) {
+  <button type="button" class="skip" (click)="skipMenu()">Aller au contenu</button>
+  }
+  <span class="brand">Payments Quality Lab</span>
+  @if (session(); as signedIn) {
+  <div class="account">
+    <span class="who">{{ signedIn.email }}</span>
+    <button type="button" class="link" [attr.aria-disabled]="leaving()" (click)="signOut()">Se déconnecter</button>
+  </div>
+  } @if (menu(); as entries) {
+  <nav aria-label="Menu">
+    @for (entry of entries; track entry.path) {
+    <a
+      [routerLink]="entry.path"
+      routerLinkActive="current"
+      [routerLinkActiveOptions]="activeWhen[entry.paths]"
+      ariaCurrentWhenActive="page"
+      >{{ entry.label }}</a
+    >
+    }
+  </nav>
+  }
+</header>
+@if (failure(); as failed) {
+<app-failure-notice attempt="signOut" [failure]="failed" [busy]="leaving()" (retry)="signOut()" />
+}
+<main #page tabindex="-1"><router-outlet (activate)="focusPage()" /></main>
+<footer>Environnement de test : aucun paiement réel.</footer>
