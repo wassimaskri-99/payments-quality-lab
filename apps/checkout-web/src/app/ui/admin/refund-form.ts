@@ -39,6 +39,8 @@ const TOLD: Readonly<Record<Refund['status'], (amount: string) => string>> = {
   FAILED: amount => `Mangopay a refusé le remboursement de ${amount}. Rien n'a été rendu.`,
 };
 
+type Answered = Exclude<RefundOutcome, { kind: 'failed' }>;
+
 /** Asks for an amount, then for a confirmation that says how much and to whom: the money leaves at once. */
 @Component({
   selector: 'app-refund-form',
@@ -65,7 +67,16 @@ export class RefundForm {
   protected readonly asked = signal<number | undefined>(undefined);
   protected readonly sending = signal(false);
   protected readonly failure = signal<PaymentsFailure | undefined>(undefined);
-  protected readonly outcome = signal<string | undefined>(undefined);
+  private readonly answer = signal<Answered | undefined>(undefined);
+  /** Follows the refund: its result can come while the sentence is on the page. */
+  protected readonly outcome = computed(() => {
+    const answer = this.answer();
+    if (!answer) return undefined;
+    const now = this.record().refunds.find(({ id }) => id === answer.refund.id) ?? answer.refund;
+    const already = 'Ce remboursement était déjà enregistré : rien de plus ne sera rendu. ';
+    const told = TOLD[now.status](money(now.amountInCents, now.currency));
+    return `${answer.kind === 'alreadyRecorded' ? already : ''}${told}`;
+  });
   /** An earlier refund, from this tab, whose answer never came. */
   protected readonly unanswered = signal<number | undefined>(undefined);
   private readonly problem = signal<RefundProblem | undefined>(undefined);
@@ -87,7 +98,7 @@ export class RefundForm {
   protected ask(): void {
     const checked = checkRefund(this.form.getRawValue().amount, this.left());
     this.problem.set(checked.ok ? undefined : checked.problem);
-    this.outcome.set(undefined);
+    this.answer.set(undefined);
     this.failure.set(undefined);
     if (!checked.ok) return this.field()?.focus();
     this.asked.set(checked.cents);
@@ -113,15 +124,15 @@ export class RefundForm {
     const order = { paymentId: payment.id, amountInCents, currency: payment.currency };
     const outcome = await this.refundPayment.execute(order, refunds);
     this.sending.set(false);
-    this.show(outcome, money(amountInCents, payment.currency));
+    this.show(outcome);
   }
 
-  private show(outcome: RefundOutcome, amount: string): void {
+  private show(outcome: RefundOutcome): void {
     this.failure.set(outcome.kind === 'failed' ? outcome.failure : undefined);
     if (outcome.kind === 'failed' && UNKNOWN.includes(outcome.failure.kind)) return;
     this.asked.set(undefined);
     this.unanswered.set(this.refundPayment.unanswered(this.paymentId()));
-    if (outcome.kind !== 'failed') this.outcome.set(sentenceOf(outcome, amount));
+    if (outcome.kind !== 'failed') this.answer.set(outcome);
     this.focusSoon(() => this.told()?.nativeElement);
     this.changed.emit();
   }
@@ -130,9 +141,4 @@ export class RefundForm {
   private focusSoon(place: () => { focus(): void } | undefined): void {
     afterNextRender(() => place()?.focus(), { injector: this.injector });
   }
-}
-
-function sentenceOf(outcome: Exclude<RefundOutcome, { kind: 'failed' }>, amount: string): string {
-  const already = 'Ce remboursement était déjà enregistré : rien de plus ne sera rendu. ';
-  return `${outcome.kind === 'alreadyRecorded' ? already : ''}${TOLD[outcome.refund.status](amount)}`;
 }

@@ -1,7 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import type { Payin, Session } from '@checkout-client/client';
 import { randomUUID } from 'node:crypto';
-import { payinPath, stub, WIREMOCK } from '../support/wiremock';
+import { LANE } from '../support/ports';
+import { payinPath, PRISM, stub, WIREMOCK } from '../support/wiremock';
 
 interface Asked {
   readonly cents: number;
@@ -30,30 +31,39 @@ export async function aPayment(page: Page, { cents, currency = 'EUR', choice }: 
 
 const refundsPath = ({ providerPayinId }: Paid) => `${payinPath(providerPayinId)}/refunds`;
 
-/** What Mangopay answers to the next refunds of this payment, maybe late. */
-export const refundsAnswer = (paid: Paid, { status, afterMs = 0 }: { status: string; afterMs?: number }) =>
+const jsonBody = (body: object) => ({ status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody: body });
+
+/** The mock of Mangopay gives the money back at once; this makes its answer late. */
+export const slowRefunds = (paid: Paid, afterMs: number) =>
   stub({
     priority: 1,
     request: { method: 'POST', urlPathPattern: refundsPath(paid) },
-    response: {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-      transformers: ['response-template'],
-      body: JSON.stringify({
-        Id: `refund_m_${randomUUID()}`,
-        Status: status,
-        ResultCode: status === 'FAILED' ? '001001' : '000000',
-        DebitedFunds: {
-          Currency: "{{jsonPath request.body '$.DebitedFunds.Currency'}}",
-          Amount: '@amount',
-        },
-        Fees: { Currency: "{{jsonPath request.body '$.DebitedFunds.Currency'}}", Amount: 0 },
-        InitialTransactionId: paid.providerPayinId,
-        Nature: 'REFUND',
-      }).replace('"@amount"', "{{jsonPath request.body '$.DebitedFunds.Amount'}} "), // the space: "}}}" is something else for WireMock
-      fixedDelayMilliseconds: afterMs,
-    },
+    response: { proxyBaseUrl: PRISM, fixedDelayMilliseconds: afterMs },
   });
+
+/**
+ * Mangopay takes the only refund of this payment without giving the money back: `CREATED` = no result yet, `FAILED` = refused.
+ * Gives what makes the result come later: Mangopay then says it when asked, and notifies the API.
+ */
+export async function refundAnswers(paid: Paid, cents: number, status: 'CREATED' | 'FAILED') {
+  const Id = `refund_m_${randomUUID()}`;
+  const funds = (Amount: number) => ({ Currency: paid.amount.currency, Amount });
+  const refund = (Status: string, ResultCode: string) => ({
+    ...{ Id, Status, ResultCode, DebitedFunds: funds(cents), Fees: funds(0) },
+    ...{ InitialTransactionId: paid.providerPayinId, Nature: 'REFUND' },
+  });
+  await stub({
+    priority: 1,
+    request: { method: 'POST', urlPathPattern: refundsPath(paid) },
+    response: jsonBody(refund(status, status === 'FAILED' ? '001001' : '000000')),
+  });
+  return async () => {
+    const request = { method: 'GET', urlPathPattern: `/v2.01/[^/]+/refunds/${Id}` };
+    await stub({ priority: 1, request, response: jsonBody(refund('SUCCEEDED', '000000')) });
+    const query = `EventType=PAYIN_REFUND_SUCCEEDED&RessourceId=${Id}&Date=${Math.floor(Date.now() / 1000)}`;
+    expect((await fetch(`http://127.0.0.1:${LANE.api}/hooks/mangopay?${query}`)).status).toBe(200);
+  };
+}
 
 /** Number of refunds that Mangopay was asked for this payment. */
 export async function refundCalls(paid: Paid): Promise<number> {

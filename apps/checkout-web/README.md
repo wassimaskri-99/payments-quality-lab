@@ -90,19 +90,13 @@ La protection vaut pour un onglet ; entre deux admins, c'est l'API qui refuse de
 Le navigateur ne connaît que `/api`, sur sa propre origine : `payments-api` n'a pas besoin de CORS. En développement
 c'est `proxy.conf.mjs` qui transmet ; un déploiement demandera la même règle à son serveur web.
 
-## À brancher
-
-`payments-api` ne sert pas encore les comptes, la session, les listes, le tableau de bord ni les remboursements (contrat 0.6.0). En attendant,
-`tests/front/planned-api` se place devant elle et y répond ; les payeurs et les paiements restent ceux de la vraie API.
-Une fois PQL-21 à 28 fusionnés :
-
-1. `FRONT_API=real npm run test:front` : les mêmes tests sur la vraie API seule ;
-2. `tests/front/playwright.config.ts` : retirer `planned`, `real` et le serveur `planned-api` ; supprimer `tests/front/planned-api` ;
-3. `tests/contract/consumer/spaces.pact.spec.ts` : `DIR = 'pacts'`, pour que l'API vérifie ces échanges.
-
-`npm run front` a besoin de la vraie API complète ; il affiche le mot de passe de son admin.
-
 ## Pas encore là
 
 - Changer ou retrouver un mot de passe, vérifier une adresse e-mail.
 - Une image Docker et le déploiement.
+
+## Lancer
+
+`npm run front` démarre l'API en mémoire avec un admin (`admin@example.com`, mot de passe affiché, ou `FRONT_ADMIN_PASSWORD`). Le registre
+comptable n'y est pas : le tableau de bord le dit. `REFUND_RESULT=later npm run front` : un remboursement reste « en cours »
+jusqu'à la notification.
