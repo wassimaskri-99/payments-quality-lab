@@ -3,7 +3,7 @@ import french from '@angular/common/locales/fr';
 import { type ApplicationConfig, inject, Injector, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { PaymentsClient } from '@checkout-client/client';
-import { ListPayers, ReadPaymentRecord, SearchPayments } from './application/admin-reads';
+import { ListPayers, ReadDashboard, ReadPaymentRecord, SearchPayments } from './application/admin-reads';
 import { FindPayer } from './application/find-payer';
 import { FollowPayment } from './application/follow-payment';
 import { ListMyPayments, ReadReceipt } from './application/my-payments';
@@ -61,5 +61,6 @@ export const appConfig: ApplicationConfig = {
     { provide: SearchPayments, useFactory: () => new SearchPayments(admin()) },
     { provide: ReadPaymentRecord, useFactory: () => new ReadPaymentRecord(admin()) },
     { provide: ListPayers, useFactory: () => new ListPayers(admin()) },
+    { provide: ReadDashboard, useFactory: () => new ReadDashboard(admin(), () => new Date()) },
   ],
 };
