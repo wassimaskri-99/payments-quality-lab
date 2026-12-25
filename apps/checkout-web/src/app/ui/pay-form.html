@@ -1,4 +1,3 @@
-<h2>Payer par carte</h2>
 @if (failure(); as failed) {
 <app-failure-notice attempt="pay" [failure]="failed" [busy]="sending()" (retry)="submit()" />
 }

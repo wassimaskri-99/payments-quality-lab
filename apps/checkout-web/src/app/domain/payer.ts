@@ -3,4 +3,6 @@ export interface Payer {
   readonly firstName: string;
   readonly lastName: string;
   readonly email: string;
+  /** ISO 8601. */
+  readonly createdAt: string;
 }

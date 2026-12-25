@@ -1,15 +1,16 @@
-import { CurrencyPipe } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FollowPayment, type PaymentView } from '../application/follow-payment';
 import { FailureNotice } from './failure-notice';
 import { focusKeeper } from './keep-focus';
 import { declineReason } from './messages';
+import { MoneyPipe } from './money';
 
 @Component({
   selector: 'app-payment-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CurrencyPipe, RouterLink, FailureNotice],
+  imports: [DatePipe, RouterLink, FailureNotice, MoneyPipe],
   templateUrl: './payment-page.html',
 })
 export class PaymentPage {
@@ -18,7 +19,7 @@ export class PaymentPage {
   private closed = false;
   /** The person has pressed a button, and has not seen its first answer yet. */
   private asked = false;
-  /** From the address of the page: /paiements/:id */
+  /** From the address of the page: /espace/paiements/:id */
   readonly id = input.required<string>();
   protected readonly view = signal<PaymentView | undefined>(undefined);
   protected readonly loading = signal(false);

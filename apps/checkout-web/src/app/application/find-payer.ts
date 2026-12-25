@@ -1,19 +1,12 @@
 import type { Payer } from '../domain/payer';
-import { PaymentsFailure, type PaymentsGateway } from './payments-gateway';
+import type { PaymentsGateway } from './payments-gateway';
+import { type Result, resultOf } from './result';
 
-export type PayerLookup =
-  { readonly kind: 'found'; readonly payer: Payer } | { readonly kind: 'failed'; readonly failure: PaymentsFailure };
-
-/** Use case: read a payer again, e.g. when the page is reloaded. */
+/** Use case: read a payer, one's own for a user, anybody for an admin. */
 export class FindPayer {
   constructor(private readonly gateway: PaymentsGateway) {}
 
-  async execute(payerId: string): Promise<PayerLookup> {
-    try {
-      return { kind: 'found', payer: await this.gateway.find(payerId) };
-    } catch (error) {
-      if (!(error instanceof PaymentsFailure)) throw error;
-      return { kind: 'failed', failure: error };
-    }
+  execute(payerId: string): Promise<Result<Payer>> {
+    return resultOf(this.gateway.find(payerId));
   }
 }

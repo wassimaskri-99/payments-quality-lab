@@ -25,7 +25,17 @@
 <dl>
   <div>
     <dt>Montant</dt>
-    <dd>{{ payment.amountInCents / 100 | currency: payment.currency : 'symbol' : '1.2-2' : 'fr' }}</dd>
+    <dd>{{ payment.amountInCents | money: payment.currency }}</dd>
+  </div>
+  @if (payment.refundedInCents > 0) {
+  <div>
+    <dt>Remboursé</dt>
+    <dd>{{ payment.refundedInCents | money: payment.currency }}</dd>
+  </div>
+  }
+  <div>
+    <dt>Date</dt>
+    <dd>{{ payment.createdAt | date: "d MMMM y 'à' HH:mm" : '' : 'fr' }}</dd>
   </div>
   <div>
     <dt>Numéro de paiement</dt>
@@ -41,9 +51,14 @@
   </button>
 </p>
 }
-<a [routerLink]="['/payeurs', payment.payerId]">
-  {{ payment.status === 'FAILED' ? 'Réessayer le paiement' : 'Revenir à mon dossier' }}
-</a>
+<div class="actions">
+  @switch (payment.status) { @case ('SUCCEEDED') {
+  <a [routerLink]="['/espace/paiements', payment.id, 'recu']">Voir le reçu</a>
+  } @case ('FAILED') {
+  <a routerLink="/espace/payer">Réessayer le paiement</a>
+  } }
+  <a routerLink="/espace">Voir mes paiements</a>
+</div>
 } @else if (result?.kind === 'failed') {
 <app-failure-notice attempt="findPayment" [failure]="result.failure" [busy]="loading()" (retry)="followAgain()" />
 }

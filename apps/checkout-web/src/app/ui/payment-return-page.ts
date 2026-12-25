@@ -17,7 +17,7 @@ import { StartPayment } from '../application/start-payment';
         Nous ne retrouvons pas de paiement en cours dans cet onglet. S'il a été ouvert ailleurs, revenez-y pour voir le
         résultat avant de payer de nouveau.
       </p>
-      <a routerLink="/">Saisir mes coordonnées</a>
+      <a routerLink="/espace">Voir mes paiements</a>
     }
   `,
 })
@@ -27,6 +27,6 @@ export class PaymentReturnPage {
   constructor() {
     const router = inject(Router);
     // replaceUrl: "back" does not return here
-    if (this.paymentId !== undefined) void router.navigate(['/paiements', this.paymentId], { replaceUrl: true });
+    if (this.paymentId !== undefined) void router.navigate(['/espace/paiements', this.paymentId], { replaceUrl: true });
   }
 }

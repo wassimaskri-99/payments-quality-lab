@@ -1,20 +1,43 @@
 # checkout-web
 
-Front-end de paiement (Angular 22) : inscription d'un payeur, paiement par carte sur la page de Mangopay, résultat. Au-dessus de `payments-api`. Lancer et tester : [README](../../README.md#checkout-front-end).
+Front-end de paiement (Angular 22) : compte, paiement par carte sur la page de Mangopay, historique et reçu pour un user ; paiements, payeurs, tableau de bord et remboursements pour un admin. Au-dessus de `payments-api`. Lancer et tester : [README](../../README.md#checkout-front-end).
+
+## Les pages
+
+| Adresse | Pour qui | Contenu |
+|---|---|---|
+| `/connexion`, `/inscription` | personne n'est connecté | session, compte |
+| `/espace` | user | historique ; `/payer`, `/profil`, `/paiements/:id`, `/paiements/:id/recu` (à imprimer), `/paiements/retour` |
+| `/admin` | admin | tableau de bord ; `/paiements` (filtres dans l'adresse), `/paiements/:id` (remboursement), `/payeurs`, `/payeurs/:id` |
+
+Chaque espace est chargé à son ouverture : un user ne reçoit jamais le code de l'admin. Les gardes protègent l'écran, pas les
+données : l'API décide ([ADR 0014](../../docs/adr/0014-accounts-sessions-authorisation.md)).
+
+## Session
+
+- Un cookie qu'aucun script ne lit. Le front garde en mémoire qui est connecté, lu une fois par `GET /session`.
+- `401` au milieu d'une action : connexion, puis retour à la même page (`retour=`, un chemin de `/espace` ou `/admin` seulement).
+- Déconnexion : la page est rechargée et rien ne reste dans l'onglet ; les autres onglets reviennent à la connexion. Une page
+  rendue par « retour » est cachée jusqu'à ce que l'API ait dit qui est là.
+- Une autre personne se connecte : ce que l'onglet retenait de la première est effacé.
+- Le mot de passe n'est ni gardé après l'envoi, ni dans l'adresse, ni dans le stockage. `sessionStorage` ne contient que nos numéros,
+  des montants et des clés.
 
 ## Quand il appelle l'API
 
-Seulement quand il y a quelque chose à demander : rien à l'ouverture, rien pour un formulaire incomplet ou un
-montant refusé. Une seule attente interroge l'API plusieurs fois, et elle s'arrête d'elle-même.
+Seulement quand il y a quelque chose à demander : rien pour un formulaire incomplet ou un montant refusé. Une seule attente
+interroge l'API plusieurs fois, et elle s'arrête d'elle-même.
 
 | Moment | Appel |
 |---|---|
-| Formulaire valide envoyé, ou « Réessayer » | `POST /users` avec une `Idempotency-Key` |
-| Ouverture ou rechargement de `/payeurs/:id` | `GET /users/{id}` |
+| Première page | `GET /session` |
+| Inscription, ou « Réessayer » | `POST /accounts` avec une `Idempotency-Key`, puis `POST /session` |
 | Montant valide envoyé | `POST /payins` avec une `Idempotency-Key`, puis départ vers `redirectUrl` |
-| Retour de Mangopay, `/paiements/:id` | `GET /payins/{id}` toutes les 2 s jusqu'au résultat, 10 fois au plus ; ensuite un bouton |
+| Retour de Mangopay, `/espace/paiements/:id` | `GET /payins/{id}` toutes les 2 s jusqu'au résultat, 10 fois au plus ; ensuite un bouton |
+| Listes | une page de 20, la suivante avec « Afficher la suite » |
+| Remboursement confirmé | `POST /admin/payins/{id}/refunds` avec une `Idempotency-Key`, puis relecture du paiement |
 
-Mêmes coordonnées = même clé : un double clic, une réponse perdue ou une panne ne créent jamais un second payeur.
+Mêmes coordonnées = même clé : un double clic, une réponse perdue ou une panne ne créent jamais un second compte.
 Coordonnées corrigées = nouvelle clé. La clé vit en mémoire : recharger la page du formulaire en repart avec une autre.
 
 ## Ne jamais faire payer deux fois
@@ -35,14 +58,22 @@ sans nom ni e-mail. Une par payeur et par montant, les 10 dernières.
 
 La protection vaut pour un onglet. Le retour de Mangopay affiche le paiement dont la page a été ouverte en dernier.
 
-L'adresse de retour (`/paiements/retour?transactionId=…`) n'est jamais crue : n'importe qui peut l'écrire. Le résultat vient
+L'adresse de retour (`/espace/paiements/retour?transactionId=…`) n'est jamais crue : n'importe qui peut l'écrire. Le résultat vient
 de l'API, qui l'a relu chez Mangopay.
+
+## Ne jamais rembourser deux fois
+
+L'argent part dès que l'API est appelée. Une intention (ce paiement, ce montant) garde donc **une clé**, dans `sessionStorage`,
+de la confirmation jusqu'à une réponse : double clic, réponse perdue, session terminée, page rechargée. Seul un refus certain
+(montant trop élevé, paiement non remboursable…) libère la clé. Sans réponse, la question reste à l'écran et ne peut être renvoyée que
+telle quelle ; « Annuler » relit la liste. `CREATED` est dit « en cours », jamais « effectué », et son montant n'est plus proposé.
+La protection vaut pour un onglet ; entre deux admins, c'est l'API qui refuse de dépasser le paiement.
 
 ## Ce que la personne tape et voit
 
 - Montant : `25`, `25,5`, `25.50`, `1 000,00 €`. Un espace, même insécable, ne sert qu'à séparer les milliers : `25 50` est
   refusé, il pourrait vouloir dire 25,50. Le formulaire demande des euros ; un paiement créé ailleurs s'affiche dans sa devise.
-- Adresse avec un numéro inconnu ou impossible : « Dossier introuvable » ou « Paiement introuvable ».
+- Adresse avec un numéro inconnu ou impossible : « Payeur introuvable » ou « Paiement introuvable ».
 - Clavier : « Réessayer » garde le focus pendant l'appel et après un nouvel échec ; s'il disparaît, le focus va au message.
   Quand « Réessayer » ou « Vérifier de nouveau » laisse la place à la réponse, le focus va à la page.
 
@@ -51,15 +82,27 @@ de l'API, qui l'a relu chez Mangopay.
 | Dossier de `src/app` | Contient | Dépend de |
 |---|---|---|
 | `domain/` | règles des formulaires (celles du contrat) | rien |
-| `application/` | `RegisterPayer`, `FindPayer`, `StartPayment`, `FollowPayment`, ports `PaymentsGateway` et `PaymentAttempts` | `domain` |
-| `infrastructure/` | `HttpPaymentsGateway` : `checkout-client` → port, codes d'erreur → ce que la personne peut faire ; `SessionPaymentAttempts` | `application` |
+| `application/` | un use case par intention (`SignUp`, `StartPayment`, `RefundPayment`…), ports `PaymentsGateway`, `AccountsGateway`, `AdminGateway` et ce que l'onglet retient | `domain` |
+| `infrastructure/` | `Http…Gateway` : `checkout-client` → port, codes d'erreur → ce que la personne peut faire ; `tab-storage`, `broadcast-other-tabs` | `application` |
 | `ui/` | pages et textes, sans appel HTTP ni règle métier | `application`, `domain` |
 | `app.config.ts` | câblage | tout |
 
 Le navigateur ne connaît que `/api`, sur sa propre origine : `payments-api` n'a pas besoin de CORS. En développement
 c'est `proxy.conf.mjs` qui transmet ; un déploiement demandera la même règle à son serveur web.
 
+## À brancher
+
+`payments-api` ne sert pas encore les comptes, la session, les listes, le tableau de bord ni les remboursements (contrat 0.6.0). En attendant,
+`tests/front/planned-api` se place devant elle et y répond ; les payeurs et les paiements restent ceux de la vraie API.
+Une fois PQL-21 à 28 fusionnés :
+
+1. `FRONT_API=real npm run test:front` : les mêmes tests sur la vraie API seule ;
+2. `tests/front/playwright.config.ts` : retirer `planned`, `real` et le serveur `planned-api` ; supprimer `tests/front/planned-api` ;
+3. `tests/contract/consumer/spaces.pact.spec.ts` : `DIR = 'pacts'`, pour que l'API vérifie ces échanges.
+
+`npm run front` a besoin de la vraie API complète ; il affiche le mot de passe de son admin.
+
 ## Pas encore là
 
-- Une authentification : qui connaît l'adresse d'un dossier ou d'un paiement peut le lire.
+- Changer ou retrouver un mot de passe, vérifier une adresse e-mail.
 - Une image Docker et le déploiement.

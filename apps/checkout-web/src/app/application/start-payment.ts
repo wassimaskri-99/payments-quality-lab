@@ -101,7 +101,8 @@ export class StartPayment {
  * This key is of no more use: the API has answered an error, and Mangopay repeats its first answer to a key for
  * 24 hours. After a 504 Mangopay may have created a payment all the same: it stays unused, because its page was given
  * to nobody, so a new key charges nobody twice. `unreachable` and `busy` keep the key: the answer may still be had.
+ * So does `signedOut`: the API has not looked at the key, which an earlier try may have used.
  */
-const isOver = ({ kind }: PaymentsFailure): boolean => kind !== 'unreachable' && kind !== 'busy';
+const isOver = ({ kind }: PaymentsFailure): boolean => !['unreachable', 'busy', 'signedOut'].includes(kind);
 
 const started = ({ id, redirectUrl }: Payment): PaymentStart => ({ kind: 'started', paymentId: id, redirectUrl });

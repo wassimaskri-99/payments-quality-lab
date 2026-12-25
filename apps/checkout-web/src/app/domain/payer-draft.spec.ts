@@ -1,7 +1,8 @@
-import { checkDraft, type PayerDraft, sameDraft } from './payer-draft';
+import { type AccountDraft, checkDraft, sameDraft } from './payer-draft';
 
-const draft: PayerDraft = { firstName: 'Zoé-Hélène', lastName: "O'Connor", email: 'zoe@example.com' };
-const problemsOf = (changes: Partial<PayerDraft>) => {
+const password = 'a sentence is easier';
+const draft: AccountDraft = { firstName: 'Zoé-Hélène', lastName: "O'Connor", email: 'zoe@example.com', password };
+const problemsOf = (changes: Partial<AccountDraft>) => {
   const checked = checkDraft({ ...draft, ...changes });
   return checked.ok ? {} : checked.problems;
 };
@@ -12,11 +13,27 @@ describe('checkDraft', () => {
   });
 
   it('lists every problem at once', () => {
-    expect(problemsOf({ firstName: ' ', lastName: '', email: '' })).toEqual({
+    expect(problemsOf({ firstName: ' ', lastName: '', email: '', password: '' })).toEqual({
       firstName: 'missing',
       lastName: 'missing',
       email: 'missing',
+      password: 'missing',
     });
+  });
+
+  it.each([
+    [11, { password: 'tooShort' }],
+    [12, {}],
+    [128, {}],
+    [129, { password: 'tooLong' }],
+  ])('a password of %i characters: %o', (length, problems) => {
+    expect(problemsOf({ password: 'x'.repeat(length) })).toEqual(problems);
+  });
+
+  it('counts the characters of a password as a person does, and keeps its spaces', () => {
+    expect(problemsOf({ password: 'e\u0301'.repeat(11) })).toEqual({ password: 'tooShort' });
+    expect(problemsOf({ password: '😀'.repeat(11) })).toEqual({ password: 'tooShort' });
+    expect(checkDraft({ ...draft, password: '  ten chars ' })).toMatchObject({ draft: { password: '  ten chars ' } });
   });
 
   it('has the limits of the contract: 100 characters for a name, 254 for an email', () => {
