@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import type { Server } from 'node:http';
+import type { Socket } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
@@ -8,10 +9,16 @@ import { rawConnection, unfinishedRequest } from '@support/unfinished-request';
 import { validateAgainst } from '@support/contract';
 import { appWithCapturedLogs } from './captured-logs';
 
+/** The next connection has sent its first bytes, and the server has read them. */
+async function requestBegun(server: Server): Promise<void> {
+  const [socket] = (await once(server, 'connection')) as [Socket];
+  await expect.poll(() => socket.bytesRead).toBeGreaterThan(0);
+}
+
 test('a request completed on an open connection after the stop began is served, then its connection closed (memory)', async () => {
   const app = buildApp(loadConfig({ LOG: 'off' }));
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
-  const connected = once(app.server, 'connection');
+  const connected = requestBegun(app.server);
   const late = await unfinishedRequest(url, '/payins/pay_000000000000');
   await connected;
   const closed = app.close();
@@ -27,7 +34,7 @@ test('a request completed on an open connection after the stop began is served, 
 test('an address that cannot be decoded, completed after the stop began: its connection is closed too', async () => {
   const app = buildApp(loadConfig({ LOG: 'off' }));
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
-  const connected = once(app.server, 'connection');
+  const connected = requestBegun(app.server);
   const late = await unfinishedRequest(url, '/users/%zz');
   await connected;
   const closed = app.close();
@@ -63,11 +70,10 @@ test.describe('A client that does not finish (unit, real app on a port)', () => 
   for (const [what, bytes] of [
     ['a body never sent', BODY_NEVER_SENT],
     ['headers never ended', HEADERS_NEVER_ENDED],
-    ['a connection without a byte', ''],
   ] as const) {
     test(`stop with ${what}: its connection is cut at the deadline, and the stop ends`, async () => {
       const { app, lines, url } = await started({ SHUTDOWN_REQUESTS_TIMEOUT_MS: '300' });
-      const connected = once(app.server, 'connection');
+      const connected = requestBegun(app.server);
       const client = await rawConnection(url, bytes);
       await connected;
       const start = Date.now();
@@ -78,6 +84,18 @@ test.describe('A client that does not finish (unit, real app on a port)', () => 
       expect(lines.filter(l => Number(l['level']) >= 50)).toEqual([]);
     });
   }
+
+  test('stop with a connection that has sent nothing: closed at once, nothing waits for it', async () => {
+    const { app, lines, url } = await started({ SHUTDOWN_REQUESTS_TIMEOUT_MS: '3000' });
+    const connected = once(app.server, 'connection');
+    const silent = await rawConnection(url, '');
+    await connected;
+    const start = Date.now();
+    await app.close();
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect((await silent.answer()).headers).toBe('');
+    expect(lines.some(l => String(l['msg']).includes('cut'))).toBe(false);
+  });
 
   test('running: a body never sent is refused with 408, { code, message } and an X-Request-Id', async () => {
     const { app, lines, url } = await started();
