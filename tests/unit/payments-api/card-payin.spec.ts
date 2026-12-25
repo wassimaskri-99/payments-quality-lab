@@ -229,7 +229,43 @@ test.describe('Result of a pay-in, told by a notification (unit)', () => {
     expect(publisher.sent.map(e => e.payin?.status)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
   });
 
+  test('the same notification while the first one waits for Kafka, which refuses it: neither is accepted, the credit is not lost', async () => {
+    const { provider, publisher, getPayin, pay, notify } = await setUp();
+    const { id } = await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    const kafka = publisher.holdNext();
+    const first = codeOf(notify('PAYIN_NORMAL_SUCCEEDED'));
+    await kafka.started;
+    const second = codeOf(notify('PAYIN_NORMAL_SUCCEEDED')); // reads a SUCCEEDED that is undone later
+    kafka.refuse();
+    expect(await Promise.all([first, second])).toEqual(['EVENT_BUS_UNAVAILABLE', 'PROVIDER_UNAVAILABLE']);
+    expect(provider.read).toHaveLength(1); // the second one did take that SUCCEEDED for the truth
+    expect(publisher.sent).toEqual([]);
+    expect((await getPayin.execute(id)).status).toBe('CREATED');
+
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED')).toBe('published');
+    expect(publisher.sent.map(e => e.payin?.status)).toEqual(['SUCCEEDED']);
+    expect((await getPayin.execute(id)).status).toBe('SUCCEEDED');
+  });
+
   test('two different results at once: the first one stored wins, both events tell it', async () => {
+    const { provider, publisher, getPayin, pay, notify } = await setUp();
+    const { id } = await pay();
+    const answers = [{ status: 'SUCCEEDED' }, { status: 'FAILED', failureCode: '101101' }] as const;
+    let asked = 0;
+    provider.readPayinOutcome = () => Promise.resolve(answers[asked++]);
+    await Promise.all([notify('PAYIN_NORMAL_SUCCEEDED'), notify('PAYIN_NORMAL_FAILED')]);
+    expect(asked).toBe(2); // both were confirmed before one was stored
+    const payin = await getPayin.execute(id);
+    expect(payin.status).toBe('SUCCEEDED');
+    expect(payin).not.toHaveProperty('failureCode');
+    expect(publisher.sent.map(e => [e.type, e.payin?.status])).toEqual([
+      ['PAYIN_NORMAL_SUCCEEDED', 'SUCCEEDED'],
+      ['PAYIN_NORMAL_FAILED', 'SUCCEEDED'],
+    ]);
+  });
+
+  test('two notifications of the same result at once: one change of status, both events tell it', async () => {
     const { provider, publisher, getPayin, pay, notify } = await setUp();
     const { id } = await pay();
     provider.outcome = { status: 'SUCCEEDED' };

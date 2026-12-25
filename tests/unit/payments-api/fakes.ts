@@ -88,8 +88,25 @@ export class FakePublisher implements PaymentEventPublisher {
   readonly sent: PaymentEvent[] = [];
   readonly requestIds: string[] = [];
   failures = 0;
+  private held: (() => Promise<void>) | undefined;
+
+  /** The next publication waits: `started` tells when it arrives, `refuse` makes it fail. */
+  holdNext(): { readonly started: Promise<void>; readonly refuse: () => void } {
+    let refuse!: () => void;
+    let arrived!: () => void;
+    const started = new Promise<void>(resolve => (arrived = resolve));
+    const answer = new Promise<void>((_, reject) => (refuse = () => reject(new Error('broker down'))));
+    this.held = () => {
+      arrived();
+      return answer;
+    };
+    return { started, refuse };
+  }
 
   publish(event: PaymentEvent, ctx: RequestContext): Promise<void> {
+    const { held } = this;
+    this.held = undefined;
+    if (held) return held();
     if (this.failures > 0) {
       this.failures--;
       return Promise.reject(new Error('broker down'));

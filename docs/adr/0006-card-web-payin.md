@@ -31,6 +31,8 @@ relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Pri
 - Mangopay ne confirme pas (encore `CREATED`, autre statut, autre montant) ou ne répond pas : `502` / `504`, rien n'est
   enregistré, et Mangopay renvoie la notification. Une notification forgée ne change donc rien.
 - Pay-in inconnu de notre base : l'événement part sans bloc `payin`, comme avant ; aucun appel à Mangopay.
+- Résultat lu comme déjà enregistré, puis annulé par l'échec d'une notification simultanée (`PERSISTENCE=memory`) : `502`
+  aussi, sans accusé de réception. Un résultat ne part jamais vers Kafka avec un pay-in encore `CREATED`.
 - Un résultat est final. Une seconde notification de résultat garde le premier statut enregistré.
 - `returnUrl` : `http(s)`, 220 caractères au plus (limite de Mangopay).
 - `RETURN_URL_ORIGINS` (PQL-10, facultative) limite `returnUrl` à une liste d'origines, contre la redirection ouverte :

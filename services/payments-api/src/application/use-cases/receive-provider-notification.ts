@@ -38,7 +38,7 @@ export class ReceiveProviderNotification {
         await outbox.add(event, ctx);
         return 'published';
       }
-      const current = await settled(payins, payin.id, outcome, event.receivedAt, ctx);
+      const current = await settled(payins, payin.id, outcome, event, ctx);
       const requestId = (await payins.creationRequestId(payin.id)) ?? ctx.requestId;
       await outbox.add(withPayin(event, current), { requestId });
       return 'published';
@@ -56,22 +56,32 @@ export class ReceiveProviderNotification {
     const outcome = await fromProvider(this.provider.readPayinOutcome(payin.providerPayinId, payin.amount, ctx));
     if (outcome?.status === announced) return outcome;
     // forged, or Mangopay is late on itself: not accepted, so a true notification comes again
-    throw new ApplicationError('PROVIDER_UNAVAILABLE', 'The provider does not confirm this result yet');
+    throw unconfirmed();
   }
 }
 
-/** The pay-in with its result. Another notification may have settled it first: then what is stored wins. */
+const unconfirmed = () => new ApplicationError('PROVIDER_UNAVAILABLE', 'The provider does not confirm this result yet');
+
+/**
+ * The pay-in with its result. Another notification may have settled it first: then what is stored wins.
+ * Read as ended, so not asked to Mangopay, and running again now: the notification that ended it was undone (possible
+ * in memory only). Refused, so that it comes again: an event with a CREATED pay-in would never credit the ledger.
+ */
 async function settled(
   payins: PayinRepository,
   id: PayinId,
   outcome: PayinOutcome | undefined,
-  at: Date,
+  event: PaymentEvent,
   ctx: RequestContext,
 ): Promise<Payin> {
   const stored = await payins.findById(id);
   if (!stored) throw new Error('Pay-in found, then lost'); // pay-ins are never deleted
-  if (!outcome || stored.status !== 'CREATED') return stored;
-  const ended = settlePayin(stored, outcome, at);
+  if (stored.status !== 'CREATED') return stored;
+  if (!outcome) {
+    if (announcedResult(event)) throw unconfirmed();
+    return stored;
+  }
+  const ended = settlePayin(stored, outcome, event.receivedAt);
   if (await payins.changeStatus(ended, 'CREATED', ctx)) return ended;
   return (await payins.findById(id)) ?? stored;
 }
