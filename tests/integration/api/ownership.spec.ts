@@ -1,7 +1,7 @@
 import { type APIRequestContext, type APIResponse, expect, test } from '@playwright/test';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
-import { aPayment, pay } from '@support/payins';
+import { aPayment, pay, refund } from '@support/payins';
 import { asAdmin, asNewUser, asNobody } from '@support/sessions';
 
 // Who can use what (docs/adr/0014-accounts-sessions-authorisation.md): one table for every route that needs a session.
@@ -54,6 +54,16 @@ const ROUTES: readonly {
       admin: [200],
     } as const,
   })),
+  {
+    route: 'POST /admin/payins/{id}/refunds',
+    call: (request, { payinId }, headers) => refund(request, payinId, 1, headers),
+    expected: {
+      nobody: [401, 'UNAUTHENTICATED'],
+      owner: [403, 'FORBIDDEN'],
+      'other user': [403, 'FORBIDDEN'],
+      admin: [409, 'PAYIN_NOT_REFUNDABLE'], // allowed, but this pay-in waits for its result
+    },
+  },
 ];
 
 interface Ids {

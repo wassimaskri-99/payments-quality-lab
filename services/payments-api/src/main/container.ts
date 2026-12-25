@@ -3,6 +3,8 @@ import { CatchUpPayin } from '../application/use-cases/catch-up-payin.js';
 import { CreateAccount } from '../application/use-cases/create-account.js';
 import { CreatePayer } from '../application/use-cases/create-payer.js';
 import { CreatePayin } from '../application/use-cases/create-payin.js';
+import { CreateRefund } from '../application/use-cases/create-refund.js';
+import { SendRefund } from '../application/use-cases/send-refund.js';
 import { GetPayer } from '../application/use-cases/get-payer.js';
 import { GetPayin } from '../application/use-cases/get-payin.js';
 import { GetPayinDetails } from '../application/use-cases/get-payin-details.js';
@@ -23,6 +25,7 @@ import { payinResponseCodec } from '../infrastructure/idempotency/payin-response
 import { payerResponseCodec } from '../infrastructure/idempotency/payer-response.codec.js';
 import { MangopayClient } from '../infrastructure/mangopay/mangopay-client.js';
 import { MangopayPayinGateway } from '../infrastructure/mangopay/mangopay-payin-gateway.js';
+import { MangopayRefundGateway } from '../infrastructure/mangopay/mangopay-refund-gateway.js';
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
 import { noopMetrics } from '../infrastructure/metrics/noop-metrics.js';
@@ -74,6 +77,15 @@ function buildAccounts(cfg: AppConfig, storage: Storage, { provider, alerts }: A
   };
 }
 
+function buildRefunds({ unitOfWork, payers }: Storage, mangopay: MangopayClient, alerts: Alerts) {
+  const provider = new MangopayRefundGateway(mangopay);
+  const sendRefund = new SendRefund({ provider, unitOfWork, payers, clock: systemClock });
+  const onUnknownResult = alerts.onUnknownRefund;
+  return {
+    createRefund: new CreateRefund({ unitOfWork, sendRefund, clock: systemClock, ids: randomIds, onUnknownResult }),
+  };
+}
+
 /** What a user or an admin reads, without any change. */
 const buildReads = ({ unitOfWork, payers }: Storage) => ({
   getPayer: new GetPayer(payers),
@@ -112,6 +124,7 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
       catchUpPayin: new CatchUpPayin({ unitOfWork, settlePayin, onFailure: alerts.onCatchUpFailure }),
     }),
     ...buildReads(storage),
+    ...buildRefunds(storage, mangopay, alerts),
     receiveNotification: new ReceiveProviderNotification({
       unitOfWork,
       provider: payinProvider,

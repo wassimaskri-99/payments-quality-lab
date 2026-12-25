@@ -14,6 +14,8 @@ export interface PayinView {
   readonly redirectUrl: string;
   readonly returnUrl: string;
   readonly providerPayinId: string;
+  /** Given back so far; absent when nothing was. */
+  readonly refundedAmount?: { readonly value: number; readonly currency: string };
   readonly createdAt: string;
   readonly updatedAt: string;
 }

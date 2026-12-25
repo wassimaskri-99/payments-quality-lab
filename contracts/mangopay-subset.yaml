@@ -13,7 +13,7 @@ x-webhooks:
     gets a 200 within 2 s: every 10 minutes for one hour, then every 8 hours for 3 days. After 100 failures in a row for
     one event type, the hook is INVALID and nothing is sent any more (docs.mangopay.com/webhooks). The notification carries no status and no amount: the receiver must read the resource
     again (GET /v2.01/{ClientId}/payins/{PayInId}). Served by payments-api at /hooks/mangopay.
-  eventTypes: [PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED]
+  eventTypes: [PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED, PAYIN_REFUND_CREATED, PAYIN_REFUND_SUCCEEDED, PAYIN_REFUND_FAILED]
   example: /hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=payin_m_01JMOCK0000000000000000001&Date=1765980000
 servers:
   - url: http://127.0.0.1:4010

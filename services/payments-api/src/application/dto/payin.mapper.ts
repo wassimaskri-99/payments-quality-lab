@@ -1,7 +1,7 @@
 import type { Payin } from '../../domain/payin/payin.js';
 import type { PayinView } from './payin.dto.js';
 
-export const toPayinView = (p: Payin): PayinView => ({
+export const toPayinView = (p: Payin, refundedCents = 0): PayinView => ({
   id: p.id,
   payerId: p.payerId,
   amount: { value: p.amount.value, currency: p.amount.currency },
@@ -10,6 +10,7 @@ export const toPayinView = (p: Payin): PayinView => ({
   redirectUrl: p.redirectUrl,
   returnUrl: p.returnUrl,
   providerPayinId: p.providerPayinId,
+  ...(refundedCents > 0 ? { refundedAmount: { value: refundedCents, currency: p.amount.currency } } : {}),
   createdAt: p.createdAt.toISOString(),
   updatedAt: p.updatedAt.toISOString(),
 });

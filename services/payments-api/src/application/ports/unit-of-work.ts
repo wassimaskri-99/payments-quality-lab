@@ -2,6 +2,7 @@ import type { AccountRepository } from './account-repository.js';
 import type { Outbox } from './outbox.js';
 import type { PayerRepository } from './payer-repository.js';
 import type { PayinRepository } from './payin-repository.js';
+import type { RefundRepository } from './refund-repository.js';
 import type { SessionRepository } from './session-repository.js';
 import type { WebhookDedupStore } from './webhook-dedup-store.js';
 
@@ -11,6 +12,7 @@ export interface TransactionalStores {
   readonly accounts: AccountRepository;
   readonly sessions: Pick<SessionRepository, 'closeAllOf'>;
   readonly payins: PayinRepository;
+  readonly refunds: RefundRepository;
   readonly receipts: WebhookDedupStore;
   readonly outbox: Outbox;
 }

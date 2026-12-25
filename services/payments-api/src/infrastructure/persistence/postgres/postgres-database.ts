@@ -22,7 +22,7 @@ export type OnStorageProblem = (problem: StorageProblem, reason: string) => void
 // every table the service needs, so a missing migration is seen by /ready
 const READY = `SELECT 1 FROM app.payers, app.idempotency_keys, app.payins, app.payin_status_history,
   app.webhook_receipts, app.outbox, app.accounts, app.sessions,
-  app.login_attempts LIMIT 0`;
+  app.login_attempts, app.refunds LIMIT 0`;
 
 /**
  * The connection pool of payments-api: bounded size, bounded waits. A statement borrows a connection and gives

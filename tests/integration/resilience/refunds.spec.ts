@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto';
+import { type APIRequestContext, expect, test } from '@playwright/test';
+import { newKey } from '@support/keys';
+import { newPaidPayin, refund } from '@support/payins';
+import { asAdmin } from '@support/sessions';
+import { faults, refundCalls, refundsPath, resetWireMock } from '@support/wiremock';
+
+const detailsOf = async (request: APIRequestContext, payinId: string, headers: Record<string, string>) =>
+  (await (await request.get(`/admin/payins/${payinId}`, { headers })).json()) as {
+    payin: { refundedAmount?: object };
+    refunds: { status: string; providerRefundId?: string }[];
+  };
+
+test.describe('Refund, with Mangopay', () => {
+  test.beforeEach(resetWireMock);
+
+  test('Mangopay gets the payer, the amount and no fee, with a key it accepts and our X-Request-Id', async ({
+    request,
+  }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const requestId = randomUUID();
+    await refund(request, payin.id, 1000, { ...headers, 'X-Request-Id': requestId });
+    const [call, ...others] = await refundCalls(payin.providerPayinId);
+    expect(others).toEqual([]);
+    expect(JSON.parse(call!.body)).toMatchObject({
+      AuthorId: expect.stringMatching(/^user_m_/),
+      DebitedFunds: { Currency: 'EUR', Amount: 1000 },
+      Fees: { Currency: 'EUR', Amount: 0 },
+    });
+    expect(call!.headers['Idempotency-Key']).toMatch(/^[A-Za-z0-9-]{16,36}$/);
+    expect(call!.headers['X-Request-Id']).toBe(requestId);
+  });
+
+  test('two refunds of the same amount are two refunds for Mangopay: another key each', async ({ request }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    for (let i = 0; i < 2; i++) expect((await refund(request, payin.id, 1000, headers)).status()).toBe(201);
+    const keys = (await refundCalls(payin.providerPayinId)).map(call => call.headers['Idempotency-Key']);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  test('done at Mangopay but answered too late: the retry carries the same key and finds the same refund', async ({
+    request,
+  }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const Resource = { Id: `refund_m_${randomUUID()}`, Status: 'SUCCEEDED' };
+    await faults.processedOnce(1500, { StatusCode: '200', Resource }, refundsPath(payin.providerPayinId));
+    const res = await refund(request, payin.id, 1000, headers);
+    expect(await res.json()).toMatchObject({ status: 'SUCCEEDED', providerRefundId: Resource.Id });
+    const keys = (await refundCalls(payin.providerPayinId)).map(call => call.headers['Idempotency-Key']);
+    expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
+  for (const [what, fault] of [
+    ['always 503', (path: string) => faults.always(503, path)],
+    ['a body that never ends', (path: string) => faults.stalledBody(4000, 'POST', path)],
+    ['a 200 without an id', (path: string) => faults.alwaysAnswers('{}', path)],
+    ['a token refused twice', (path: string) => faults.always(401, path)],
+  ] as const) {
+    test(`Mangopay: ${what}: 201 CREATED, the amount stays reserved, the same key asks nothing more`, async ({
+      request,
+    }) => {
+      const { payin } = await newPaidPayin(request);
+      const { headers } = await asAdmin(request);
+      const withKey = { ...headers, 'Idempotency-Key': newKey() };
+      await fault(refundsPath(payin.providerPayinId));
+      const res = await refund(request, payin.id, 2000, withKey);
+      const made = await res.json();
+      expect([res.status(), made.status]).toEqual([201, 'CREATED']);
+      const asked = (await refundCalls(payin.providerPayinId)).length;
+
+      await resetWireMock();
+      expect((await refund(request, payin.id, 501, headers)).status()).toBe(422);
+      expect(await (await refund(request, payin.id, 2000, withKey)).json()).toEqual(made);
+      expect(await refundCalls(payin.providerPayinId)).toEqual([]);
+      expect(asked).toBeGreaterThan(0);
+      expect((await detailsOf(request, payin.id, headers)).payin).not.toHaveProperty('refundedAmount');
+    });
+  }
+
+  test('Mangopay refuses (400): one call, FAILED, and the amount can be refunded again', async ({ request }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    await faults.always(400, refundsPath(payin.providerPayinId));
+    expect(await (await refund(request, payin.id, 2500, headers)).json()).toMatchObject({ status: 'FAILED' });
+    expect(await refundCalls(payin.providerPayinId)).toHaveLength(1);
+    await resetWireMock();
+    expect(await (await refund(request, payin.id, 2500, headers)).json()).toMatchObject({ status: 'SUCCEEDED' });
+    expect((await detailsOf(request, payin.id, headers)).refunds.map(r => r.status).sort()).toEqual([
+      'FAILED',
+      'SUCCEEDED',
+    ]);
+  });
+
+  test('20 simultaneous refunds of 2.00 on 25.00: 12 reach Mangopay', async ({ request }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const answers = await Promise.all(Array.from({ length: 20 }, () => refund(request, payin.id, 200, headers)));
+    const statuses = answers.map(r => r.status());
+    expect([statuses.filter(s => s === 201).length, statuses.filter(s => s === 422).length]).toEqual([12, 8]);
+    expect(await refundCalls(payin.providerPayinId)).toHaveLength(12);
+    const { payin: after } = await detailsOf(request, payin.id, headers);
+    expect(after.refundedAmount).toEqual({ value: 2400, currency: 'EUR' });
+  });
+});

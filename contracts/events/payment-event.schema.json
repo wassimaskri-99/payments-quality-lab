@@ -46,7 +46,7 @@
       }
     },
     "refund": {
-      "description": "Present on PAYIN_REFUND_* events of a refund of ours, always with payin (docs/adr/0015-refunds.md). The names of these events are to check in the Mangopay documentation. Sent from PQL-26: ledger-worker must be deployed first.",
+      "description": "Present on PAYIN_REFUND_* events of a refund of ours, always with payin (docs/adr/0015-refunds.md). The names of these events: https://docs.mangopay.com/webhooks/event-types. Sent from PQL-26: ledger-worker must be deployed first.",
       "type": "object",
       "additionalProperties": false,
       "required": ["refundId", "status", "amount"],

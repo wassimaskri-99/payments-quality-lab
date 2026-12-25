@@ -24,6 +24,7 @@ const CHANGE_STATUS = `
   INSERT INTO app.payin_status_history (payin_id, from_status, to_status, request_id, occurred_at)
   SELECT id, $2, $3, $6, $5 FROM changed`;
 const BY_ID = `SELECT ${PAYIN_COLUMNS} FROM app.payins WHERE id = $1`;
+const LOCK = `${BY_ID} FOR UPDATE`;
 const CREATED_BY = 'SELECT request_id FROM app.payin_status_history WHERE payin_id = $1 AND from_status IS NULL';
 const BY_PROVIDER_PAYIN = `SELECT ${PAYIN_COLUMNS} FROM app.payins WHERE provider_payin_id = $1`;
 // both served by ix_payins_unsettled: the literal 'CREATED' is what lets PostgreSQL use this partial index
@@ -47,8 +48,9 @@ const PAGE = `
     AND ($7::timestamptz IS NULL OR created_at >= $7)
     AND ($8::timestamptz IS NULL OR created_at < $8)
     AND ($9::timestamptz IS NULL OR (created_at, id) < ($9, $10))
+    AND ($11::text IS NULL OR EXISTS (SELECT 1 FROM app.refunds AS r WHERE r.payin_id = payins.id AND r.status = $11))
   ORDER BY created_at DESC, id DESC
-  LIMIT $11`;
+  LIMIT $12`;
 
 export class PostgresPayinRepository implements PayinRepository {
   constructor(private readonly db: SqlSession) {}
@@ -63,6 +65,10 @@ export class PostgresPayinRepository implements PayinRepository {
 
   findById(id: PayinId): Promise<Payin | undefined> {
     return this.findOne(BY_ID, id);
+  }
+
+  lock(id: PayinId): Promise<Payin | undefined> {
+    return this.findOne(LOCK, id);
   }
 
   async creationRequestId(id: PayinId): Promise<string | undefined> {
@@ -80,9 +86,9 @@ export class PostgresPayinRepository implements PayinRepository {
   }
 
   async findPage(filter: PayinFilter, { after, limit }: PageRequest): Promise<readonly Payin[]> {
-    const { id, payerId, status, currency, minAmount, maxAmount, createdFrom, createdTo } = filter;
+    const { id, payerId, status, currency, minAmount, maxAmount, createdFrom, createdTo, refundStatus } = filter;
     const filters = [id, payerId, status, currency, minAmount, maxAmount, createdFrom, createdTo];
-    const values = [...filters, after?.createdAt, after?.id].map(value => value ?? null);
+    const values = [...filters, after?.createdAt, after?.id, refundStatus].map(value => value ?? null);
     return (await this.db.query<PayinRow>(PAGE, [...values, limit])).map(toPayin);
   }
 

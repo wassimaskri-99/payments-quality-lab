@@ -18,17 +18,20 @@ import {
   type PaymentProvider,
   ProviderFailure,
 } from '@payments-api/application/ports/payment-provider';
+import type { PayinRefundRequest, RefundProvider } from '@payments-api/application/ports/refund-provider';
 import type { Clock, IdGenerator } from '@payments-api/application/ports/system';
 import type { PayerIdentity } from '@payments-api/domain/payer/payer';
 import { AccountId, type Password } from '@payments-api/domain/account/value-objects';
 import { PayerId } from '@payments-api/domain/payer/value-objects';
 import type { PayinOutcome } from '@payments-api/domain/payin/payin';
 import { PayinId } from '@payments-api/domain/payin/value-objects';
+import { type ProviderRefund, RefundId, type RefundResult } from '@payments-api/domain/refund/refund';
 import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
 import { InMemoryAccounts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-accounts';
 import { InMemoryLoginAttempts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-login-attempts';
+import { InMemoryRefunds } from '@payments-api/infrastructure/persistence/in-memory/in-memory-refunds';
 import { InMemorySessions } from '@payments-api/infrastructure/persistence/in-memory/in-memory-sessions';
 import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
 import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
@@ -55,6 +58,7 @@ export const sequentialIds = (): IdGenerator => {
     newPayerId: () => PayerId.parse(`usr_${next()}`),
     newPayinId: () => PayinId.parse(`pay_${next()}`),
     newAccountId: () => AccountId.parse(`acc_${next()}`),
+    newRefundId: () => RefundId.parse(`ref_${next()}`),
   };
 };
 
@@ -176,6 +180,7 @@ export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublis
   const payers = new InMemoryPayerRepository();
   const accounts = new InMemoryAccounts(payers);
   const sessions = new InMemorySessions(accounts);
+  const refunds = new InMemoryRefunds();
   const receipts = new InMemoryReceipts();
   const outbox = new DirectOutbox(publisher);
   return {
@@ -184,7 +189,7 @@ export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublis
     sessions,
     attempts: new InMemoryLoginAttempts(),
     receipts,
-    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions }),
+    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions, refunds }),
   };
 }
 
@@ -207,5 +212,33 @@ export class FakePasswordHasher implements PasswordHasher {
     this.verified++;
     await this.onVerify?.();
     return hash === `hashed(${password})`;
+  }
+}
+
+/** Mangopay for the refunds, with its memory of the keys: the same refund id never makes a second refund. */
+export class FakeRefundProvider implements RefundProvider {
+  readonly asked: PayinRefundRequest[] = [];
+  /** Refunds that exist at Mangopay, by our id. */
+  readonly made = new Map<string, ProviderRefund>();
+  result: RefundResult | undefined = { status: 'SUCCEEDED' };
+  /** Mangopay does nothing and answers this. */
+  refuseWith: ProviderFailure | undefined;
+  /** Mangopay does the refund, but its answer is lost. */
+  loseAnswerWith: ProviderFailure | undefined;
+  /** What happens before Mangopay answers. */
+  onAsk: (() => Promise<void>) | undefined;
+
+  async refundPayin(request: PayinRefundRequest): Promise<ProviderRefund> {
+    this.asked.push(request);
+    await this.onAsk?.();
+    if (this.refuseWith) throw this.refuseWith;
+    const { refundId } = request;
+    const refund = this.made.get(refundId) ?? {
+      providerRefundId: `refund_m_${this.made.size + 1}`,
+      ...(this.result ? { result: this.result } : {}),
+    };
+    this.made.set(refundId, refund);
+    if (this.loseAnswerWith) throw this.loseAnswerWith;
+    return refund;
   }
 }

@@ -1,16 +1,14 @@
 import type { AdminPayinView } from '../dto/admin-payin.dto.js';
 import type { Page, PageQuery } from '../dto/page.dto.js';
+import type { PayerView } from '../dto/payer.dto.js';
 import { toPayerView } from '../dto/payer.mapper.js';
-import { toPayinView } from '../dto/payin.mapper.js';
 import type { PayerRepository } from '../ports/payer-repository.js';
 import type { PayinFilter } from '../ports/payin-repository.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
+import { payinViews } from './payin-views.js';
 import { readPage } from './read-page.js';
 
-export interface ListAllPayinsQuery extends PageQuery, PayinFilter {
-  /** Only the pay-ins with a refund in this status. */
-  readonly refundStatus?: string | undefined;
-}
+export type ListAllPayinsQuery = PageQuery & PayinFilter;
 
 export interface ListAllPayinsDeps {
   readonly unitOfWork: UnitOfWork;
@@ -21,18 +19,19 @@ export interface ListAllPayinsDeps {
 export class ListAllPayins {
   constructor(private readonly deps: ListAllPayinsDeps) {}
 
-  async execute({ limit, cursor, refundStatus, ...filter }: ListAllPayinsQuery): Promise<Page<AdminPayinView>> {
-    const page = await readPage({ limit, cursor }, 'pay_', request =>
-      this.deps.unitOfWork.run(({ payins }) => payins.findPage(filter, request)),
-    );
-    if (refundStatus !== undefined) return { items: [] }; // no refund exists before PQL-25
-    const payers = await this.deps.payers.findByIds([...new Set(page.items.map(({ payerId }) => payerId))]);
-    const byId = new Map(payers.map(payer => [payer.id, toPayerView(payer)]));
-    const items = page.items.map(payin => {
+  async execute({ limit, cursor, ...filter }: ListAllPayinsQuery): Promise<Page<AdminPayinView>> {
+    const page = await this.deps.unitOfWork.run(async ({ payins, refunds }) => {
+      const { items, ...next } = await readPage({ limit, cursor }, 'pay_', request => payins.findPage(filter, request));
+      return { ...next, payerIds: items.map(({ payerId }) => payerId), views: await payinViews(items, refunds) };
+    });
+    const { payerIds, views, ...next } = page;
+    const payers = await this.deps.payers.findByIds([...new Set(payerIds)]);
+    const byId = new Map<string, PayerView>(payers.map(payer => [payer.id, toPayerView(payer)]));
+    const items = views.map(payin => {
       const payer = byId.get(payin.payerId);
       if (!payer) throw new Error('Payer of a pay-in not found'); // the storage refuses a pay-in without its payer
-      return { payin: toPayinView(payin), payer };
+      return { payin, payer };
     });
-    return { ...page, items };
+    return { items, ...next };
   }
 }

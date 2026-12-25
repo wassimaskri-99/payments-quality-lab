@@ -11,6 +11,7 @@ import { DirectOutbox } from '../infrastructure/messaging/direct-outbox.js';
 import { InMemoryPayerRepository } from '../infrastructure/persistence/in-memory-payer-repository.js';
 import { InMemoryAccounts } from '../infrastructure/persistence/in-memory/in-memory-accounts.js';
 import { InMemoryLoginAttempts } from '../infrastructure/persistence/in-memory/in-memory-login-attempts.js';
+import { InMemoryRefunds } from '../infrastructure/persistence/in-memory/in-memory-refunds.js';
 import { InMemorySessions } from '../infrastructure/persistence/in-memory/in-memory-sessions.js';
 import { InMemoryReceipts } from '../infrastructure/persistence/in-memory/in-memory-receipts.js';
 import { InMemoryUnitOfWork } from '../infrastructure/persistence/in-memory/in-memory-unit-of-work.js';
@@ -46,6 +47,7 @@ function inMemoryStorage(publisher: PaymentEventPublisher): Storage {
   const payers = new InMemoryPayerRepository();
   const accounts = new InMemoryAccounts(payers);
   const sessions = new InMemorySessions(accounts);
+  const refunds = new InMemoryRefunds();
   const receipts = new InMemoryReceipts();
   const outbox = new DirectOutbox(publisher);
   return {
@@ -53,7 +55,7 @@ function inMemoryStorage(publisher: PaymentEventPublisher): Storage {
     accounts,
     sessions,
     attempts: new InMemoryLoginAttempts(),
-    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions }),
+    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions, refunds }),
     pendingEvents: undefined,
     purgeEvents: before => receipts.purge(before),
     idempotencyRecords: new InMemoryIdempotencyRecords(),

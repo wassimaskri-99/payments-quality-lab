@@ -19,7 +19,8 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   2. Ask Mangopay, without a database connection. Key of [ADR 0012](0012-mangopay-idempotency.md), derived from **our refund id**: the same
      for every try.
   3. One transaction: Mangopay's id, status and event, only if the refund is still `CREATED`.
-- **Outcome of step 2.** `REJECTED`: refund `FAILED`, its amount is free again. `TIMEOUT` or `UNAVAILABLE`: nobody knows, the refund
+- **Outcome of step 2.** `REJECTED`: refund `FAILED`, its amount is free again, except for `401`, `403` and `408`: they are given before
+  Mangopay looks at the key, so they say nothing of an earlier try and count as `UNAVAILABLE`. `TIMEOUT` or `UNAVAILABLE`: nobody knows, the refund
   stays `CREATED` and keeps its amount. The answer is `201` with the refund in all three cases: it exists, its status tells the rest.
 - **Our own `Idempotency-Key`** is `request_key`, in the same transaction as the refund: no lease. Same key and content: the refund
   as it is now (`Idempotent-Replayed: true`), Mangopay is not asked. Other content: `422`. Kept as long as the refund.

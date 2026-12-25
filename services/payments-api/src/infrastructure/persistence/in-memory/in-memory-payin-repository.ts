@@ -5,6 +5,7 @@ import type { PayerRepository } from '../../../application/ports/payer-repositor
 import type { Payin, PayinStatus } from '../../../domain/payin/payin.js';
 import type { PayinId } from '../../../domain/payin/value-objects.js';
 import { samePayin } from '../payin-registration.js';
+import type { InMemoryRefunds } from './in-memory-refunds.js';
 import type { Journal } from './journal.js';
 import { isAfter, newestFirst } from './newest-first.js';
 
@@ -28,6 +29,7 @@ export class InMemoryPayinRepository implements PayinRepository {
     private readonly payins: PayinTable,
     private readonly payers: Pick<PayerRepository, 'findById'>,
     private readonly journal: Journal,
+    private readonly refunds: Pick<InMemoryRefunds, 'hasStatus'>,
   ) {}
 
   async create(payin: Payin, ctx: RequestContext): Promise<Payin> {
@@ -43,6 +45,11 @@ export class InMemoryPayinRepository implements PayinRepository {
 
   findById(id: PayinId): Promise<Payin | undefined> {
     return Promise.resolve(this.payins.get(id)?.payin);
+  }
+
+  async lock(id: PayinId): Promise<Payin | undefined> {
+    await this.journal.lock(`payin:${id}`);
+    return this.findById(id);
   }
 
   creationRequestId(id: PayinId): Promise<string | undefined> {
@@ -65,7 +72,7 @@ export class InMemoryPayinRepository implements PayinRepository {
   findPage(filter: PayinFilter, page: PageRequest): Promise<readonly Payin[]> {
     return Promise.resolve(
       newestFirst(
-        this.all().filter(payin => matches(payin, filter)),
+        this.all().filter(payin => matches(payin, filter) && this.hasRefund(payin, filter)),
         page,
       ),
     );
@@ -80,6 +87,10 @@ export class InMemoryPayinRepository implements PayinRepository {
 
   countUnsettledBefore(date: Date): Promise<number> {
     return Promise.resolve(this.unsettled().filter(p => p.createdAt < date).length);
+  }
+
+  private hasRefund({ id }: Payin, { refundStatus }: PayinFilter): boolean {
+    return refundStatus === undefined || this.refunds.hasStatus(id, refundStatus);
   }
 
   private unsettled(): Payin[] {

@@ -1,5 +1,6 @@
 import type { Payin, PayinStatus } from '../../domain/payin/payin.js';
 import type { Currency, PayinId } from '../../domain/payin/value-objects.js';
+import type { RefundStatus } from '../../domain/refund/refund.js';
 import type { RequestContext } from '../dto/request-context.js';
 import type { PageRequest } from './page-request.js';
 
@@ -21,6 +22,8 @@ export interface PayinFilter {
   readonly id?: string | undefined;
   readonly payerId?: string | undefined;
   readonly status?: PayinStatus | undefined;
+  /** With at least one refund in this status. */
+  readonly refundStatus?: RefundStatus | undefined;
   readonly currency?: Currency | undefined;
   /** Integer cents, both included. */
   readonly minAmount?: number | undefined;
@@ -40,6 +43,8 @@ export interface PayinRepository {
    */
   create(payin: Payin, ctx: RequestContext): Promise<Payin>;
   findById(id: PayinId): Promise<Payin | undefined>;
+  /** The same, and no other unit of work can lock it or change it before the end of this one. */
+  lock(id: PayinId): Promise<Payin | undefined>;
   /** X-Request-Id of the request that created this pay-in: its events carry it (docs/adr/0007-correlation-id.md). */
   creationRequestId(id: PayinId): Promise<string | undefined>;
   findByProviderPayinId(providerPayinId: string): Promise<Payin | undefined>;

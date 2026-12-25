@@ -41,9 +41,9 @@ test.describe('Lists of the user and admin spaces (unit, in-memory storage)', ()
   test('a user sees its own pay-ins only, the newest first, 20 by default, then the others', async () => {
     const { ada, adas, listPayins } = await setUp();
     const first = await listPayins.execute({}, userOf(ada.id));
-    expect(first.items).toEqual(adas.slice(0, 20).map(toPayinView));
+    expect(first.items).toEqual(adas.slice(0, 20).map(p => toPayinView(p)));
     const second = await listPayins.execute({ cursor: first.nextCursor }, userOf(ada.id));
-    expect(second).toEqual({ items: adas.slice(20).map(toPayinView) });
+    expect(second).toEqual({ items: adas.slice(20).map(p => toPayinView(p)) });
   });
 
   test('a user cannot move to the pay-ins of somebody else with a cursor of theirs', async () => {
@@ -67,7 +67,7 @@ test.describe('Lists of the user and admin spaces (unit, in-memory storage)', ()
     expect(first).toEqual({ payin: toPayinView(adas[0]!), payer: toPayerView(ada) });
   });
 
-  test('a filter on refunds finds nothing as long as there are none', async () => {
+  test('a filter on refunds finds nothing when there are none', async () => {
     const { listAll } = await setUp();
     expect(await listAll.execute({ refundStatus: 'SUCCEEDED' })).toEqual({ items: [] });
   });

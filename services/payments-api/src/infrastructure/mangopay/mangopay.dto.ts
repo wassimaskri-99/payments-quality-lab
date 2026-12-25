@@ -49,6 +49,22 @@ export interface MangopayCreateCardWebPayInDto {
   readonly Tag?: string;
 }
 
+export interface MangopayCreateRefundDto {
+  readonly AuthorId: string;
+  readonly DebitedFunds: MangopayMoneyDto;
+  readonly Fees: MangopayMoneyDto;
+  readonly Tag?: string;
+}
+
+export interface MangopayRefundDto {
+  readonly Id: string;
+  readonly Status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
+  readonly ResultCode?: string | null;
+  readonly DebitedFunds: MangopayMoneyDto;
+  /** The pay-in. */
+  readonly InitialTransactionId: string;
+}
+
 export interface MangopayCardWebPayInDto {
   readonly Id: string;
   readonly Status: 'CREATED' | 'SUCCEEDED' | 'FAILED';

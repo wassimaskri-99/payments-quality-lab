@@ -192,7 +192,9 @@ signed in, `DELETE /session` signs out. 10 attempts per e-mail in 15 minutes, th
 `ADMIN_ACCOUNTS`. `GET /users/{id}`, `POST /payins` and `GET /payins/{id}` need a session (**breaking**, PQL-23): a user only reaches its own payer and
 pay-ins, those of somebody else answer like unknown ones; an admin reads everything and cannot pay. `/health`, `/ready` and
 the webhook stay open. `GET /payins` lists the pay-ins of the person; `GET /admin/payins` (filters), `/admin/payins/{id}` and
-`/admin/payers` are for the admins. Pages follow each other with `nextCursor`; an unknown query parameter is refused. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
+`/admin/payers` are for the admins. `POST /admin/payins/{id}/refunds` gives money back
+([ADR 0015](docs/adr/0015-refunds.md)): stored before Mangopay is asked, never above the pay-in, and `CREATED` as long as the result
+is unknown. Pages follow each other with `nextCursor`; an unknown query parameter is refused. Each route declares who can use it (`config.access`), or the API does not start. The tests open their
 sessions with `tests/support/sessions.ts`, without a password (`POST /__test/sessions`, only with `TEST_HOOKS=1`).
 
 ```bash

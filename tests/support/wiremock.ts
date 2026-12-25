@@ -52,6 +52,11 @@ export const payinPath = (providerPayinId: string) => `/v2.01/[^/]+/payins/${pro
 /** Requests that asked Mangopay for the state of this pay-in. */
 export const payinReads = (providerPayinId: string) => callsTo('GET', payinPath(providerPayinId));
 
+export const refundsPath = (providerPayinId: string) => `${payinPath(providerPayinId)}/refunds`;
+
+/** Requests that asked Mangopay for a refund of this pay-in, oldest first. */
+export const refundCalls = (providerPayinId: string) => callsTo('POST', refundsPath(providerPayinId));
+
 /** Mangopay now says this of the pay-in (GET /payins/{id}). */
 export const payinIs = (
   { providerPayinId, amount }: { providerPayinId: string; amount: { value: number; currency: string } },

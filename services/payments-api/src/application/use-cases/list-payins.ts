@@ -2,8 +2,8 @@ import type { PayinStatus } from '../../domain/payin/payin.js';
 import type { Actor } from '../dto/actor.js';
 import type { Page, PageQuery } from '../dto/page.dto.js';
 import type { PayinView } from '../dto/payin.dto.js';
-import { toPayinView } from '../dto/payin.mapper.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
+import { payinViews } from './payin-views.js';
 import { readPage } from './read-page.js';
 
 export interface ListPayinsQuery extends PageQuery {
@@ -17,9 +17,9 @@ export class ListPayins {
   async execute({ status, ...query }: ListPayinsQuery, actor: Actor): Promise<Page<PayinView>> {
     if (actor.role === 'admin') return { items: [] };
     const filter = { payerId: actor.payerId, status };
-    const page = await readPage(query, 'pay_', request =>
-      this.unitOfWork.run(({ payins }) => payins.findPage(filter, request)),
-    );
-    return { ...page, items: page.items.map(toPayinView) };
+    return this.unitOfWork.run(async ({ payins, refunds }) => {
+      const page = await readPage(query, 'pay_', request => payins.findPage(filter, request));
+      return { ...page, items: await payinViews(page.items, refunds) };
+    });
   }
 }

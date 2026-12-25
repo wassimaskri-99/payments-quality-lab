@@ -526,7 +526,6 @@ paths:
   /admin/payins/{id}/refunds:
     post:
       operationId: createRefund
-      x-planned-in: PQL-25
       summary: Refund a successful pay-in, fully or in part
       description: >
         Idempotent: the same Idempotency-Key with the same pay-in and amount gives the refund as it is now

@@ -7,7 +7,7 @@ diagramme, ainsi que les colonnes « Pourquoi », ne sont pas comparés.
 
 | Base | Service | Rôle DDL (migrations, sauvegardes) | Rôle d'exécution (DML) | Tables |
 |---|---|---|---|---|
-| `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `accounts`, `sessions`, `login_attempts`, `idempotency_keys`, `payins`, `payin_status_history`, `webhook_receipts`, `outbox` |
+| `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `accounts`, `sessions`, `login_attempts`, `idempotency_keys`, `payins`, `payin_status_history`, `refunds`, `webhook_receipts`, `outbox` |
 | `ledger` | ledger-worker | `ledger_migrator` | `ledger_app` | `processed_events`, `ledger_entries` |
 
 ## Diagramme (base payments)
@@ -73,6 +73,20 @@ erDiagram
     uuid request_id
     timestamptz occurred_at
   }
+  refunds {
+    text id PK
+    text payin_id FK
+    bigint amount_cents
+    char currency
+    text status
+    text failure_code
+    text provider_refund_id UK
+    text request_key UK
+    text requested_by FK
+    uuid request_id
+    timestamptz created_at
+    timestamptz updated_at
+  }
   webhook_receipts {
     text event_key PK
     text event_type
@@ -93,6 +107,8 @@ erDiagram
   accounts ||--o{ sessions : opens
   payers ||--o{ payins : pays
   payins ||--|{ payin_status_history : has
+  payins ||--o{ refunds : "gives back"
+  accounts ||--o{ refunds : asks
 ```
 
 ## Diagramme (base ledger)
@@ -128,6 +144,8 @@ erDiagram
 - `sessions.account_id` → `accounts` : vraie FK. `login_attempts` n'en a pas : les essais sont comptés aussi pour un e-mail inconnu.
 - `payins.payer_id` → `payers` et `payin_status_history.payin_id` → `payins` : vraies FK (`ON DELETE RESTRICT`), dans la
   même base.
+- `refunds.payin_id` → `payins` et `refunds.requested_by` → `accounts` : vraies FK. La somme des remboursements d'un pay-in ne
+  tient pas dans une contrainte : elle est vérifiée sous le verrou de la ligne du pay-in (`create-refund.ts`).
 - `webhook_receipts` et `outbox` n'ont pas de FK vers `payins` : Mangopay peut notifier une ressource inconnue de l'API.
 - `ledger_entries.payin_id` est un **lien logique**, sans FK : le pay-in est dans la base d'un autre service.
 - `ledger_entries.event_id` → `processed_events` : vraie FK (`ON DELETE RESTRICT`) ; les deux lignes sont écrites par la
@@ -182,6 +200,18 @@ erDiagram
 | `payin_status_history` | `to_status` | `text` | non | Nouveau statut |
 | `payin_status_history` | `request_id` | `uuid` | non | `X-Request-Id` de la requête, ou du passage de la réconciliation, à l'origine du changement |
 | `payin_status_history` | `occurred_at` | `timestamp with time zone` | non | Date du changement |
+| `refunds` | `id` | `text` | non | Id public de l'API, `ref_…` ; la clé envoyée à Mangopay en dérive |
+| `refunds` | `payin_id` | `text` | non | Le pay-in remboursé |
+| `refunds` | `amount_cents` | `bigint` | non | Centimes entiers ; ne change jamais |
+| `refunds` | `currency` | `character(3)` | non | Celle du pay-in |
+| `refunds` | `status` | `text` | non | `CREATED` = résultat inconnu : le montant reste réservé |
+| `refunds` | `failure_code` | `text` | oui | `ResultCode` de Mangopay, seulement si `FAILED` |
+| `refunds` | `provider_refund_id` | `text` | oui | Id chez Mangopay ; vide sans réponse, ou si la demande est refusée |
+| `refunds` | `request_key` | `text` | non | `Idempotency-Key` de l'admin, gardée aussi longtemps que le remboursement |
+| `refunds` | `requested_by` | `text` | non | L'admin qui l'a demandé |
+| `refunds` | `request_id` | `uuid` | non | `X-Request-Id` de sa demande |
+| `refunds` | `created_at` | `timestamp with time zone` | non | Écrit avant d'appeler Mangopay : point de départ des 23 heures |
+| `refunds` | `updated_at` | `timestamp with time zone` | non | Dernière réponse de Mangopay |
 | `webhook_receipts` | `event_key` | `text` | non | Id de l'événement : hash du type, de la ressource et de la date |
 | `webhook_receipts` | `event_type` | `text` | non | `EventType` de Mangopay |
 | `webhook_receipts` | `resource_id` | `text` | non | `RessourceId` de Mangopay |
@@ -274,6 +304,19 @@ erDiagram
 | `processed_events` | `chk_processed_events_resource_id` | `CHECK (((char_length(resource_id) >= 1) AND (char_length(resource_id) <= 128)))` | Bornes du schéma de l'événement |
 | `processed_events` | `chk_processed_events_type` | `CHECK ((type ~ '^[A-Z][A-Z0-9_]{2,63}$'::text))` | Même format que le schéma de l'événement |
 | `processed_events` | `pk_processed_events` | `PRIMARY KEY (event_id)` | **Déduplication** : un événement reçu deux fois est enregistré une fois |
+| `refunds` | `chk_refunds_amount_cents` | `CHECK (((amount_cents >= 1) AND (amount_cents <= 1000000)))` | Bornes du contrat |
+| `refunds` | `chk_refunds_currency` | `CHECK ((currency = ANY (ARRAY['EUR'::bpchar, 'USD'::bpchar, 'GBP'::bpchar])))` | Devises du contrat |
+| `refunds` | `chk_refunds_failure_code` | `CHECK (((failure_code IS NULL) OR ((status = 'FAILED'::text) AND (failure_code ~ '^[0-9]{6}$'::text))))` | Un code d'échec seulement si `FAILED` |
+| `refunds` | `chk_refunds_id` | `CHECK ((id ~ '^ref_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`RefundId`) |
+| `refunds` | `chk_refunds_provider_refund_id` | `CHECK (((provider_refund_id <> ''::text) AND ((status <> 'SUCCEEDED'::text) OR (provider_refund_id IS NOT NULL))))` | Réussi = Mangopay a donné un id |
+| `refunds` | `chk_refunds_request_key` | `CHECK ((request_key ~ '^[A-Za-z0-9_-]{16,64}$'::text))` | Même format que le contrat |
+| `refunds` | `chk_refunds_status` | `CHECK ((status = ANY (ARRAY['CREATED'::text, 'SUCCEEDED'::text, 'FAILED'::text])))` | Les trois statuts du contrat |
+| `refunds` | `chk_refunds_updated_at` | `CHECK ((updated_at >= created_at))` | Pas de changement avant la création |
+| `refunds` | `fk_refunds_payin_id` | `FOREIGN KEY (payin_id) REFERENCES app.payins(id) ON DELETE RESTRICT` | Pas de remboursement sans pay-in |
+| `refunds` | `fk_refunds_requested_by` | `FOREIGN KEY (requested_by) REFERENCES app.accounts(id) ON DELETE RESTRICT` | On sait toujours qui l'a demandé |
+| `refunds` | `pk_refunds` | `PRIMARY KEY (id)` | Mise à jour par id |
+| `refunds` | `uq_refunds_provider_refund_id` | `UNIQUE (provider_refund_id)` | Un remboursement de Mangopay n'est compté qu'une fois |
+| `refunds` | `uq_refunds_request_key` | `UNIQUE (request_key)` | Une demande rejouée ne fait jamais un second remboursement |
 | `sessions` | `chk_sessions_expires_at` | `CHECK ((expires_at > created_at))` | Une session a toujours une fin |
 | `sessions` | `chk_sessions_token_hash` | `CHECK ((token_hash ~ '^[a-f0-9]{64}$'::text))` | Jamais le jeton en clair |
 | `sessions` | `fk_sessions_account_id` | `FOREIGN KEY (account_id) REFERENCES app.accounts(id) ON DELETE RESTRICT` | Pas de session sans compte |
@@ -297,6 +340,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | `payins` | `ix_payins_created_at` | `btree (created_at, id)` | `GET /admin/payins` : les pay-ins les plus récents, page par page |
 | `payins` | `ix_payins_payer_id_created_at` | `btree (payer_id, created_at, id)` | `GET /payins`, `GET /admin/payins?payerId=…` : ceux d'un payeur, page par page |
 | `payins` | `ix_payins_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les pay-ins encore sans résultat, du plus ancien au plus récent ([ADR 0013](../adr/0013-payin-reconciliation.md)) |
+| `refunds` | `ix_refunds_payin_id` | `btree (payin_id, created_at, id)` | Ce qui reste d'un pay-in, son détail, son montant remboursé, le filtre `refundStatus` |
 | `webhook_receipts` | `ix_webhook_receipts_resource_id` | `btree (resource_id)` | À chaque pay-in créé : son résultat a-t-il été notifié avant son écriture ? |
 | `outbox` | `ix_outbox_pending` | `btree (aggregate_id, created_at, id) WHERE (published_at IS NULL)` | Relais : le plus ancien événement en attente de chaque ressource ; ne contient que les lignes en attente |
 | `processed_events` | `ix_processed_events_processed_at` | `btree (processed_at)` | `GET /entries` : les derniers événements |
@@ -313,6 +357,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | `idempotency_keys` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Réserver, terminer, libérer, purger |
 | `payins` | `SELECT`, `INSERT`, `UPDATE` | Créer, changer de statut ; jamais supprimer |
 | `payin_status_history` | `SELECT`, `INSERT` | **Ajout seul** : `UPDATE` et `DELETE` refusés par la base |
+| `refunds` | `SELECT`, `INSERT` | Trace d'audit : jamais supprimé. Et `UPDATE` sur `status`, `failure_code`, `provider_refund_id` et `updated_at` seulement, vérifié par `refunds.spec.ts` |
 | `webhook_receipts` | `SELECT`, `INSERT`, `DELETE` | Reconnaître un doublon, purger |
 | `outbox` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Écrire, marquer publié, purger |
 | `processed_events` | `SELECT`, `INSERT` | **Ajout seul** (rôle `ledger_app`) |
