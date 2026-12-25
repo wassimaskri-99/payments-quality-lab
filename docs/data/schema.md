@@ -285,14 +285,17 @@ erDiagram
 
 ## Index
 
-Les clés primaires et les contraintes UNIQUE ont déjà leur index. Pas d'index sur `payins.payer_id` ni sur les dates
-de purge de `webhook_receipts`, `outbox`, `sessions` et `login_attempts` : aucune requête de l'API ne filtre sur `payer_id`, et la purge (une fois
+Les clés primaires et les contraintes UNIQUE ont déjà leur index. Pas d'index sur les dates
+de purge de `webhook_receipts`, `outbox`, `sessions` et `login_attempts` : la purge (une fois
 par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 
 | Table | Nom | Définition | Requête servie ou règle |
 |---|---|---|---|
 | `idempotency_keys` | `ix_idempotency_keys_expires_at` | `btree (expires_at)` | Purge : `DELETE … WHERE expires_at <= $1` |
 | `ledger_entries` | `uq_ledger_entries_payin_credit` | `UNIQUE btree (payin_id) WHERE (direction = 'credit'::text)` | **Crédit unique** : un pay-in est crédité une seule fois, même si deux événements différents annoncent son succès |
+| `payers` | `ix_payers_created_at` | `btree (created_at, id)` | `GET /admin/payers` : les payeurs les plus récents, page par page |
+| `payins` | `ix_payins_created_at` | `btree (created_at, id)` | `GET /admin/payins` : les pay-ins les plus récents, page par page |
+| `payins` | `ix_payins_payer_id_created_at` | `btree (payer_id, created_at, id)` | `GET /payins`, `GET /admin/payins?payerId=…` : ceux d'un payeur, page par page |
 | `payins` | `ix_payins_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les pay-ins encore sans résultat, du plus ancien au plus récent ([ADR 0013](../adr/0013-payin-reconciliation.md)) |
 | `webhook_receipts` | `ix_webhook_receipts_resource_id` | `btree (resource_id)` | À chaque pay-in créé : son résultat a-t-il été notifié avant son écriture ? |
 | `outbox` | `ix_outbox_pending` | `btree (aggregate_id, created_at, id) WHERE (published_at IS NULL)` | Relais : le plus ancien événement en attente de chaque ressource ; ne contient que les lignes en attente |
