@@ -7,16 +7,10 @@ import { PaymentsClient, type PaymentsApiError } from '@checkout-client/client';
 // The cookie is not written here: a browser sends it, no script can. The provider adds it from the state "… is signed in".
 const { eachLike, email, integer, iso8601DateTimeWithMillis, regex, string } = MatchersV3;
 
-/**
- * payments-api does not serve these operations yet: verified now, they would all fail. Their contract waits in its own
- * folder. Once PQL-21 to 28 are merged, replace it by 'pacts': the provider test then verifies them.
- */
-const DIR = 'pacts/planned';
-
 const pact = new PactV3({
   consumer: 'checkout-client',
   provider: 'payments-api',
-  dir: path.resolve(DIR),
+  dir: path.resolve('pacts'),
   logLevel: 'warn',
 });
 
@@ -27,10 +21,16 @@ const ACCOUNT = 'an account ada@example.com exists';
 const PAYER = 'a payer usr_0123456789ab exists';
 const PAID = 'usr_0123456789ab has a successful pay-in pay_0123456789ab of 25.00 EUR';
 
-const KEY = '7a2d3b65-1e8f-4d2c-8c9f-2a3b4c5d6e7f';
+const KEYS = {
+  signUp: '7a2d3b65-1e8f-4d2c-8c9f-2a3b4c5d6e7f',
+  emailTaken: '8b3e4c76-2f90-4e3d-9da0-3b4c5d6e7f80',
+  refund: '9c4f5d87-30a1-4f4e-aeb1-4c5d6e7f8091',
+  refundTooMuch: 'ad506e98-41b2-405f-bfc2-5d6e7f8091a2',
+};
 const credentials = { email: 'ada@example.com', password: 'a sentence is easier' };
 const jsonBody = { 'Content-Type': 'application/json' };
-const withKey = { ...jsonBody, 'Idempotency-Key': regex('^[A-Za-z0-9_-]{16,64}$', KEY) };
+/** The provider keeps the keys: a request that is not the same needs its own. */
+const withKey = (key: string) => ({ ...jsonBody, 'Idempotency-Key': regex('^[A-Za-z0-9_-]{16,64}$', key) });
 const date = iso8601DateTimeWithMillis('2026-12-17T15:00:00.000Z');
 const error = (code: string) => ({ code, message: string('explanation for humans') });
 const currency = regex('^(EUR|USD|GBP)$', 'EUR');
@@ -63,14 +63,22 @@ test.describe.configure({ mode: 'serial' });
 
 test.describe('checkout-client -> payments-api, accounts and session (Pact consumer)', () => {
   test('signs up', async () => {
-    const account = { firstName: 'Ada', lastName: 'Lovelace', ...credentials };
+    // not Ada: other interactions need her account to exist already
+    const account = {
+      firstName: 'Grace',
+      lastName: 'Hopper',
+      email: 'grace@example.com',
+      password: credentials.password,
+    };
     pact
       .given('Mangopay is available')
       .uponReceiving('a request to create an account')
-      .withRequest({ method: 'POST', path: '/accounts', headers: withKey, body: account })
+      .withRequest({ method: 'POST', path: '/accounts', headers: withKey(KEYS.signUp), body: account })
       .willRespondWith({ status: 201, body: user });
     await pact.executeTest(async server => {
-      expect(await new PaymentsClient(server.url).createAccount(account, KEY)).toMatchObject({ firstName: 'Ada' });
+      expect(await new PaymentsClient(server.url).createAccount(account, KEYS.signUp)).toMatchObject({
+        lastName: 'Lovelace',
+      });
     });
   });
 
@@ -79,10 +87,10 @@ test.describe('checkout-client -> payments-api, accounts and session (Pact consu
     pact
       .given(ACCOUNT)
       .uponReceiving('a request to create an account with an e-mail already used')
-      .withRequest({ method: 'POST', path: '/accounts', headers: withKey, body: account })
+      .withRequest({ method: 'POST', path: '/accounts', headers: withKey(KEYS.emailTaken), body: account })
       .willRespondWith({ status: 409, body: error('EMAIL_ALREADY_USED') });
     await pact.executeTest(async server => {
-      const cause = await failed(new PaymentsClient(server.url).createAccount(account, KEY));
+      const cause = await failed(new PaymentsClient(server.url).createAccount(account, KEYS.emailTaken));
       expect(cause).toMatchObject({ status: 409, code: 'EMAIL_ALREADY_USED' });
     });
   });
@@ -216,7 +224,7 @@ test.describe('checkout-client -> payments-api, lists, refunds and dashboard (Pa
       .withRequest({
         method: 'POST',
         path: '/admin/payins/pay_0123456789ab/refunds',
-        headers: withKey,
+        headers: withKey(KEYS.refund),
         body: { amount },
       })
       .willRespondWith({
@@ -235,7 +243,7 @@ test.describe('checkout-client -> payments-api, lists, refunds and dashboard (Pa
         },
       });
     await pact.executeTest(async server => {
-      const refund = await new PaymentsClient(server.url).createRefund('pay_0123456789ab', amount, KEY);
+      const refund = await new PaymentsClient(server.url).createRefund('pay_0123456789ab', amount, KEYS.refund);
       expect(refund.amount).toEqual(amount);
     });
   });
@@ -249,12 +257,14 @@ test.describe('checkout-client -> payments-api, lists, refunds and dashboard (Pa
       .withRequest({
         method: 'POST',
         path: '/admin/payins/pay_0123456789ab/refunds',
-        headers: withKey,
+        headers: withKey(KEYS.refundTooMuch),
         body: { amount },
       })
       .willRespondWith({ status: 422, body: error('REFUND_EXCEEDS_PAYIN') });
     await pact.executeTest(async server => {
-      const cause = await failed(new PaymentsClient(server.url).createRefund('pay_0123456789ab', amount, KEY));
+      const cause = await failed(
+        new PaymentsClient(server.url).createRefund('pay_0123456789ab', amount, KEYS.refundTooMuch),
+      );
       expect(cause).toMatchObject({ status: 422, code: 'REFUND_EXCEEDS_PAYIN' });
     });
   });
