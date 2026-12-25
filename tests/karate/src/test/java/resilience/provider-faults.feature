@@ -48,6 +48,47 @@ Feature: Resilience — Mangopay down, slow, refusing or rate limiting (faults i
     * match res.responseStatus == 201
     * match callsToMangopay().calls == '#[2]'
 
+  Scenario: Mangopay 429 with Retry-After — the wait it asks for is respected
+    * call read('classpath:common/wiremock.feature@failThenRecover') { n: 1, status: 429, retryAfter: '1' }
+    * def started = java.lang.System.currentTimeMillis()
+    * def res = createPayer()
+    * def elapsed = java.lang.System.currentTimeMillis() - started
+    * match res.responseStatus == 201
+    * match callsToMangopay().calls == '#[2]'
+    * assert elapsed >= 990
+
+  Scenario: Mangopay 401 (token expired) — a new token and one replay with the same key, the client sees a normal 201
+    * call read('classpath:common/wiremock.feature@failThenRecover') { n: 1, status: 401 }
+    * def res = createPayer()
+    * match res.responseStatus == 201
+    * def mangopay = callsToMangopay()
+    * match mangopay.calls == '#[2]'
+    * match mangopay.keys == '#[1]'
+
+  Scenario: Mangopay 401 again with a new token — 502 PROVIDER_REJECTED after 2 calls
+    * call read('classpath:common/wiremock.feature@always') { status: 401 }
+    * def res = createPayer()
+    * match res.responseStatus == 502
+    * match res.response.code == 'PROVIDER_REJECTED'
+    * match data.headerOf(res, 'Provider-Attempts') == '2'
+    * match callsToMangopay().calls == '#[2]'
+
+  Scenario Outline: Mangopay 200 with <label> — 502 PROVIDER_UNAVAILABLE, never 500, and the same key works later
+    * def key = data.key()
+    * def payer = data.payer()
+    * call read('classpath:common/wiremock.feature@alwaysAnswers') { text: '<text>' }
+    * def res = createPayer(key, payer)
+    * match res.responseStatus == 502
+    * match res.response == contract.schema('Error')
+    * match res.response.code == 'PROVIDER_UNAVAILABLE'
+    * call read('classpath:common/wiremock.feature@reset')
+    * match createPayer(key, payer).responseStatus == 201
+
+    Examples:
+      | label        | text    |
+      | invalid JSON | {"Id":" |
+      | no Id        | {}      |
+
   Scenario: Mangopay slower than the timeout — 504 PROVIDER_TIMEOUT after every attempt, never hanging
     * call read('classpath:common/wiremock.feature@slow') { ms: '#(providerTimeoutMs * 2)' }
     * def started = java.lang.System.currentTimeMillis()
