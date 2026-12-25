@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Restore drill: proves that a backup is usable, with the real scripts and two throw-away containers.
-#   1. source database: init script, migrations, payers created through the API
-#   2. backup (pg_dump + SHA-256)
+#   1. source databases: init script, migrations, payers and a webhook through the API, one ledger entry
+#   2. backup of both (pg_dump + SHA-256)
 #   3. a damaged file is refused
-#   4. restore into a new container; a second restore is refused without --force, accepted with it
+#   4. restore both into a new container; a second restore is refused without --force, accepted with it
 #   5. same row count per table, same constraints, indexes and rights
 #   6. the API started on the restored database is ready, finds the payers and passes the smoke tests
 # Needs Docker and `npm ci`. Touches neither your .env, nor ./backups, nor the compose volumes.
@@ -55,7 +55,7 @@ start_api() {
   wait_for "payments-api" curl -fsS "$api/ready"
 }
 
-query() { docker exec "$PG_CONTAINER" psql -X -At -v ON_ERROR_STOP=1 -U postgres -d payments -c "$1"; }
+query() { docker exec "$PG_CONTAINER" psql -X -At -v ON_ERROR_STOP=1 -U postgres -d "${database:-payments}" -c "$1"; }
 row_counts() {
   for table in $(query "SELECT tablename FROM pg_tables WHERE schemaname = 'app' ORDER BY 1"); do
     echo "$table $(query "SELECT count(*) FROM app.$table")"
@@ -75,20 +75,33 @@ pids+=("$!")
 start_database
 wait_for "Mangopay mock" nc -z 127.0.0.1 "$mock_port"
 scripts/db/migrate.sh payments up
+scripts/db/migrate.sh ledger up
 start_api
 for i in $(seq 1 "$PAYERS"); do
   curl -fsS -X POST "$api/users" -H 'Content-Type: application/json' -H "Idempotency-Key: restore-drill-key-$i" \
     -d "{\"firstName\":\"Drill\",\"lastName\":\"Number $i\",\"email\":\"drill$i@example.com\"}" >"$work/payer-$i.json"
 done
+curl -fsS "$api/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=drill&Date=1765980000" >/dev/null
 kill "$api_pid" && wait "$api_pid" || fail "the API did not stop cleanly"
+event=evt_$(openssl rand -hex 12)
+database=ledger query "INSERT INTO app.processed_events (event_id, type, resource_id, occurred_at, partition, \"offset\")
+                       VALUES ('$event', 'PAYIN_NORMAL_SUCCEEDED', 'drill', now(), 0, 0)"
+database=ledger query "INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, direction)
+                       VALUES ('$event', 'pay_0123456789ab', 2500, 'EUR', 'credit')"
 counts=$(row_counts)
+ledger_counts=$(database=ledger row_counts)
 structure >"$work/structure-source"
+database=ledger structure >"$work/structure-ledger"
 echo "$counts"
+echo "$ledger_counts"
+grep -qx "webhook_receipts 1" <<<"$counts" || fail "expected 1 webhook receipt in the source"
+grep -qx "ledger_entries 1" <<<"$ledger_counts" || fail "expected 1 ledger entry in the source"
 grep -qx "payers $PAYERS" <<<"$counts" || fail "expected $PAYERS payers in the source"
 
 echo "--- 2. backup"
 dump=$(scripts/db/backup.sh payments | sed -n 's/^backup //p')
-[ -s "$dump" ] || fail "no backup file"
+ledger_dump=$(scripts/db/backup.sh ledger | sed -n 's/^backup //p')
+[ -s "$dump" ] && [ -s "$ledger_dump" ] || fail "no backup file"
 
 # one database fails: the other is saved, the command fails and the healthcheck of db-backup sees it
 partial=$work/partial
@@ -112,6 +125,7 @@ echo "--- 4. restore into a new container"
 start_database
 started=$SECONDS
 scripts/db/restore.sh payments "$dump"
+scripts/db/restore.sh ledger "$ledger_dump"
 if scripts/db/restore.sh payments "$dump" 2>"$work/refusal"; then fail "a non-empty database was overwritten"; fi
 grep "is not empty" "$work/refusal" || fail "refused for another reason: $(cat "$work/refusal")"
 query "INSERT INTO app.payers VALUES ('usr_afterbackup1', 'user_m_after', 'After', 'Backup', 'after@example.com', now())"
@@ -120,7 +134,9 @@ scripts/db/restore.sh payments "$dump" --force
 echo "--- 5. same content"
 diff <(echo "$counts") <(row_counts) || fail "row counts differ"
 structure | diff "$work/structure-source" - || fail "constraints, indexes or rights differ"
-echo "same rows, $(grep -c . "$work/structure-source") constraints, indexes and rights"
+diff <(echo "$ledger_counts") <(database=ledger row_counts) || fail "row counts of the ledger differ"
+database=ledger structure | diff "$work/structure-ledger" - || fail "structure of the ledger differs"
+echo "same rows, $(cat "$work"/structure-* | grep -c .) constraints, indexes and rights"
 
 echo "--- 6. API on the restored database"
 start_api

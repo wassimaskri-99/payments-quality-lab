@@ -5,6 +5,12 @@ export interface MangopayTokenDto {
   readonly expires_in: number;
 }
 
+/** GET /responses/{IdempotencyKey}: the answer to the first request that carried this key. */
+export interface MangopayApiResponseDto {
+  readonly StatusCode: string;
+  readonly Resource: unknown;
+}
+
 export interface MangopayCreateNaturalUserDto {
   readonly FirstName: string;
   readonly LastName: string;

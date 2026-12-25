@@ -56,6 +56,12 @@ test.describe('domain (unit)', () => {
     });
   }
 
+  test('a notification whose resource id cannot be stored is refused', () => {
+    const build = () => paymentEventFrom({ ...notification, resourceId: 'payin\0' }, new Date());
+    expect(ruleOf(build)).toBe('resource-id');
+    expect(build).toThrow('Resource id has a character that is not allowed');
+  });
+
   test('eventId is stable for the same notification and changes with the date', () => {
     expect(eventIdOf(notification)).toBe(eventIdOf({ ...notification }));
     expect(eventIdOf(notification)).not.toBe(eventIdOf({ ...notification, unixDate: 1765980001 }));

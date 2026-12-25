@@ -1,6 +1,8 @@
 import type { RequestContext } from '../../application/dto/request-context.js';
+import { ProviderFailure } from '../../application/ports/payment-provider.js';
 import type { Clock } from '../../application/ports/system.js';
 import type { MangopayTokenDto } from './mangopay.dto.js';
+import { fromApiResponseDto } from './mangopay.mapper.js';
 import { callWithRetry, type RetryPolicy } from './resilient-http.js';
 
 export interface MangopayConfig extends RetryPolicy {
@@ -9,21 +11,23 @@ export interface MangopayConfig extends RetryPolicy {
   readonly apiKey: string;
 }
 
-/** One call to the Mangopay API, relative to /v2.01/{ClientId} (e.g. path "/users/natural"). */
+/** One call to the Mangopay API, relative to /v2.01/{ClientId} (e.g. path "/sca/users/natural"). */
 export interface MangopayRequest {
   readonly method: 'GET' | 'POST';
   readonly path: string;
   readonly body?: unknown;
-  /** Sent as Idempotency-Key: the same on every retry, so Mangopay deduplicates too. */
+  /** Sent as Idempotency-Key: the same on every retry (idempotency-key.ts). A 409 gives the original answer. */
   readonly idempotencyKey?: string;
   readonly ctx: RequestContext;
 }
 
 const TOKEN_REFRESH_MARGIN_MS = 30_000;
+const CONFLICT = 409;
 
 /**
  * Everything every Mangopay adapter needs, in one place: OAuth2 client-credentials token (cached until shortly
- * before it expires), timeout + retries (resilient-http.ts) and the X-Request-Id correlation header.
+ * before it expires), timeout + retries (resilient-http.ts), the X-Request-Id correlation header, and the original
+ * answer of a request Mangopay has already processed (409).
  * Throws only ProviderFailure. Returns the parsed JSON body, unchecked: each adapter maps it with its own mapper.
  */
 export class MangopayClient {
@@ -35,6 +39,26 @@ export class MangopayClient {
   ) {}
 
   async send(req: MangopayRequest): Promise<unknown> {
+    try {
+      return await this.call(req);
+    } catch (error) {
+      const processed = error instanceof ProviderFailure && error.status === CONFLICT;
+      if (!processed || req.idempotencyKey === undefined) throw error;
+      return this.originalAnswer(req.idempotencyKey, req.ctx, error.attempts);
+    }
+  }
+
+  /** Mangopay never replays: it answers 409 to a key seen in the last 24 hours, and keeps the first answer apart. */
+  private async originalAnswer(key: string, ctx: RequestContext, attempts: number): Promise<unknown> {
+    const answer = await this.call({ method: 'GET', path: `/responses/${key}`, ctx }).catch((error: unknown) => {
+      if (error instanceof ProviderFailure && error.kind !== 'REJECTED') throw error;
+      // known enough for a 409, but not readable: the first request may still be running
+      throw new ProviderFailure('UNAVAILABLE', 'Provider has no answer yet for this request', attempts);
+    });
+    return fromApiResponseDto(answer, attempts);
+  }
+
+  private async call(req: MangopayRequest): Promise<unknown> {
     const token = await this.bearer(req.ctx);
     const url = `${this.cfg.baseUrl}/v2.01/${encodeURIComponent(this.cfg.clientId)}${req.path}`;
     const body = req.body === undefined ? {} : { body: JSON.stringify(req.body) };

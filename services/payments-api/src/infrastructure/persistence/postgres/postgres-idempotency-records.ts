@@ -1,6 +1,7 @@
 import type { IdempotencyRecord, IdempotencyRecords, Reservation } from '../../idempotency/idempotency-records.js';
 import { type IdempotencyKeyRow, toIdempotencyRecord } from './idempotency-key.row.js';
-import type { PostgresDatabase } from './postgres-database.js';
+import { purgeByBatches } from './purge.js';
+import type { SqlSession } from './sql-session.js';
 
 // One statement, so two concurrent calls can never both get the key: PostgreSQL locks the row for the second
 // one, which then sees the reservation of the first. An existing row is only replaced when it has expired, or
@@ -23,15 +24,13 @@ const COMPLETE = `
   SET status = 'completed', response_status = $3, response_body = $4, locked_until = NULL
   WHERE ${HELD}`;
 const RELEASE = `DELETE FROM app.idempotency_keys WHERE ${HELD}`;
-// by batches: after a long stop, one big DELETE could hit the statement timeout at every attempt
-const PURGE_BATCH = 1000;
 const PURGE = `
   DELETE FROM app.idempotency_keys WHERE key IN
-    (SELECT key FROM app.idempotency_keys WHERE expires_at <= $1 LIMIT ${PURGE_BATCH}) AND expires_at <= $1`;
+    (SELECT key FROM app.idempotency_keys WHERE expires_at <= $1 LIMIT $2) AND expires_at <= $1`;
 
 export class PostgresIdempotencyRecords implements IdempotencyRecords {
   constructor(
-    private readonly db: PostgresDatabase,
+    private readonly db: SqlSession,
     /** HTTP status of the stored response, kept for support and audits. */
     private readonly responseStatus: number,
   ) {}
@@ -54,11 +53,7 @@ export class PostgresIdempotencyRecords implements IdempotencyRecords {
     await this.db.execute(RELEASE, [r.key, r.lockedUntil]);
   }
 
-  async purgeExpired(now: Date): Promise<number> {
-    let total = 0;
-    for (let deleted = PURGE_BATCH; deleted === PURGE_BATCH; total += deleted) {
-      deleted = await this.db.execute(PURGE, [now]);
-    }
-    return total;
+  purgeExpired(now: Date): Promise<number> {
+    return purgeByBatches(this.db, PURGE, now);
   }
 }

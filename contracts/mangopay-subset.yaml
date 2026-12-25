@@ -10,7 +10,8 @@ info:
 x-webhooks:
   description: >
     Mangopay notifies with GET {hook URL}?EventType=...&RessourceId=...&Date=... (unix seconds) and retries until it
-    gets a 200 within 2 s. The notification carries no status and no amount: the receiver must read the resource
+    gets a 200 within 2 s: every 10 minutes for one hour, then every 8 hours for 3 days. After 100 failures in a row for
+    one event type, the hook is INVALID and nothing is sent any more (docs.mangopay.com/webhooks). The notification carries no status and no amount: the receiver must read the resource
     again (GET /v2.01/{ClientId}/payins/{PayInId}). Served by payments-api at /hooks/mangopay.
   eventTypes: [PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED]
   example: /hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId=payin_m_01JMOCK0000000000000000001&Date=1765980000
@@ -45,7 +46,8 @@ paths:
                 access_token: mock-token
                 token_type: Bearer
                 expires_in: 3600
-  /v2.01/{ClientId}/users/natural:
+  # /users/natural was stopped on 2025-12-15: a PAYER is created here too, without any SCA step
+  /v2.01/{ClientId}/sca/users/natural:
     post:
       operationId: createNaturalUser
       parameters:
@@ -56,7 +58,8 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          schema: { type: string, minLength: 16, maxLength: 64 }
+          description: A key seen in the last 24 hours gets 409, whatever the first answer was
+          schema: { type: string, pattern: '^[A-Za-z0-9-]{16,36}$' }
         - name: X-Request-Id
           in: header
           required: false
@@ -69,12 +72,12 @@ paths:
               type: object
               required: [FirstName, LastName, Email, UserCategory, TermsAndConditionsAccepted]
               properties:
-                FirstName: { type: string }
-                LastName: { type: string }
+                FirstName: { type: string, minLength: 1, maxLength: 100 }
+                LastName: { type: string, minLength: 1, maxLength: 100 }
                 Email: { type: string, format: email }
                 UserCategory: { type: string, enum: [PAYER, OWNER] }
                 TermsAndConditionsAccepted: { type: boolean }
-                Tag: { type: string }
+                Tag: { type: string, maxLength: 255 }
       responses:
         '200':
           description: Natural user created
@@ -84,13 +87,19 @@ paths:
                 $ref: '#/components/schemas/NaturalUser'
               example:
                 Id: user_m_01JMOCK0000000000000000001
-                FirstName: Wassim
-                LastName: Askri
-                Email: wassim@example.com
+                FirstName: Alex
+                LastName: Smith
+                Email: alex.smith@example.com
                 PersonType: NATURAL
                 UserCategory: PAYER
+                KYCLevel: LIGHT
+                Birthday: null
+                Nationality: null
+                CountryOfResidence: null
                 CreationDate: 1765900800
                 Tag: payments-quality-lab
+        '409':
+          description: Idempotency-Key already used in the last 24 hours. The original answer is at /responses/{IdempotencyKey}
   /v2.01/{ClientId}/payins/card/web:
     post:
       operationId: createCardWebPayIn
@@ -102,7 +111,8 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          schema: { type: string, minLength: 16, maxLength: 64 }
+          description: A key seen in the last 24 hours gets 409, whatever the first answer was
+          schema: { type: string, pattern: '^[A-Za-z0-9-]{16,36}$' }
         - name: X-Request-Id
           in: header
           required: false
@@ -154,7 +164,7 @@ paths:
         '200':
           description: >
             The pay-in as Mangopay knows it. Prism serves the `created` example by default;
-            send `Prefer: example=succeeded` or `example=failed` to get another one.
+            send `Prefer: example=succeeded`, `failed`, `declined`, `expired` or `secure_mode_failed` to get another one.
           content:
             application/json:
               schema:
@@ -210,8 +220,96 @@ paths:
                     Type: PAYIN
                     Nature: REGULAR
                     CreationDate: 1765980000
+                declined:
+                  value:
+                    Id: payin_m_01JMOCK0000000000000000001
+                    Status: FAILED
+                    ResultCode: '101101'
+                    ResultMessage: Transaction refused by the bank (Do not honor)
+                    AuthorId: user_m_01JMOCK0000000000000000001
+                    CreditedWalletId: wallet_m_platform
+                    DebitedFunds: { Currency: EUR, Amount: 2500 }
+                    Fees: { Currency: EUR, Amount: 0 }
+                    ReturnURL: http://localhost:5173/payins/return
+                    RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                    ExecutionType: WEB
+                    PaymentType: CARD
+                    Type: PAYIN
+                    Nature: REGULAR
+                    CreationDate: 1765980000
+                expired:
+                  value:
+                    Id: payin_m_01JMOCK0000000000000000001
+                    Status: FAILED
+                    ResultCode: '101109'
+                    ResultMessage: The payment session of 15 minutes is over
+                    AuthorId: user_m_01JMOCK0000000000000000001
+                    CreditedWalletId: wallet_m_platform
+                    DebitedFunds: { Currency: EUR, Amount: 2500 }
+                    Fees: { Currency: EUR, Amount: 0 }
+                    ReturnURL: http://localhost:5173/payins/return
+                    RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                    ExecutionType: WEB
+                    PaymentType: CARD
+                    Type: PAYIN
+                    Nature: REGULAR
+                    CreationDate: 1765980000
+                secure_mode_failed:
+                  value:
+                    Id: payin_m_01JMOCK0000000000000000001
+                    Status: FAILED
+                    ResultCode: '101301'
+                    ResultMessage: 3DSecure authentication failed
+                    AuthorId: user_m_01JMOCK0000000000000000001
+                    CreditedWalletId: wallet_m_platform
+                    DebitedFunds: { Currency: EUR, Amount: 2500 }
+                    Fees: { Currency: EUR, Amount: 0 }
+                    ReturnURL: http://localhost:5173/payins/return
+                    RedirectURL: http://127.0.0.1:4010/secure-mode/payin_m_01JMOCK0000000000000000001
+                    ExecutionType: WEB
+                    PaymentType: CARD
+                    Type: PAYIN
+                    Nature: REGULAR
+                    CreationDate: 1765980000
+  /v2.01/{ClientId}/responses/{IdempotencyKey}:
+    get:
+      operationId: viewApiResponse
+      summary: The answer Mangopay gave to the first request that carried this Idempotency-Key (last 24 hours)
+      parameters:
+        - name: ClientId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: IdempotencyKey
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9-]{16,36}$' }
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: The original answer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+              example:
+                StatusCode: '200'
+                ContentType: application/json
+                Resource: { Id: user_m_01JMOCK0000000000000000001 }
+        '400':
+          description: Key not seen in the last 24 hours
 components:
   schemas:
+    ApiResponse:
+      type: object
+      required: [StatusCode, Resource]
+      properties:
+        StatusCode: { type: string, pattern: '^[1-5][0-9]{2}$', description: HTTP status of the original request }
+        ContentType: { type: string }
+        Resource: { type: object, description: Body of the original answer }
     Money:
       type: object
       required: [Currency, Amount]
@@ -226,11 +324,11 @@ components:
         CreditedWalletId: { type: string }
         DebitedFunds: { $ref: '#/components/schemas/Money' }
         Fees: { $ref: '#/components/schemas/Money' }
-        ReturnURL: { type: string, format: uri }
+        ReturnURL: { type: string, format: uri, maxLength: 220 }
         CardType: { type: string, enum: [CB_VISA_MASTERCARD] }
-        Culture: { type: string, enum: [EN, FR] }
+        Culture: { type: string, enum: [CS, DA, DE, EL, EN, ES, FI, FR, HU, IT, NL, 'NO', PL, PT, SK, SV] }
         SecureMode: { type: string, enum: [DEFAULT, FORCE, NO_CHOICE] }
-        Tag: { type: string }
+        Tag: { type: string, maxLength: 255 }
     CardWebPayIn:
       type: object
       required: [Id, Status, AuthorId, CreditedWalletId, DebitedFunds, Fees, ReturnURL, RedirectURL, ExecutionType, PaymentType, Type, Nature, CreationDate]
@@ -263,5 +361,10 @@ components:
         Email: { type: string }
         PersonType: { type: string, enum: [NATURAL] }
         UserCategory: { type: string, enum: [PAYER, OWNER] }
+        KYCLevel: { type: string, enum: [LIGHT, REGULAR] }
+        # null for a PAYER: only an OWNER gives them
+        Birthday: { type: integer, nullable: true }
+        Nationality: { type: string, nullable: true }
+        CountryOfResidence: { type: string, nullable: true }
         CreationDate: { type: integer }
         Tag: { type: string }

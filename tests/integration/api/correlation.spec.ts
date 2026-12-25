@@ -61,18 +61,19 @@ test.describe('GET /ready', () => {
     await request.put('/__test/event-bus', { data: { down: false } });
   });
 
-  test('answers 200 with the Ready schema when the event bus is reachable', async ({ request }) => {
+  test('answers 200 with the Ready schema when everything is reachable', async ({ request }) => {
     const res = await request.get('/ready');
     expect(res.status()).toBe(200);
     expect(validateAgainst('Ready', await res.json())).toEqual([]);
   });
 
-  test('answers 503 NOT_READY when the event bus is down', async ({ request }) => {
+  const durable = process.env.PERSISTENCE === 'postgres'; // then the outbox keeps the events
+  test(`event bus down: ${durable ? '200, the outbox keeps the events' : '503 NOT_READY'}`, async ({ request }) => {
     await request.put('/__test/event-bus', { data: { down: true } });
     const res = await request.get('/ready');
-    expect(res.status()).toBe(503);
     const body = await res.json();
-    expect(validateAgainst('Error', body)).toEqual([]);
-    expect(body.code).toBe('NOT_READY');
+    expect(res.status()).toBe(durable ? 200 : 503);
+    expect(validateAgainst(durable ? 'Ready' : 'Error', body)).toEqual([]);
+    expect(body).toMatchObject(durable ? { status: 'ready' } : { code: 'NOT_READY' });
   });
 });

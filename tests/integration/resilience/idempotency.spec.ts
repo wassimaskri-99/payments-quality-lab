@@ -58,11 +58,12 @@ test.describe('Idempotency — a payer is never created twice', () => {
     expect(await userCalls()).toHaveLength(1);
   });
 
-  test('the key is forwarded to Mangopay so its side is idempotent too', async ({ request }) => {
-    const key = newKey();
-    await request.post('/users', { headers: { 'Idempotency-Key': key }, data: body });
+  test('two clients never share a key at Mangopay, even with the same body', async ({ request }) => {
+    for (const key of [newKey(), newKey()]) {
+      await request.post('/users', { headers: { 'Idempotency-Key': key }, data: body });
+    }
     const calls = await userCalls();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.headers['Idempotency-Key']).toBe(key);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.headers['Idempotency-Key']).not.toBe(calls[1]?.headers['Idempotency-Key']);
   });
 });
