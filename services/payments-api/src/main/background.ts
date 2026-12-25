@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
+import { loggableId } from '../infrastructure/logging/request-line.js';
 import { startRelayLoop } from '../infrastructure/messaging/relay-loop.js';
 import { failureReason } from '../infrastructure/messaging/failure-reason.js';
 import { type RunningLoop, startPassLoop } from '../infrastructure/pass-loop.js';
@@ -88,7 +89,9 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
       relay: () => relayOutbox.execute(),
       intervalMs: cfg.outbox.pollIntervalMs,
       maxPauseMs: MAX_RELAY_PAUSE_MS,
-      onFailure: failure => log.warn(failure, 'outbox not published, next try soon'),
+      // the id comes from a caller of the webhook: not written when it does not look like one
+      onFailure: ({ resourceId, ...failure }) =>
+        log.warn({ ...failure, resourceId: loggableId(resourceId) }, 'outbox not published, next try soon'),
     });
   return {
     beginStop: stopReconciliations,

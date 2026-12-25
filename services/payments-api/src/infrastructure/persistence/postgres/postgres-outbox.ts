@@ -8,7 +8,7 @@ import type {
 } from '../../../application/ports/outbox.js';
 import type { PaymentEvent } from '../../../domain/payment-event/payment-event.js';
 import { failureReason } from '../../messaging/failure-reason.js';
-import { type OutboxRow, toOutboxValues, toPendingEvent } from './outbox.row.js';
+import { type OutboxRow, toOutboxValues, toPendingEvent, toRelayFailure } from './outbox.row.js';
 import type { PostgresDatabase } from './postgres-database.js';
 import { purgeByBatches } from './purge.js';
 import type { SqlSession } from './sql-session.js';
@@ -22,7 +22,7 @@ const ADD = 'INSERT INTO app.outbox (aggregate_id, event_type, payload, headers)
 // publish) the next event of a resource while the first relay still holds the previous one.
 // The least failed first: a message Kafka refuses cannot block the other resources.
 const NEXT_BATCH = `
-  SELECT o.id, o.payload, o.headers FROM app.outbox AS o
+  SELECT o.id, o.payload, o.headers, o.attempts, o.created_at FROM app.outbox AS o
   WHERE o.published_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM app.outbox AS earlier
     WHERE earlier.aggregate_id = o.aggregate_id AND earlier.published_at IS NULL
@@ -73,8 +73,7 @@ export class PostgresPendingEvents implements PendingEvents {
           await publish(event, ctx);
           published.push(row.id);
         } catch (error) {
-          const { payload, headers } = row;
-          failure = { reason: failureReason(error), eventId: payload.eventId, requestId: headers['x-request-id'] };
+          failure = toRelayFailure(row, failureReason(error));
           await tx.execute(COUNT_FAILURE, [row.id]);
           break;
         }

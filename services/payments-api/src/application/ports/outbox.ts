@@ -16,6 +16,11 @@ export interface RelayFailure {
   readonly reason: string;
   readonly eventId?: string;
   readonly requestId?: string;
+  /** The resource that this event holds back. */
+  readonly resourceId?: string;
+  /** Failed tries of this event, this one included: an event refused for itself has many, one met by an outage few. */
+  readonly attempts?: number;
+  readonly waitingSince?: Date;
 }
 
 export interface RelayedBatch {
