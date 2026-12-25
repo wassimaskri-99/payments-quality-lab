@@ -57,6 +57,7 @@ const toPayment = ({ id, payerId, amount, status, failureCode, redirectUrl }: Pa
   id,
   payerId,
   amountInCents: amount.value,
+  currency: amount.currency,
   status,
   failureCode,
   redirectUrl,

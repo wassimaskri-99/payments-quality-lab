@@ -50,7 +50,8 @@ export class FakeGateway implements PaymentsGateway {
       this.orders.push(order);
       const id = `pay_00000000000${this.orders.length}`;
       const { payerId, amountInCents } = order;
-      const payment = { id, payerId, amountInCents, status: 'CREATED', redirectUrl: `https://pay/${id}` } as const;
+      const redirectUrl = `https://pay/${id}`;
+      const payment = { id, payerId, amountInCents, currency: 'EUR', status: 'CREATED', redirectUrl } as const;
       this.payments.set(idempotencyKey, payment);
       return payment;
     });

@@ -174,3 +174,25 @@ test('the return page without a payment in this tab, and an unknown payment', as
   await expect(page.getByRole('alert')).toContainText('Paiement introuvable');
   await checkout.expectAccessible();
 });
+
+for (const [currency, shown] of [
+  ['USD', /25,00\s\$US/],
+  ['GBP', /25,00\s£GB/],
+] as const) {
+  test(`a payment in ${currency} is not shown in euros`, async ({ page, checkout }) => {
+    const { origin, pathname } = new URL(page.url());
+    const res = await page.request.post('/api/payins', {
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      data: {
+        payerId: pathname.split('/').at(-1),
+        amount: { value: 2500, currency },
+        returnUrl: `${origin}/paiements/retour`,
+      },
+    });
+    expect(res.status()).toBe(201);
+    await page.goto(`/paiements/${((await res.json()) as { id: string }).id}`);
+    await expect(checkout.heading('Paiement en attente')).toBeVisible();
+    await expect(page.getByText(shown)).toBeVisible();
+    await expect(page.getByText(/25,00\s€/)).toHaveCount(0);
+  });
+}

@@ -47,7 +47,8 @@ describe('HttpPaymentsGateway', () => {
     const order = { payerId: 'usr_0123456789ab', amount: { value: 2500, currency: 'EUR' }, returnUrl };
     const payin = { ...order, id: 'pay_0123456789ab', status: 'CREATED', redirectUrl: 'https://pay.example.com/1' };
     const { id, payerId, redirectUrl } = payin;
-    const payment = { id, payerId, amountInCents: 2500, status: 'CREATED', failureCode: undefined, redirectUrl };
+    const euros = { amountInCents: 2500, currency: 'EUR' };
+    const payment = { id, payerId, ...euros, status: 'CREATED', failureCode: undefined, redirectUrl };
     const fetch = answerWith(201, { ...payin, providerPayinId: 'payin_m_1' });
     expect(await gateway.startPayment({ payerId, amountInCents: 2500, returnUrl }, 'a-key')).toEqual(payment);
     const sent = fetch.mock.calls[0];
@@ -55,6 +56,9 @@ describe('HttpPaymentsGateway', () => {
 
     answerWith(200, { ...payin, status: 'FAILED', failureCode: '101101' });
     expect(await gateway.findPayment(id)).toEqual({ ...payment, status: 'FAILED', failureCode: '101101' });
+
+    answerWith(200, { ...payin, amount: { value: 2500, currency: 'GBP' } });
+    expect(await gateway.findPayment(id)).toMatchObject({ amountInCents: 2500, currency: 'GBP' });
   });
 
   it('keeps the reference of the request and the time to wait', async () => {

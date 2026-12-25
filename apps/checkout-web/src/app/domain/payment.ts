@@ -3,6 +3,8 @@ export interface Payment {
   readonly id: string;
   readonly payerId: string;
   readonly amountInCents: number;
+  /** The form only asks for euros, the API also knows the others. */
+  readonly currency: 'EUR' | 'USD' | 'GBP';
   readonly status: 'CREATED' | 'SUCCEEDED' | 'FAILED';
   /** Why it failed: ResultCode of Mangopay. */
   readonly failureCode?: string | undefined;
