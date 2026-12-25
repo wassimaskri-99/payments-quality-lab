@@ -245,6 +245,28 @@ test('Kafka unreachable: 200, the event is kept across a restart of the API, and
   ).toEqual([{ n: 1 }]);
 });
 
+test('Kafka refuses the event of a resource that is an email: the log finds the event, without this email', async ({
+  freshDatabase,
+}) => {
+  const lines: string[] = [];
+  const { user, password } = appSettings(freshDatabase);
+  const settings = {
+    ...{ PERSISTENCE: 'postgres', DB_PORT: String(LANE.postgres), DB_NAME: freshDatabase, DB_USER: user },
+    ...{ DB_PASSWORD: password, KAFKA_BROKERS: '127.0.0.1:1', KAFKA_PUBLISH_TIMEOUT_MS: '300' },
+  };
+  const app = buildApp(loadConfig(settings), { write: line => void lines.push(line) });
+  // anybody can call the webhook, and chooses this id
+  const email = 'ada@example.com';
+  expect(
+    (await app.inject(hookUrl({ EventType: 'DISPUTE_CREATED', RessourceId: email, Date: 1765980000 }))).statusCode,
+  ).toBe(200);
+  const told = () => lines.filter(line => line.includes('outbox not published'));
+  await expect.poll(() => told().length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await app.close();
+  expect(JSON.parse(told()[0]!)).toMatchObject({ eventId: expect.stringMatching(/^evt_/), attempts: 1 });
+  expect(lines.join('')).not.toContain(email);
+});
+
 test('no KAFKA_BROKERS: the API works and says that the events wait; they are tried once a broker is given', async ({
   freshDatabase,
 }) => {
