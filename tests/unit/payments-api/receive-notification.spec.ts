@@ -14,6 +14,7 @@ function setup(publisher: PaymentEventPublisher = new FakePublisher(), unknownSu
     clock: fixedClock(),
     refundNotifications: noRefundNotifications,
     onUnknownSuccess: ({ resourceId }, { requestId }) => void unknownSuccesses.push(`${resourceId} ${requestId}`),
+    onSuccessAfterFailure: () => undefined,
   });
 }
 

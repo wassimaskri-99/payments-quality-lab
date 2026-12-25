@@ -61,11 +61,13 @@ async function setUp(changes: Changes = {}) {
     execute: (cmd: CreatePayinCommand, ctx: RequestContext, actor: Actor = owner) => creation.execute(cmd, actor, ctx),
   };
   const getPayin = { execute: (id: string, actor: Actor = owner) => reading.execute(id, actor) };
+  const paidAfterFailure: string[] = [];
   const receive = new ReceiveProviderNotification({
     unitOfWork,
     provider,
     clock: fixedClock('2026-12-17T15:01:00.000Z'),
     onUnknownSuccess: () => undefined,
+    onSuccessAfterFailure: (payin, { requestId }) => void paidAfterFailure.push(`${payin.id} ${requestId}`),
     refundNotifications: noRefundNotifications,
   });
   const command = {
@@ -77,7 +79,7 @@ async function setUp(changes: Changes = {}) {
   const pay = async () => (await createPayin.execute(command, CREATION)).payin;
   const notify = (eventType: string, resourceId = 'payin_m_1', unixDate = 1_765_980_000) =>
     receive.execute({ eventType, resourceId, unixDate }, WEBHOOK);
-  return { provider, publisher, payer, notCaughtUp, createPayin, getPayin, command, pay, notify };
+  return { provider, publisher, payer, notCaughtUp, paidAfterFailure, createPayin, getPayin, command, pay, notify };
 }
 
 const codeOf = (work: Promise<unknown>) =>
@@ -338,7 +340,7 @@ test.describe('Result of a pay-in, told by a notification (unit)', () => {
     ['FAILED', 'SUCCEEDED'],
   ] as const) {
     test(`${second} notified for a pay-in already ${first}: a duplicate, no event, Mangopay is not asked`, async () => {
-      const { provider, publisher, getPayin, pay, notify } = await setUp();
+      const { provider, publisher, paidAfterFailure, getPayin, pay, notify } = await setUp();
       const { id } = await pay();
       provider.outcome = { status: first };
       await notify(`PAYIN_NORMAL_${first}`);
@@ -349,6 +351,9 @@ test.describe('Result of a pay-in, told by a notification (unit)', () => {
       expect(await getPayin.execute(id)).toEqual(before);
       expect(publisher.sent.map(e => e.type)).toEqual([`PAYIN_NORMAL_${first}`]);
       expect(provider.read).toHaveLength(1);
+      // the payer may have paid: told once for each notification, and never for the opposite, where the money is counted
+      const told = `${id} ${WEBHOOK.requestId}`;
+      expect(paidAfterFailure).toEqual(second === 'SUCCEEDED' ? [told, told] : []);
     });
   }
 

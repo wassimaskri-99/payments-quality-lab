@@ -52,6 +52,7 @@ export async function setUp() {
     provider: new FakePayinProvider(),
     clock,
     onUnknownSuccess: () => undefined,
+    onSuccessAfterFailure: () => undefined,
     refundNotifications: new ReceiveRefundNotification({
       unitOfWork,
       provider,

@@ -188,6 +188,7 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
     receiveNotification: new ReceiveProviderNotification({
       ...{ unitOfWork, provider: payinProvider, clock: systemClock, refundNotifications },
       onUnknownSuccess: alerts.onUnknownSuccess,
+      onSuccessAfterFailure: alerts.onSuccessAfterFailure,
     }),
     reconcilePayins: new ReconcilePayins({ unitOfWork, settlePayin, clock: systemClock, newRequestId: randomUUID }),
     relayOutbox: buildRelay(cfg, storage, publisher),

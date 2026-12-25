@@ -63,6 +63,7 @@ test.describe('The result of a pay-in, read by an instance whose clock is late (
         new ReceiveProviderNotification({
           ...{ unitOfWork, provider, clock, refundNotifications: noRefundNotifications },
           onUnknownSuccess: () => undefined,
+          onSuccessAfterFailure: () => undefined,
         }).execute(
           { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: payin.providerPayinId, unixDate: NOW.getTime() / 1000 },
           CREATION,
@@ -225,6 +226,7 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
       clock,
       refundNotifications: noRefundNotifications,
       onUnknownSuccess: () => undefined,
+      onSuccessAfterFailure: () => undefined,
     });
     const running = () => new AbortController().signal;
     const [a, b] = await Promise.all([

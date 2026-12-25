@@ -25,6 +25,14 @@ export interface ReceiveProviderNotificationDeps {
   readonly refundNotifications: Pick<ReceiveRefundNotification, 'execute'>;
   /** Money may have been paid that we cannot credit: its event leaves without a pay-in (docs/adr/0013). */
   readonly onUnknownSuccess: (event: PaymentEvent, ctx: RequestContext) => void;
+  /** Announced as paid, and stored as FAILED: nothing changes, but a person must look (docs/adr/0013). */
+  readonly onSuccessAfterFailure: (payin: Payin, ctx: RequestContext) => void;
+}
+
+interface Received {
+  readonly outcome: NotificationOutcome;
+  /** The pay-in whose stored result is not the one announced. */
+  readonly contradicted?: Payin;
 }
 
 /**
@@ -41,22 +49,25 @@ export class ReceiveProviderNotification {
   async execute(cmd: ProviderNotificationCommand, ctx: RequestContext): Promise<NotificationOutcome> {
     const event = paymentEventFrom(cmd, this.deps.clock.now());
     if (isAboutRefund(event)) return this.deps.refundNotifications.execute(event, ctx);
-    const { unitOfWork, onUnknownSuccess } = this.deps;
+    const { unitOfWork, onUnknownSuccess, onSuccessAfterFailure } = this.deps;
     const payin = await unitOfWork.run(({ payins }) => payins.findByProviderPayinId(event.resourceId));
     const outcome = payin && (await this.confirmedOutcome(event, payin, ctx)); // network: outside the unit of work
-    const accepted = await unitOfWork.run<NotificationOutcome>(async ({ payins, receipts, outbox }) => {
-      if (!(await receipts.firstReceipt(event))) return 'duplicate';
+    const { outcome: accepted, contradicted } = await unitOfWork.run<Received>(async ({ payins, receipts, outbox }) => {
+      if (!(await receipts.firstReceipt(event))) return { outcome: 'duplicate' };
       if (!payin) {
         await outbox.add(event, ctx);
-        return 'published';
+        return { outcome: 'published' };
       }
       const current = await settled(payins, payin.id, outcome, event, ctx);
-      if (contradicts(event, current)) return 'duplicate';
+      if (contradicts(event, current)) return { outcome: 'duplicate', contradicted: current };
       const requestId = (await payins.creationRequestId(payin.id)) ?? ctx.requestId;
       await outbox.add(withPayin(event, current), { requestId });
-      return 'published';
+      return { outcome: 'published' };
     });
-    if (!payin && accepted === 'published' && announcedResult(event) === 'SUCCEEDED') onUnknownSuccess(event, ctx);
+    if (announcedResult(event) === 'SUCCEEDED') {
+      if (!payin && accepted === 'published') onUnknownSuccess(event, ctx);
+      if (contradicted) onSuccessAfterFailure(contradicted, ctx);
+    }
     return accepted;
   }
 

@@ -57,7 +57,8 @@ the task finds it. A late notification after a reconciliation has another `event
 (`uq_ledger_entries_payin_credit`), counted as `already_credited`. That outcome is therefore normal and no longer raises an
 alert. This concerns the same result only: a notification of the **other** result, for a pay-in already ended, changes nothing,
 publishes nothing and is answered `duplicate`, as for a refund ([ADR 0015](0015-refunds.md)); its event said something that
-Mangopay had not confirmed, and could not move money (PQL-47). A real difference between pay-ins and ledger is what
+Mangopay had not confirmed, and could not move money (PQL-47). A success announced for a pay-in stored as `FAILED` is logged as a
+warning with our id: a payer may have paid. A real difference between pay-ins and ledger is what
 `reconciliation_gap` measures (KPI catalogue). With `memory` the task works until the next restart only. A forged notification can write a warning.
 
 **To check in the official doc.** The payer gets the payment page by `RedirectURL` only. A page never opened ends as `FAILED`

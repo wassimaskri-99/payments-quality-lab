@@ -13,6 +13,7 @@ import type { OnStorageProblem } from '../infrastructure/persistence/postgres/po
 export interface Alerts {
   readonly onStorageProblem: OnStorageProblem;
   readonly onUnknownSuccess: ReceiveProviderNotificationDeps['onUnknownSuccess'];
+  readonly onSuccessAfterFailure: ReceiveProviderNotificationDeps['onSuccessAfterFailure'];
   readonly onUnknownRefundSuccess: ReceiveUnknownRefundDeps['onUnknownSuccess'];
   readonly onUndecidedRefund: ReceiveUnknownRefundDeps['onUndecided'];
   readonly onCatchUpFailure: CatchUpPayinDeps['onFailure'];
@@ -27,6 +28,11 @@ export const alertsIn = (log: FastifyBaseLogger): Alerts => ({
     log.warn(
       { requestId, resourceId: loggableId(resourceId) },
       'success notified for a pay-in we do not know: no credit so far',
+    ),
+  onSuccessAfterFailure: ({ id }, { requestId }) =>
+    log.warn(
+      { requestId, payinId: id },
+      'success notified for a pay-in stored as FAILED, not confirmed and nothing changed: compare it in Mangopay',
     ),
   onUnknownRefundSuccess: ({ resourceId }, { requestId }) =>
     log.warn(
