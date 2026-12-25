@@ -9,6 +9,8 @@ export interface ScriptedAnswer {
   readonly cutAfterHeaders?: boolean;
   /** The headers leave at once, the body never comes. */
   readonly stalled?: boolean;
+  /** The answer leaves only when this is settled. */
+  readonly after?: Promise<unknown>;
 }
 
 interface ReceivedCall {
@@ -40,9 +42,12 @@ export async function startScriptedMangopay(script: ScriptedAnswer[], tokens: Sc
     const isToken = call.path.endsWith('/oauth/token');
     const received = isToken ? tokenCalls : calls;
     received.push(call);
-    const newToken = { body: JSON.stringify({ access_token: `token-${tokenCalls.length}`, expires_in: 3600 }) };
+    const newToken: ScriptedAnswer = {
+      body: JSON.stringify({ access_token: `token-${tokenCalls.length}`, expires_in: 3600 }),
+    };
     const answers = isToken ? tokens : script;
-    req.resume().on('end', () => reply(res, answers[received.length - 1] ?? answers.at(-1) ?? newToken));
+    const answer = answers[received.length - 1] ?? answers.at(-1) ?? newToken;
+    req.resume().on('end', () => void Promise.resolve(answer.after).then(() => reply(res, answer)));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const stop = () =>

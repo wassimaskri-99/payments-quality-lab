@@ -92,9 +92,9 @@ test.describe('main/config (unit)', () => {
       expect(() => loadConfig({ ...postgres, DB_PASSWORD: 'top-secret', DB_PORT: 'x' })).toThrow(/^(?!.*top-secret)/);
     });
 
-    test('the lease outlives the slowest provider call: 3 calls x (3 x 3000 ms + 300 ms of backoff) + 5 s', () => {
+    test('the lease outlives the slowest provider call: 5 calls x (3 x 3000 ms + 300 ms of backoff) + 5 s', () => {
       expect(loadConfig({}).idempotency).toEqual({
-        leaseMs: 32_900,
+        leaseMs: 51_500,
         ttlMs: 86_400_000,
         waitMs: 10_000,
         purgeIntervalMs: 3_600_000,
@@ -108,8 +108,8 @@ test.describe('main/config (unit)', () => {
     });
 
     test('a lease shorter than the slowest provider call is refused (two calls could run for one key)', () => {
-      expect(loadConfig({ IDEMPOTENCY_LEASE_MS: '27900' }).idempotency.leaseMs).toBe(27_900);
-      expect(() => loadConfig({ IDEMPOTENCY_LEASE_MS: '27899' })).toThrow(/IDEMPOTENCY_LEASE_MS/);
+      expect(loadConfig({ IDEMPOTENCY_LEASE_MS: '46500' }).idempotency.leaseMs).toBe(46_500);
+      expect(() => loadConfig({ IDEMPOTENCY_LEASE_MS: '46499' })).toThrow(/IDEMPOTENCY_LEASE_MS/);
     });
   });
 });

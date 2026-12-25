@@ -27,12 +27,17 @@ only, while we accept 16 to 64 characters and `_`. And `POST /users/natural` was
   Mangopay may have created the resource. "Rejected" tells the client to correct the request, and a corrected request has
   another key, so it could create a second one; "unavailable" tells it to send the same one again. An unreadable body is
   retried at once like a 5xx (same key, so `409`, then the original answer). A 2xx without `Id` is not: it would come back.
-- The lease ([ADR 0009](0009-idempotency-lease.md)) covers a third call: 32.9 s by default instead of 23.6 s.
+- A `401` means the token was refused before any work: one new token, and the same call with the same key. A second `401` is
+  `PROVIDER_REJECTED`. The lookup after a `409` does not renew the token: it ends as `PROVIDER_UNAVAILABLE`, and the next
+  request with the same key does.
+- The lease ([ADR 0009](0009-idempotency-lease.md)) covers five calls (token, call, new token, call, lookup): 51.5 s by
+  default.
 
 **Alternatives rejected.** *A new key after a 5xx*: Mangopay may have done the work, so it could create a second user, and
 later a second payment. *Forward the client's key when it fits*: two behaviours to test, and a corrected body would still get
 the old answer. *Restrict our own key to 36 characters*: breaking change of the contract.
 
 **Consequences.** If Mangopay keeps a 429 or a 5xx under the key, the same request stays `502` for 24 hours: the client
-must send it with a new `Idempotency-Key`. To check in the sandbox. Protected by
+must send it with a new `Idempotency-Key`. The same if it keeps a `401`: the replay would only find the refusal. Both to
+check in the sandbox. Protected by
 `tests/integration/resilience/provider-idempotency.spec.ts`, `tests/persistence/failures.spec.ts` and Karate `@resilience`.

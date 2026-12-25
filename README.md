@@ -102,7 +102,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `DB_POOL_MAX` | payments-api | `10` (2–100) | Connections per process; the outbox relay uses one while it publishes |
 | `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
 | `DB_QUERY_TIMEOUT_MS` | both | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
-| `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (32900) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
+| `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (51500) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
 | `IDEMPOTENCY_WAIT_MS` | payments-api | `10000` (0–60000) | Wait for a running request with the same key, then 409 |
 | `IDEMPOTENCY_TTL_HOURS` | payments-api | `24` (1–720) | How long a response can be replayed |
 | `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges (expired keys, old receipts and published events) |

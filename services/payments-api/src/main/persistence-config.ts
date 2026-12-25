@@ -68,8 +68,11 @@ export function databaseConfig(env: Env, longestBatchMs: number): DatabaseConfig
   };
 }
 
-/** Token, the call itself, then the lookup of its original answer after a 409 (mangopay-client.ts). */
-const CALLS_PER_USE_CASE = 3;
+/**
+ * At worst: token, the call (its last attempt gets 401), new token, the call again (409), the lookup of its original
+ * answer (mangopay-client.ts).
+ */
+const CALLS_PER_USE_CASE = 5;
 
 /** Longest time one use case can spend calling Mangopay: every call with all its retries. */
 export function providerBudgetMs(p: ProviderTimings): number {

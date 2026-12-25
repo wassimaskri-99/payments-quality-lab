@@ -6,6 +6,7 @@ export const WIREMOCK = process.env.WIREMOCK_URL ?? `http://127.0.0.1:${LANE.wir
 export const PRISM = process.env.PRISM_URL ?? `http://127.0.0.1:${LANE.prism}`;
 export const USERS_PATH = '/v2.01/[^/]+/sca/users/natural';
 export const PAYINS_PATH = '/v2.01/[^/]+/payins/card/web';
+const TOKEN_PATH = '/v2.01/oauth/token';
 const RESPONSES_PATH = '/v2.01/[^/]+/responses/[^/]+';
 
 async function admin(path: string, init?: RequestInit) {
@@ -39,6 +40,9 @@ interface ProviderCall {
 
 /** Requests that reached the Mangopay "create natural user" endpoint, oldest first. */
 export const userCalls = () => callsTo('POST', USERS_PATH);
+
+/** Requests that asked Mangopay for a new token. */
+export const tokenCalls = () => callsTo('POST', TOKEN_PATH);
 
 /** Requests that asked Mangopay for a card pay-in, oldest first. */
 export const payinCalls = () => callsTo('POST', PAYINS_PATH);
@@ -110,6 +114,18 @@ export const faults = {
       requiredScenarioState: `failed-${n}`,
       request: onUsers(),
       response: { proxyBaseUrl: PRISM },
+    });
+  },
+
+  /** Mangopay refuses every token except the next one it gives. */
+  tokenRevoked: async (newToken: string) => {
+    const Authorization = { equalTo: `Bearer ${newToken}` };
+    await stub({ priority: 2, request: onUsers(), response: { status: 401 } });
+    await stub({ priority: 1, request: onUsers({ headers: { Authorization } }), response: { proxyBaseUrl: PRISM } });
+    await stub({
+      priority: 1,
+      request: { method: 'POST', urlPathPattern: TOKEN_PATH },
+      response: jsonText(JSON.stringify({ access_token: newToken, token_type: 'Bearer', expires_in: 3600 })),
     });
   },
 

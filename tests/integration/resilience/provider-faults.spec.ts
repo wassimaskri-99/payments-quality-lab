@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
-import { faults, resetWireMock, userCalls } from '@support/wiremock';
+import { faults, resetWireMock, tokenCalls, userCalls } from '@support/wiremock';
 
 // The API under test runs with PROVIDER_MAX_ATTEMPTS=3 and PROVIDER_TIMEOUT_MS=800 (see playwright.config.ts).
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
@@ -40,6 +40,34 @@ test.describe('Provider faults — Mangopay down, slow or refusing', () => {
     expect(res.status()).toBe(502);
     expect((await res.json()).code).toBe('PROVIDER_REJECTED');
     expect(await userCalls()).toHaveLength(1);
+  });
+
+  test('Mangopay 401 (token revoked): one new token, the call is replayed with the same key, 201', async ({
+    request,
+  }) => {
+    await faults.tokenRevoked(newKey());
+    const res = await create(request);
+    expect(res.status(), await res.text()).toBe(201);
+    expect(await tokenCalls()).toHaveLength(1);
+    const calls = await userCalls();
+    expect(calls).toHaveLength(2);
+    expect(new Set(calls.map(c => c.headers['Idempotency-Key'])).size).toBe(1);
+
+    // the new token is kept for the next requests
+    expect((await create(request)).status()).toBe(201);
+    expect(await tokenCalls()).toHaveLength(1);
+  });
+
+  test('Mangopay 401 again with the new token: 502 PROVIDER_REJECTED after 2 calls', async ({ request }) => {
+    await faults.always(401);
+    const res = await create(request);
+    expect(res.status()).toBe(502);
+    const err = await res.json();
+    expect(err.code).toBe('PROVIDER_REJECTED');
+    expect(validateAgainst('Error', err)).toEqual([]);
+    expect(res.headers()['provider-attempts']).toBe('2');
+    expect(await userCalls()).toHaveLength(2);
+    expect(await tokenCalls()).toHaveLength(1);
   });
 
   test('Mangopay 429 (rate limit) is retried like a 5xx', async ({ request }) => {
