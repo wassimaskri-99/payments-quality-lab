@@ -3,6 +3,7 @@ import french from '@angular/common/locales/fr';
 import { type ApplicationConfig, inject, Injector, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { PaymentsClient } from '@checkout-client/client';
+import { ListPayers, ReadPaymentRecord, SearchPayments } from './application/admin-reads';
 import { FindPayer } from './application/find-payer';
 import { FollowPayment } from './application/follow-payment';
 import { ListMyPayments, ReadReceipt } from './application/my-payments';
@@ -14,6 +15,7 @@ import { routes } from './app.routes';
 import { ApiCalls } from './infrastructure/api-calls';
 import { BroadcastOtherTabs } from './infrastructure/broadcast-other-tabs';
 import { HttpAccountsGateway } from './infrastructure/http-accounts-gateway';
+import { HttpAdminGateway } from './infrastructure/http-admin-gateway';
 import { HttpPaymentsGateway } from './infrastructure/http-payments-gateway';
 import { SessionPaymentAttempts, SessionRefundIntentions, SessionTabOwner } from './infrastructure/tab-storage';
 import { CurrentSession, OTHER_TABS } from './ui/current-session';
@@ -33,6 +35,7 @@ function apiCalls(): ApiCalls {
   return new ApiCalls(() => injector.get(CurrentSession).isOver());
 }
 const payments = () => new HttpPaymentsGateway(client, apiCalls());
+const admin = () => new HttpAdminGateway(client, apiCalls());
 
 registerLocaleData(french);
 
@@ -55,5 +58,8 @@ export const appConfig: ApplicationConfig = {
       useFactory: () => new StartPayment(payments(), attempts, newKey, `${location.origin}/espace/paiements/retour`),
     },
     { provide: FollowPayment, useFactory: () => new FollowPayment(payments(), attempts, wait) },
+    { provide: SearchPayments, useFactory: () => new SearchPayments(admin()) },
+    { provide: ReadPaymentRecord, useFactory: () => new ReadPaymentRecord(admin()) },
+    { provide: ListPayers, useFactory: () => new ListPayers(admin()) },
   ],
 };
