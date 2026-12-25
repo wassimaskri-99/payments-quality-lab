@@ -35,7 +35,7 @@ it twice, and the memory of one process knew the duplicates.
 | A message Kafka refuses | `attempts` + 1, the least failed go first: it blocks its own resource; the others wait 5 s at most. Logged each time with its `eventId` and `X-Request-Id` |
 | Kafka down | one failure per batch, then a pause that doubles up to 5 s (no doubling when the batch has published something) |
 | Relay cut from the network | `idle_in_transaction_session_timeout` ends its transaction (longest batch + 10 s) |
-| SIGTERM | the running batch is finished before the connections close (30 s at worst, `stop_grace_period` 45 s) |
+| SIGTERM | the running batch is finished before the connections close (30 s at worst, after the last requests: 77 s at worst; `stop_grace_period` 120 s) |
 
 The `status` of the answer keeps its values: `published` means "accepted for publication" (with `memory`: already
 published). `EVENT_BUS_UNAVAILABLE` is sent with `memory` only.
