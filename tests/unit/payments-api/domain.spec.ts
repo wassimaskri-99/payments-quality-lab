@@ -26,6 +26,9 @@ test.describe('domain (unit)', () => {
     const name = 'x'.repeat(100);
     const email = `${'a'.repeat(249)}@b.co`; // 254 chars
     expect(PersonName.parse(name, 'firstName')).toBe(name);
+    const outsideTheBasicPlane = '\u{20BB7}'.repeat(100); // 200 UTF-16 units, 100 characters
+    expect(PersonName.parse(outsideTheBasicPlane, 'firstName')).toBe(outsideTheBasicPlane);
+    expect(() => PersonName.parse(`${outsideTheBasicPlane}x`, 'firstName')).toThrow('1 to 100');
     expect(Email.parse(email)).toBe(email);
   });
 

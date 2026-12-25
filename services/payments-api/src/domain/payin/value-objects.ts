@@ -1,4 +1,5 @@
 import { DomainError } from '../shared/domain-error.js';
+import { lengthOf } from '../shared/text-length.js';
 
 declare const brand: unique symbol;
 type Brand<T, B extends string> = T & { readonly [brand]: B };
@@ -53,7 +54,7 @@ export const ReturnUrl = {
   /** `allowed`: the origins a payer may be sent back to; undefined = all of them. */
   parse(raw: string, allowed?: readonly ReturnOrigin[]): ReturnUrl {
     const web = URL.canParse(raw) && /^https?:$/.test(new URL(raw).protocol);
-    if (!web || raw.length > MAX_RETURN_URL) {
+    if (!web || lengthOf(raw) > MAX_RETURN_URL) {
       throw new DomainError('return-url', `returnUrl is an http(s) address of ${MAX_RETURN_URL} characters at most`);
     }
     if (allowed && !isOn(raw, allowed)) {

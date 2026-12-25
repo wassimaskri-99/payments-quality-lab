@@ -43,6 +43,20 @@ test.describe('Users API — contract checks', () => {
     });
   }
 
+  test('a name of 100 characters outside the basic plane is accepted, as the contract says (maxLength: 100)', async ({
+    request,
+  }) => {
+    const data = { firstName: '\u{20BB7}'.repeat(100), lastName: 'B', email: 'a@example.com' };
+    const res = await request.post('/users', { headers: { 'Idempotency-Key': newKey() }, data });
+    expect(res.status(), await res.text()).toBe(201);
+  });
+
+  test('a name of 101 characters outside the basic plane is refused, before Mangopay', async ({ request }) => {
+    const data = { firstName: '\u{20BB7}'.repeat(101), lastName: 'B', email: 'a@example.com' };
+    const res = await request.post('/users', { headers: { 'Idempotency-Key': newKey() }, data });
+    expect([res.status(), (await res.json()).code]).toEqual([400, 'VALIDATION_ERROR']);
+  });
+
   test('GET unknown user returns 404 Error', async ({ request }) => {
     const res = await request.get('/users/usr_000000000000');
     expect(res.status()).toBe(404);

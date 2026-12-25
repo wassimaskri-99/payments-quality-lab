@@ -1,5 +1,6 @@
 import { DomainError } from '../shared/domain-error.js';
 import { isStorable } from '../shared/storable-text.js';
+import { lengthOf } from '../shared/text-length.js';
 
 // Value objects: a value that exists is a valid value. Built only through the factories below.
 declare const brand: unique symbol;
@@ -22,7 +23,7 @@ export const PayerId = {
 
 export const PersonName = {
   parse(raw: string, field: string): PersonName {
-    if (raw.trim().length === 0 || raw.length > 100) {
+    if (raw.trim().length === 0 || lengthOf(raw) > 100) {
       throw new DomainError('person-name', `${field} must be 1 to 100 characters`);
     }
     if (!isStorable(raw)) throw new DomainError('person-name', `${field} contains a character that is not allowed`);
