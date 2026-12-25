@@ -156,7 +156,7 @@ test.describe('Reconciliation of pay-ins (persistence)', () => {
     expect((await request.get(hookUrl(notification))).status()).toBe(200);
 
     // the lease of the dead process is over
-    const over = "UPDATE app.idempotency_keys SET locked_until = now() WHERE status = 'in_progress'";
+    const over = "UPDATE app.idempotency_keys SET locked_until = now() - interval '1 s' WHERE status = 'in_progress'";
     await sql(adminSettings(freshDatabase), over);
     const retried = await request.post('/payins', { headers, data: payment });
     expect(retried.status(), await retried.text()).toBe(201);

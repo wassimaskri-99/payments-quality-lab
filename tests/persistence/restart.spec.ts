@@ -175,7 +175,7 @@ test.describe('API process and stored data (persistence)', () => {
     expect(tooEarly.status).toBe(409);
     expect(Number(tooEarly.headers.get('retry-after'))).toBeGreaterThan(0);
 
-    await sql(adminSettings(freshDatabase), 'UPDATE app.idempotency_keys SET locked_until = now()');
+    await sql(adminSettings(freshDatabase), "UPDATE app.idempotency_keys SET locked_until = now() - interval '1 s'");
     expect((await create(key)).status).toBe(201);
     expect(await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 1 }]);
   });

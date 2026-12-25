@@ -142,7 +142,7 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
     expect(stored).toHaveLength(1);
 
     await admin.query('DROP TRIGGER crash ON app.idempotency_keys');
-    await admin.query('UPDATE app.idempotency_keys SET locked_until = now()');
+    await admin.query("UPDATE app.idempotency_keys SET locked_until = now() - interval '1 s'");
     const retry = await create(key);
     expect([retry.statusCode, retry.json().id]).toEqual([201, stored[0].id]);
     expect((await admin.query('SELECT id FROM app.payers')).rows).toEqual(stored);
