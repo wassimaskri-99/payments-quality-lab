@@ -328,7 +328,7 @@ paths:
   /v2.01/{ClientId}/refunds/{RefundId}:
     get:
       operationId: viewRefund
-      summary: Read a refund. Path from memory, to check in the official documentation (docs/adr/0015-refunds.md)
+      summary: Read a refund (https://docs.mangopay.com/api-reference/refunds/view-refund)
       parameters:
         - name: ClientId
           in: path

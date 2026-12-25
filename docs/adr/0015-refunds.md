@@ -46,8 +46,11 @@ and says nothing of a partial one. *Totals of the ledger by events back to the A
 **Consequences.** Two tables written, one lock on one pay-in. The worker must be deployed **before** the API that sends `refund`: an
 older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose. No refund of a refund, no dispute.
 
-**To check in the official doc.** Names of the webhook events. `GET /v2.01/{ClientId}/refunds/{RefundId}` (from memory). `Fees` of 0
+**To check in the official doc.** `Fees` of 0
 accepted. Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key.
 
 Protected by: the refund suite shared by memory and PostgreSQL (20 simultaneous refunds, sum never above), a kill between
 steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h 01, one debit for three notifications.
+
+**Checked in the official doc.** [`GET /refunds/{RefundId}`](https://docs.mangopay.com/api-reference/refunds/view-refund) and the events
+`PAYIN_REFUND_CREATED | SUCCEEDED | FAILED` ([list](https://docs.mangopay.com/webhooks/event-types)).
