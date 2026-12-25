@@ -1,6 +1,6 @@
 # ADR 0014 — Accounts in our API, opaque session cookie, access refused by default
 
-Status: proposed (2026-12-25). Decided by the owner: login in our own API, roles `admin` and `user`, session by cookie, no new
+Status: accepted (2026-12-25). Decided by the owner: login in our own API, roles `admin` and `user`, session by cookie, no new
 dependency or image, a session required by `GET /users/{id}`, `POST /payins` and `GET /payins/{id}`.
 
 **Context.** Whoever knows an id can read a person or a payment. The front-end gets a user space and an admin space that shows
@@ -58,3 +58,7 @@ second factor for admins. Passwords need HTTPS: none is configured here, so no r
 Protected by: a test that starts the API with a route without `access`; one table of every route × (nobody, owner, other user,
 admin); suites shared by memory and PostgreSQL for accounts, sessions and attempts; a browser test of the way back from
 another site (`localhost` and `127.0.0.1` are two sites).
+
+**Decided by the owner (2026-12-25).** No data of a real person, and no password used elsewhere, on any environment reached
+without HTTPS. Today the deployed stacks only live on the GitHub runner, reached by `127.0.0.1`: the first one with an address
+needs HTTPS first, with `SESSION_COOKIE_SECURE=1`. `ADMIN_ACCOUNTS` comes from a secret of each GitHub environment.

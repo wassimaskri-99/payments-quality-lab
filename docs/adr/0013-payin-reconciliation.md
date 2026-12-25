@@ -1,6 +1,6 @@
 # ADR 0013 — Pay-ins left without a result are read again at Mangopay
 
-Status: proposed (2026-12-25), implemented on `feature/PQL-11-reconciliation`. Replaces the first "limite connue" of
+Status: accepted (2026-12-25), implemented on `feature/PQL-11-reconciliation`. Replaces the first "limite connue" of
 [ADR 0006](0006-card-web-payin.md).
 
 **Context.** The status of a pay-in only changes when a notification arrives, and Mangopay stops after 3 days
