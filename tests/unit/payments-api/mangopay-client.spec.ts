@@ -17,6 +17,7 @@ const creation: MangopayRequest = {
 interface Options {
   readonly tokens?: ScriptedAnswer[];
   readonly timeoutMs?: number;
+  readonly retryAfterMaxMs?: number;
 }
 
 /** A client of a Mangopay that follows the script; the waits are recorded, never lived. */
@@ -24,7 +25,15 @@ async function clientOf(script: ScriptedAnswer[], options: Options = {}) {
   const mangopay = await startScriptedMangopay(script, options.tokens);
   const waits: number[] = [];
   const client = new MangopayClient(
-    { baseUrl: mangopay.url, clientId: 'c', apiKey: 'k', timeoutMs: 2000, maxAttempts: 3, backoffMs: 100, ...options },
+    {
+      baseUrl: mangopay.url,
+      clientId: 'c',
+      apiKey: 'k',
+      timeoutMs: options.timeoutMs ?? 2000,
+      maxAttempts: 3,
+      backoffMs: 100,
+      retryAfterMaxMs: options.retryAfterMaxMs ?? 2000,
+    },
     { clock: fixedClock(NOW), sleep: async ms => void waits.push(ms) },
   );
   return { client, waits, mangopay };
@@ -139,5 +148,52 @@ test.describe('MangopayClient: the token is refused (unit)', () => {
   test('the original answer cannot be read with this token: UNAVAILABLE, the client sends the same key again', async () => {
     const { outcome } = await sendTo([{ status: 409 }, { status: 401 }]);
     expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 1));
+  });
+});
+
+test.describe('MangopayClient: too many requests (unit)', () => {
+  const tooMany = (retryAfter?: string): ScriptedAnswer => ({
+    status: 429,
+    headers: retryAfter === undefined ? {} : { 'Retry-After': retryAfter },
+  });
+
+  for (const [label, retryAfter, waitMs] of [
+    ['1 s: waited', '1', 1000],
+    ['2 s: waited, the longest wait accepted', '2', 2000],
+    ['3 s: cut to 2 s', '3', 2000],
+    ['a date in 1 s: waited', 'Fri, 25 Dec 2026 10:00:01 GMT', 1000],
+    ['a date in an hour: cut to 2 s', 'Fri, 25 Dec 2026 11:00:00 GMT', 2000],
+    ['garbage: our own backoff', 'soon', 100],
+    ['no header: our own backoff', undefined, 100],
+  ] as const) {
+    test(`Retry-After ${label}`, async () => {
+      const { outcome, waits } = await sendTo([tooMany(retryAfter), CREATED]);
+      expect(outcome).toMatchObject({ attempts: 2 });
+      expect(waits).toEqual([waitMs]);
+    });
+  }
+
+  test('each wait follows the answer just before it', async () => {
+    const { outcome, waits } = await sendTo([tooMany('1'), { status: 503 }]);
+    expect(waits).toEqual([1000, 200]);
+    expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 3, 503));
+  });
+
+  test('no wait after the last attempt', async () => {
+    const { outcome, waits } = await sendTo([tooMany('1')]);
+    expect(waits).toEqual([1000, 1000]);
+    expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 3, 429));
+  });
+
+  test('the token request waits too', async () => {
+    const { outcome, waits } = await sendTo([CREATED], {
+      tokens: [tooMany('1'), { body: '{"access_token":"t","expires_in":3600}' }],
+    });
+    expect([outcome, waits]).toEqual([{ body: { Id: 'user_m_1' }, attempts: 1 }, [1000]]);
+  });
+
+  test('a longest wait of 0 ignores Retry-After', async () => {
+    const { waits } = await sendTo([tooMany('1'), CREATED], { retryAfterMaxMs: 0 });
+    expect(waits).toEqual([100]);
   });
 });

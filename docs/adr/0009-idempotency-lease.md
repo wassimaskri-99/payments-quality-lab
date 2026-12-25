@@ -21,7 +21,7 @@ and the stored response.
 | The process dies, or the database is lost, during the work | the key is locked until the end of the lease, then the next identical request takes it over |
 
 The lease cannot be configured shorter than the slowest possible provider call (token, call, new token and
-same call after a `401`, lookup of the original answer: every retry), otherwise
+same call after a `401`, lookup of the original answer: every retry and the longest wait), otherwise
 two calls could run for one key. Rows live 24 h (`IDEMPOTENCY_TTL_HOURS`), then are purged.
 
 After a takeover Mangopay may be called a second time. It receives the same `Idempotency-Key`, so it answers `409` and

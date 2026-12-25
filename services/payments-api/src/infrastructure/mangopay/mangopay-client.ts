@@ -1,18 +1,12 @@
 import type { RequestContext } from '../../application/dto/request-context.js';
 import { ProviderFailure } from '../../application/ports/payment-provider.js';
-import type { Clock } from '../../application/ports/system.js';
 import { fromApiResponseDto, fromTokenDto } from './mangopay.mapper.js';
-import { callWithRetry, type ProviderAnswer, type RetryPolicy, type Waiting } from './resilient-http.js';
+import { type CallTime, callWithRetry, type ProviderAnswer, type RetryPolicy } from './resilient-http.js';
 
 export interface MangopayConfig extends RetryPolicy {
   readonly baseUrl: string;
   readonly clientId: string;
   readonly apiKey: string;
-}
-
-/** What the client does with time: replaced in unit tests, which never wait. */
-export interface MangopayTime extends Waiting {
-  readonly clock: Clock;
 }
 
 /** One call to the Mangopay API, relative to /v2.01/{ClientId} (e.g. path "/sca/users/natural"). */
@@ -43,7 +37,7 @@ export class MangopayClient {
 
   constructor(
     private readonly cfg: MangopayConfig,
-    private readonly time: MangopayTime,
+    private readonly time: CallTime,
   ) {}
 
   async send(req: MangopayRequest): Promise<ProviderAnswer> {

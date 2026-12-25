@@ -19,6 +19,8 @@ test.describe('main/config (unit)', () => {
     ['PORT', '70000'],
     ['PROVIDER_TIMEOUT_MS', '-1'],
     ['PROVIDER_MAX_ATTEMPTS', '1.5'],
+    ['PROVIDER_RETRY_AFTER_MAX_MS', '-1'],
+    ['PROVIDER_RETRY_AFTER_MAX_MS', '60001'],
     ['MANGOPAY_BASE_URL', 'not a url'],
     ['PROVIDER_MODE', 'prod'],
   ] as const) {
@@ -92,14 +94,25 @@ test.describe('main/config (unit)', () => {
       expect(() => loadConfig({ ...postgres, DB_PASSWORD: 'top-secret', DB_PORT: 'x' })).toThrow(/^(?!.*top-secret)/);
     });
 
-    test('the lease outlives the slowest provider call: 5 calls x (3 x 3000 ms + 300 ms of backoff) + 5 s', () => {
+    test('the lease outlives the slowest provider call: 5 calls x (3 x 3000 ms + 2 waits of 2 s) + 5 s', () => {
       expect(loadConfig({}).idempotency).toEqual({
-        leaseMs: 51_500,
+        leaseMs: 70_000,
         ttlMs: 86_400_000,
         waitMs: 10_000,
         purgeIntervalMs: 3_600_000,
       });
     });
+
+    for (const [label, env, leaseMs] of [
+      ['Retry-After ignored: 100 + 200 ms', { PROVIDER_RETRY_AFTER_MAX_MS: '0' }, 51_500],
+      ['a longer Retry-After accepted: 2 x 10 s', { PROVIDER_RETRY_AFTER_MAX_MS: '10000' }, 150_000],
+      ['a backoff longer than Retry-After: 2 + 3 s', { PROVIDER_BACKOFF_MS: '1500' }, 75_000],
+      ['a single attempt: no wait', { PROVIDER_MAX_ATTEMPTS: '1' }, 20_000],
+    ] as const) {
+      test(`the lease counts the longest possible waits; ${label}`, () => {
+        expect(loadConfig(env).idempotency.leaseMs).toBe(leaseMs);
+      });
+    }
 
     test('a lease as long as the life of the key is refused (the key would expire while its request runs)', () => {
       const hour = { IDEMPOTENCY_TTL_HOURS: '1' };
@@ -108,8 +121,8 @@ test.describe('main/config (unit)', () => {
     });
 
     test('a lease shorter than the slowest provider call is refused (two calls could run for one key)', () => {
-      expect(loadConfig({ IDEMPOTENCY_LEASE_MS: '46500' }).idempotency.leaseMs).toBe(46_500);
-      expect(() => loadConfig({ IDEMPOTENCY_LEASE_MS: '46499' })).toThrow(/IDEMPOTENCY_LEASE_MS/);
+      expect(loadConfig({ IDEMPOTENCY_LEASE_MS: '65000' }).idempotency.leaseMs).toBe(65_000);
+      expect(() => loadConfig({ IDEMPOTENCY_LEASE_MS: '64999' })).toThrow(/IDEMPOTENCY_LEASE_MS/);
     });
   });
 });

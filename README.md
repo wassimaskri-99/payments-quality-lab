@@ -87,8 +87,9 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `MANGOPAY_BASE_URL` | payments-api | mock: `http://127.0.0.1:4010` | Mangopay base URL |
 | `MANGOPAY_CLIENT_ID` / `MANGOPAY_API_KEY` | payments-api | mock values | **Secrets**, required in sandbox mode |
 | `PROVIDER_TIMEOUT_MS` | payments-api | `3000` (50–60000) | Timeout of one Mangopay call |
-| `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network) |
+| `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network, unreadable answer). A `401` renews the token once and starts one more round |
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
+| `PROVIDER_RETRY_AFTER_MAX_MS` | payments-api | `2000` (0–60000) | Longest wait accepted from the `Retry-After` of a 429 (used instead of the backoff); `0` ignores it. Lengthens the lease below |
 | `KAFKA_BROKERS` | both | API: none (events go nowhere, development only) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
 | `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |
@@ -102,7 +103,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `DB_POOL_MAX` | payments-api | `10` (2–100) | Connections per process; the outbox relay uses one while it publishes |
 | `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
 | `DB_QUERY_TIMEOUT_MS` | both | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
-| `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (51500) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
+| `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (70000) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
 | `IDEMPOTENCY_WAIT_MS` | payments-api | `10000` (0–60000) | Wait for a running request with the same key, then 409 |
 | `IDEMPOTENCY_TTL_HOURS` | payments-api | `24` (1–720) | How long a response can be replayed |
 | `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges (expired keys, old receipts and published events) |
@@ -231,7 +232,7 @@ KAFKA_BROKERS=localhost:9092 PERSISTENCE=postgres npx playwright test   # + outa
 ## What v0.2 checks
 
 - **Idempotency**: `POST /users` needs an `Idempotency-Key`; same key + same body = replay (Mangopay called once, even for 20 concurrent calls); same key + other body = 422; first request still running after `IDEMPOTENCY_WAIT_MS` = 409 + `Retry-After`.
-- **Provider faults** injected with **WireMock** in front of the Prism mock: 503 then recovery, always 503, 400 (no retry), 429, slow answers (timeout), connection reset.
+- **Provider faults** injected with **WireMock** in front of the Prism mock: 503 then recovery, always 503, 400 (no retry), 401 (token renewed once), 429 with or without `Retry-After`, 200 that cannot be used (invalid JSON, no `Id`), slow answers (timeout), connection reset.
 - Retries carry the same key to Mangopay. When it answers `409` (already processed), the original answer is read and used:
   a payer created just before a timeout is not lost ([ADR 0012](docs/adr/0012-mangopay-idempotency.md)).
 

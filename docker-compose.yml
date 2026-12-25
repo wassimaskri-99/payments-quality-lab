@@ -29,6 +29,7 @@ services:
       TEST_HOOKS: ${TEST_HOOKS:-0}
       PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-3000}
       PROVIDER_MAX_ATTEMPTS: ${PROVIDER_MAX_ATTEMPTS:-3}
+      PROVIDER_RETRY_AFTER_MAX_MS: ${PROVIDER_RETRY_AFTER_MAX_MS:-2000}
       KAFKA_BROKERS: ${API_KAFKA_BROKERS:-}
       # memory (default) or postgres: then start with --profile db and run `npm run db:migrate` once
       PERSISTENCE: ${PERSISTENCE:-memory}
