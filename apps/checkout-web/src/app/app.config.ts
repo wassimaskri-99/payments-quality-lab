@@ -5,7 +5,7 @@ import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { PaymentsClient } from '@checkout-client/client';
 import { FindPayer } from './application/find-payer';
 import { FollowPayment } from './application/follow-payment';
-import { ListMyPayments } from './application/my-payments';
+import { ListMyPayments, ReadReceipt } from './application/my-payments';
 import { ReadSession, SignIn, SignOut } from './application/sessions';
 import { SignUp } from './application/sign-up';
 import { StartPayment } from './application/start-payment';
@@ -49,6 +49,7 @@ export const appConfig: ApplicationConfig = {
     { provide: SignUp, useFactory: () => new SignUp(accounts, newKey) },
     { provide: FindPayer, useFactory: () => new FindPayer(payments()) },
     { provide: ListMyPayments, useFactory: () => new ListMyPayments(payments()) },
+    { provide: ReadReceipt, useFactory: () => new ReadReceipt(payments()) },
     {
       provide: StartPayment,
       useFactory: () => new StartPayment(payments(), attempts, newKey, `${location.origin}/espace/paiements/retour`),
