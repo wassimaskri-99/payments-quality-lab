@@ -13,6 +13,7 @@ import { hookUrl, newResourceId } from '@support/events';
 import { aContext, anEvent, aPayin } from '@support/payment-events';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
+import { ApiProcess } from '@support/service-process';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import { TcpProxy } from '@support/tcp-proxy';
 
@@ -192,7 +193,7 @@ test.describe('Webhook on PostgreSQL (persistence)', () => {
   let proxy: TcpProxy;
   test.beforeEach(async ({ freshDatabase }) => {
     proxy = new TcpProxy(LANE.postgres);
-    app = appOn(freshDatabase, await proxy.start());
+    app = appOn(freshDatabase, await proxy.start(), { TEST_HOOKS: '1' }); // its bus in memory plays Kafka
   });
   test.afterEach(async () => {
     await app.close();
@@ -222,7 +223,7 @@ test.describe('Webhook on PostgreSQL (persistence)', () => {
   });
 });
 
-// Not in the group above: its own API has no broker, and its relay would publish the event.
+// Not in the group above: its own API has a bus, and its relay would publish the event.
 test('Kafka unreachable: 200, the event is kept across a restart of the API, and /ready stays 200', async ({
   freshDatabase,
 }) => {
@@ -242,4 +243,50 @@ test('Kafka unreachable: 200, the event is kept across a restart of the API, and
   expect(
     await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.outbox WHERE published_at IS NULL'),
   ).toEqual([{ n: 1 }]);
+});
+
+test('no KAFKA_BROKERS: the API works and says that the events wait; they are tried once a broker is given', async ({
+  freshDatabase,
+}) => {
+  const { user, password } = appSettings(freshDatabase);
+  const settings = {
+    ...{ PERSISTENCE: 'postgres', DB_PORT: String(LANE.postgres), DB_NAME: freshDatabase, DB_USER: user },
+    ...{ DB_PASSWORD: password, LOG: 'on', OUTBOX_POLL_INTERVAL_MS: '20' },
+  };
+  const outbox = () =>
+    sql<{ published: boolean; attempts: number }>(
+      adminSettings(freshDatabase),
+      'SELECT published_at IS NOT NULL AS published, attempts FROM app.outbox',
+    );
+  const api = new ApiProcess({ ...settings, KAFKA_BROKERS: '', IDEMPOTENCY_PURGE_INTERVAL_MS: '100' });
+  await api.start();
+  const resourceId = newResourceId();
+  const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: resourceId, Date: 1765980000 });
+  const answer = async (path: string) => {
+    const res = await fetch(api.url + path);
+    return [res.status, ((await res.json()) as { status: string }).status];
+  };
+  expect(await answer(url)).toEqual([200, 'published']);
+  expect(await answer(url)).toEqual([200, 'duplicate']);
+  expect(await answer('/ready')).toEqual([200, 'ready']);
+  expect(await api.stop()).toBe(0); // the stop would have finished the batch of a relay
+  expect(await outbox()).toEqual([{ published: false, attempts: 0 }]);
+  expect(api.output).toContain('no KAFKA_BROKERS: the events wait in the outbox');
+
+  // nobody listens there: a try is enough to know that this event is not forgotten
+  await api.start({ KAFKA_BROKERS: '127.0.0.1:1', KAFKA_PUBLISH_TIMEOUT_MS: '300' });
+  await expect.poll(async () => (await outbox())[0]!.attempts, { timeout: 10_000 }).toBeGreaterThan(0);
+  await api.stop();
+  // the line that finds an event Kafka does not take: which one, what it holds back, how many tries, since when
+  const line = api.output.split('\n').find(text => text.includes('outbox not published'))!;
+  expect(JSON.parse(line)).toMatchObject({
+    ...{
+      eventId: expect.stringMatching(/^evt_/),
+      resourceId,
+      requestId: expect.any(String),
+      reason: expect.any(String),
+    },
+    ...{ attempts: 1, waitingSince: expect.stringMatching(/^\d{4}-/) },
+  });
+  expect(line).not.toContain('occurredAt'); // of the payload
 });

@@ -36,11 +36,13 @@ import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js'
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
 import { noopMetrics } from '../infrastructure/metrics/noop-metrics.js';
 import { ScryptPasswordHasher } from '../infrastructure/security/scrypt-password-hasher.js';
+import type { PaymentEventPublisher } from '../application/ports/event-publisher.js';
 import type { PaymentProvider } from '../application/ports/payment-provider.js';
 import type { UnitOfWork } from '../application/ports/unit-of-work.js';
 import { randomIds, randomToken, sleep, systemClock } from '../infrastructure/system/system.js';
 import type { Alerts } from './alerts.js';
 import type { AppConfig } from './config.js';
+import { hasEventBus } from './event-bus.js';
 import { createStorage, type Storage } from './storage.js';
 import { untilDone } from './until-done.js';
 
@@ -139,12 +141,17 @@ const buildReads = ({ unitOfWork, payers }: Storage) => ({
   listPayers: new ListPayers(payers),
 });
 
+/** undefined = no relay: nothing waits (memory), or nothing to publish to. */
+const buildRelay = (cfg: AppConfig, { pendingEvents }: Storage, publisher: PaymentEventPublisher) =>
+  pendingEvents && hasEventBus(cfg)
+    ? new RelayOutbox({ pendingEvents, publisher, metrics: noopMetrics, batchSize: cfg.outbox.batchSize })
+    : undefined;
+
 /** Composition root: picks the adapters for each port and builds the use cases. */
 export function buildContainer(cfg: AppConfig, alerts: Alerts) {
   const publisher = createEventPublisher(cfg.kafka);
   const storage = createStorage(cfg.database, publisher, alerts.onStorageProblem);
-  const { payers, pendingEvents, unitOfWork } = storage;
-  const { batchSize } = cfg.outbox;
+  const { payers, unitOfWork } = storage;
   const idempotency = idempotencyFor(payerResponseCodec, storage, cfg);
   const mangopay = new MangopayClient(cfg.provider, { clock: systemClock, sleep });
   const payinProvider = new MangopayPayinGateway(mangopay, cfg.provider.walletId);
@@ -176,7 +183,7 @@ export function buildContainer(cfg: AppConfig, alerts: Alerts) {
       onUnknownSuccess: alerts.onUnknownSuccess,
     }),
     reconcilePayins: new ReconcilePayins({ unitOfWork, settlePayin, clock: systemClock, newRequestId: randomUUID }),
-    relayOutbox: pendingEvents && new RelayOutbox({ pendingEvents, publisher, metrics: noopMetrics, batchSize }),
+    relayOutbox: buildRelay(cfg, storage, publisher),
   };
 }
 

@@ -17,9 +17,10 @@ class ServiceProcess {
     this.url = `http://127.0.0.1:${port}`;
   }
 
-  async start(): Promise<void> {
+  /** `changes`: other settings, for this start only. */
+  async start(changes: Record<string, string> = {}): Promise<void> {
     const child = spawn(process.execPath, ['--import', 'tsx', this.entryPoint], {
-      env: { ...process.env, ...this.env },
+      env: { ...process.env, ...this.env, ...changes },
       stdio: ['inherit', 'pipe', 'pipe'],
     });
     for (const [from, to] of [
