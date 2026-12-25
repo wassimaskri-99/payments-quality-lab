@@ -4,6 +4,7 @@ import type { PostgresDatabase } from './postgres-database.js';
 import { PostgresOutbox } from './postgres-outbox.js';
 import { PostgresPayerRepository } from './postgres-payer-repository.js';
 import { PostgresPayinRepository } from './postgres-payin-repository.js';
+import { PostgresSessionRepository } from './postgres-session-repository.js';
 import { PostgresWebhookDedupStore } from './postgres-webhook-dedup-store.js';
 
 /** One unit of work = one transaction. */
@@ -15,6 +16,7 @@ export class PostgresUnitOfWork implements UnitOfWork {
       work({
         payers: new PostgresPayerRepository(tx),
         accounts: new PostgresAccountRepository(tx),
+        sessions: new PostgresSessionRepository(tx),
         payins: new PostgresPayinRepository(tx),
         receipts: new PostgresWebhookDedupStore(tx),
         outbox: new PostgresOutbox(tx),

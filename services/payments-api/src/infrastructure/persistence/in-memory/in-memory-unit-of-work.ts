@@ -4,6 +4,7 @@ import type { InMemoryPayerRepository } from '../in-memory-payer-repository.js';
 import type { InMemoryAccounts } from './in-memory-accounts.js';
 import { InMemoryPayinRepository, type PayinTable } from './in-memory-payin-repository.js';
 import type { InMemoryReceipts } from './in-memory-receipts.js';
+import type { InMemorySessions } from './in-memory-sessions.js';
 import { Journal } from './journal.js';
 import { KeyedLocks } from './keyed-locks.js';
 
@@ -13,6 +14,7 @@ export interface InMemoryStores {
   readonly payins: PayinTable;
   readonly payers: InMemoryPayerRepository;
   readonly accounts: InMemoryAccounts;
+  readonly sessions: InMemorySessions;
 }
 
 /**
@@ -25,12 +27,13 @@ export class InMemoryUnitOfWork implements UnitOfWork {
   constructor(private readonly stores: InMemoryStores) {}
 
   async run<T>(work: (stores: TransactionalStores) => Promise<T>): Promise<T> {
-    const { payins, payers, accounts, receipts } = this.stores;
+    const { payins, payers, accounts, sessions, receipts } = this.stores;
     const journal = new Journal(this.locks);
     try {
       return await work({
         payers: payers.in(journal),
         accounts: accounts.in(journal),
+        sessions: sessions.in(journal),
         payins: new InMemoryPayinRepository(payins, payers, journal),
         receipts: receipts.in(journal),
         outbox: this.outboxIn(journal),

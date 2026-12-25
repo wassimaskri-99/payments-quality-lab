@@ -7,5 +7,6 @@ import type { Password } from '../../domain/account/value-objects.js';
 export interface PasswordHasher {
   /** Another hash at each call. */
   hash(password: Password): Promise<string>;
-  verify(password: Password, hash: string): Promise<boolean>;
+  /** `hash` undefined = nobody to compare with: the same work, then false, so that the time tells nothing. */
+  verify(password: Password, hash: string | undefined): Promise<boolean>;
 }

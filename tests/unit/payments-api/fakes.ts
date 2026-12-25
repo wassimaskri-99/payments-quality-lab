@@ -28,6 +28,8 @@ import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-ev
 import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
 import { InMemoryAccounts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-accounts';
+import { InMemoryLoginAttempts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-login-attempts';
+import { InMemorySessions } from '@payments-api/infrastructure/persistence/in-memory/in-memory-sessions';
 import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
 import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
 
@@ -173,19 +175,25 @@ export class RecordingMetrics implements Metrics {
 export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublisher()) {
   const payers = new InMemoryPayerRepository();
   const accounts = new InMemoryAccounts(payers);
+  const sessions = new InMemorySessions(accounts);
   const receipts = new InMemoryReceipts();
   const outbox = new DirectOutbox(publisher);
   return {
     payers,
     accounts,
+    sessions,
+    attempts: new InMemoryLoginAttempts(),
     receipts,
-    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts }),
+    unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins: new Map(), payers, accounts, sessions }),
   };
 }
 
 /** Tells how many times a password was hashed or compared: the real one costs 164 ms each time. */
 export class FakePasswordHasher implements PasswordHasher {
   hashed = 0;
+  verified = 0;
+  /** What happens while a password is compared. */
+  onVerify: (() => Promise<void>) | undefined;
   failWith: Error | undefined;
 
   hash(password: Password): Promise<string> {
@@ -194,7 +202,10 @@ export class FakePasswordHasher implements PasswordHasher {
     return Promise.resolve(`hashed(${password})`);
   }
 
-  verify(password: Password, hash: string): Promise<boolean> {
-    return Promise.resolve(hash === `hashed(${password})`);
+  async verify(password: Password, hash: string | undefined): Promise<boolean> {
+    if (this.failWith) throw this.failWith;
+    this.verified++;
+    await this.onVerify?.();
+    return hash === `hashed(${password})`;
   }
 }

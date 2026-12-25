@@ -1,14 +1,17 @@
 import type { AccountRepository } from '../../../application/ports/account-repository.js';
-import type { Account } from '../../../domain/account/account.js';
+import type { Account, AdminAccount } from '../../../domain/account/account.js';
 import type { LoginEmail } from '../../../domain/account/value-objects.js';
 import { ACCOUNT_COLUMNS, type AccountRow, toAccount, toAccountValues } from './account.row.js';
 import type { SqlSession } from './sql-session.js';
 
 // A simultaneous account with the same e-mail waits here until the first transaction ends.
 const CREATE = `
-  INSERT INTO app.accounts (${ACCOUNT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)
+  INSERT INTO app.accounts (${ACCOUNT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7)
   ON CONFLICT (email) DO NOTHING`;
 const BY_EMAIL = `SELECT ${ACCOUNT_COLUMNS} FROM app.accounts WHERE email = $1`;
+// always in the same order: two API instances that start together never wait for each other
+const ADMINS = `SELECT ${ACCOUNT_COLUMNS} FROM app.accounts WHERE role = 'admin' ORDER BY id`;
+const UPDATE_ADMIN = `UPDATE app.accounts SET password_hash = $2, disabled_at = $3 WHERE id = $1 AND role = 'admin'`;
 
 export class PostgresAccountRepository implements AccountRepository {
   constructor(private readonly db: SqlSession) {}
@@ -20,5 +23,15 @@ export class PostgresAccountRepository implements AccountRepository {
   async findByEmail(email: LoginEmail): Promise<Account | undefined> {
     const [row] = await this.db.query<AccountRow>(BY_EMAIL, [email]);
     return row && toAccount(row);
+  }
+
+  async findAdmins(): Promise<readonly AdminAccount[]> {
+    const accounts = (await this.db.query<AccountRow>(ADMINS)).map(toAccount);
+    return accounts.filter(account => account.role === 'admin');
+  }
+
+  async updateAdmin({ id, passwordHash, disabledAt }: AdminAccount): Promise<void> {
+    const updated = await this.db.execute(UPDATE_ADMIN, [id, passwordHash, disabledAt ?? null]);
+    if (updated !== 1) throw new Error('Admin to update not found');
   }
 }

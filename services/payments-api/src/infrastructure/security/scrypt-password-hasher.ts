@@ -16,6 +16,9 @@ const FORMAT = new RegExp(`^${PREFIX}:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$`);
 
 export const isPasswordHash = (raw: string): boolean => FORMAT.test(raw);
 
+/** Compared with when there is no account: no password gives it. */
+const NOBODY = `${PREFIX}:${'A'.repeat(22)}:${'A'.repeat(43)}`;
+
 const derive = (password: Password, salt: Buffer): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     scrypt(password, salt, HASH_BYTES, COST, (error, key) => (error ? reject(error) : resolve(key)));
@@ -30,7 +33,7 @@ export class ScryptPasswordHasher implements PasswordHasher {
     return [PREFIX, salt.toString('base64url'), key.toString('base64url')].join(':');
   }
 
-  async verify(password: Password, hash: string): Promise<boolean> {
+  async verify(password: Password, hash: string = NOBODY): Promise<boolean> {
     if (!isPasswordHash(hash)) throw new Error('Stored password hash is unreadable');
     const [salt = '', expected = ''] = hash.split(':').slice(-2);
     const key = await this.queue.run(() => derive(password, Buffer.from(salt, 'base64url')));

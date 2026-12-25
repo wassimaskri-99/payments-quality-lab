@@ -23,6 +23,13 @@ test.describe('ScryptPasswordHasher (unit, real scrypt)', () => {
     expect(await new ScryptPasswordHasher().verify(PASSWORD, known)).toBe(true);
   });
 
+  test('nobody to compare with: the same scrypt is done, and the answer is no', async () => {
+    const hasher = new ScryptPasswordHasher();
+    const waiting = Array.from({ length: 22 }, () => hasher.verify(PASSWORD, undefined));
+    await expect(hasher.verify(PASSWORD, undefined)).rejects.toMatchObject({ code: 'TOO_MANY_ATTEMPTS' }); // it queues too
+    expect(new Set(await Promise.all(waiting))).toEqual(new Set([false]));
+  });
+
   test('a stored hash that is not one is our fault: an error that does not repeat it', async () => {
     const reading = new ScryptPasswordHasher().verify(PASSWORD, 'plain-text-password');
     await expect(reading).rejects.toThrow(/^Stored password hash is unreadable$/);
