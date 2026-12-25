@@ -47,7 +47,15 @@ Feature: Correlation — X-Request-Id on every response, success or error
     Then status 400
     And match karate.response.header('X-Request-Id') == uuidPattern
 
+  Scenario: present on a 401 without a session
+    Given path 'users', 'usr_000000000000'
+    When method get
+    Then status 401
+    And match karate.response.header('X-Request-Id') == uuidPattern
+
   Scenario: present on a 404 for an unknown payer
+    * def me = call read('classpath:common/session.feature')
+    * configure headers = { Cookie: '#(me.cookie)' }
     Given path 'users', 'usr_000000000000'
     When method get
     Then status 404

@@ -2,6 +2,10 @@ package payments;
 
 import com.intuit.karate.Results;
 import com.intuit.karate.Runner;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -21,7 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       Default "~@resilience;~@kafka": what needs no WireMock and no broker. Examples: "@smoke",
  *       "@resilience", "@kafka", "~@ignore" (everything).</li>
  *   <li>-Dpersistence: memory or postgres, how the API stores its data. Selects the scenarios of that mode while
- *       Kafka is down (API started with TEST_HOOKS=1). Empty: those scenarios are not run.</li>
+ *       Kafka is down. Also says that the API was started with TEST_HOOKS=1: empty (a deployed environment), the
+ *       scenarios that need its hooks (@kafka-down, @test-hooks) are not run.</li>
  *   <li>-Dthreads: scenarios run in parallel (default 4), except the ones tagged @exclusive.</li>
  *   <li>-DreportDir: where the HTML report goes (default target/karate-reports).</li>
  * </ul>
@@ -38,11 +43,20 @@ class PaymentsApiTest {
         String persistence = property("persistence", "");
         // memory and postgres do not give the same answers while Kafka is down
         tags.add(persistence.isEmpty() ? "~@kafka-down" : "~@kafka-down-not-" + persistence);
+        if (persistence.isEmpty()) tags.add("~@test-hooks");
         return tags;
     }
 
+    /** Karate keeps the arguments of every call in these files, without its masking: passwords and session tokens. */
+    private static void deleteUnmaskedResults(Path reports) throws IOException {
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(reports, "*.karate-json.txt")) {
+            for (Path file : files) Files.delete(file);
+        }
+    }
+
     @Test
-    void suite() {
+    void suite() throws IOException {
+        String reportDir = property("reportDir", "target/karate-reports");
         List<String> tags = tags();
         ContractConformance conformance = ContractConformance.start(
                 property("contractsDir", "../../contracts"), property("baseUrl", ""), property("ledgerUrl", ""));
@@ -51,10 +65,11 @@ class PaymentsApiTest {
                 .tags(tags)
                 .hook(new ExclusiveScenarios())
                 .hook(conformance)
-                .reportDir(property("reportDir", "target/karate-reports"))
+                .reportDir(reportDir)
                 .outputJunitXml(true)
                 .outputCucumberJson(true)
                 .parallel(threads);
+        deleteUnmaskedResults(Path.of(reportDir));
         System.out.println(conformance.report());
         assertTrue(results.getScenariosTotal() > 0, "no scenario selected by tags " + tags);
         assertEquals(0, results.getFailCount(), results.getErrorMessages());
