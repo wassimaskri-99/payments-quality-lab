@@ -36,6 +36,11 @@ export class StartPayment {
     return opened.at(-1)?.paymentId;
   }
 
+  /** Its result has not been shown yet: asking for the same amount again goes on with this payment. */
+  isInProgress(paymentId: string): boolean {
+    return this.attempts.read().some(attempt => attempt.paymentId === paymentId);
+  }
+
   /** The person leaves for the page of this payment, maybe one begun before others: it is the latest one again. */
   opened(paymentId: string): void {
     const attempts = this.attempts.read();

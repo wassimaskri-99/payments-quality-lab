@@ -38,6 +38,8 @@ export class PayForm {
   protected readonly failure = signal<PaymentsFailure | undefined>(undefined);
   /** The submission whose answer is waited for on this page; undefined once the person has left it. */
   private current: symbol | undefined;
+  /** The payment this form has sent the person to. */
+  private left: string | undefined;
   private readonly problem = signal<AmountProblem | undefined>(undefined);
   protected readonly message = computed(() => amountMessage(this.problem()));
 
@@ -66,14 +68,19 @@ export class PayForm {
     }
   }
 
-  /** "Back" from Mangopay can show this page exactly as it was left: the button must work again. */
+  /**
+   * "Back" from Mangopay can show this page exactly as it was left: the button must work again. The amount of a payment
+   * whose result was seen since goes away: one click would pay it a second time.
+   */
   protected shownAgain(event: PageTransitionEvent): void {
     if (!event.persisted) return;
     this.current = undefined;
+    if (this.left !== undefined && !this.startPayment.isInProgress(this.left)) this.form.reset();
     this.sending.set(false);
   }
 
   private leaveFor({ paymentId, redirectUrl }: PaymentStart & { readonly kind: 'started' }): void {
+    this.left = paymentId;
     this.startPayment.opened(paymentId);
     this.document.location.assign(redirectUrl);
   }
