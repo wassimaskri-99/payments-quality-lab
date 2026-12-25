@@ -196,3 +196,17 @@ for (const [currency, shown] of [
     await expect(page.getByText(/25,00\s€/)).toHaveCount(0);
   });
 }
+
+for (const [path, title] of [
+  ['paiements/pay_', 'Paiement introuvable'],
+  ['payeurs/usr_', 'Dossier introuvable'],
+] as const) {
+  test(`an address with an id that is too long, ${path}…: "${title}", nothing about a name or an e-mail`, async ({
+    page,
+  }) => {
+    await page.goto(`/${path}${'a'.repeat(120)}`);
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(title);
+    await expect(alert).not.toContainText('e-mail');
+  });
+}

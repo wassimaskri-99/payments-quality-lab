@@ -69,10 +69,18 @@ const PAYMENT_NOT_FOUND: Notice = {
   text: "Vérifiez l'adresse de la page.",
   canRetry: false,
 };
+const PAYER_NOT_FOUND: Notice = {
+  title: 'Dossier introuvable',
+  text: "Vérifiez l'adresse de la page.",
+  canRetry: false,
+};
 
 export function failureNotice(failure: PaymentsFailure, attempt: Attempt): Notice {
+  // to a read, "refused" means that no payer and no payment can have this id
+  const nothingThere = failure.kind === 'notFound' || failure.kind === 'refused';
+  if (attempt === 'findPayment' && nothingThere) return PAYMENT_NOT_FOUND;
+  if (attempt === 'find' && nothingThere) return PAYER_NOT_FOUND;
   if (attempt === 'pay' && failure.kind === 'refused') return PAYMENT_REFUSED;
-  if (attempt === 'findPayment' && failure.kind === 'notFound') return PAYMENT_NOT_FOUND;
   return commonNotice(failure, NO_DUPLICATE[attempt]);
 }
 
@@ -105,6 +113,6 @@ function commonNotice({ kind, details }: PaymentsFailure, reassurance: string): 
     case 'keyReused':
       return { title: "Votre demande n'a pas pu être envoyée", text: 'Réessayez.', canRetry: true };
     case 'notFound':
-      return { title: 'Dossier introuvable', text: "Vérifiez l'adresse de la page.", canRetry: false };
+      return PAYER_NOT_FOUND;
   }
 }
