@@ -1,11 +1,19 @@
 import { expect, test } from '@playwright/test';
 import type { ProviderFailure } from '@payments-api/application/ports/payment-provider';
+import { CreateRefund } from '@payments-api/application/use-cases/create-refund';
+import { ReconcileRefunds } from '@payments-api/application/use-cases/reconcile-refunds';
+import { SendRefund } from '@payments-api/application/use-cases/send-refund';
+import { SettleRefund } from '@payments-api/application/use-cases/settle-refund';
+import { settlePayin } from '@payments-api/domain/payin/payin';
 import { Money } from '@payments-api/domain/payin/value-objects';
 import { RefundId } from '@payments-api/domain/refund/refund';
 import { MangopayClient } from '@payments-api/infrastructure/mangopay/mangopay-client';
 import { MangopayRefundGateway } from '@payments-api/infrastructure/mangopay/mangopay-refund-gateway';
+import { aContext, aPayin } from '@support/payment-events';
 import { type ScriptedAnswer, startScriptedMangopay } from '@support/scripted-mangopay';
-import { context, fixedClock } from './fakes';
+import { aPayer } from '@support/suites/payer-repository.suite';
+import { anAdmin } from '@support/suites/session-storage.suite';
+import { context, fixedClock, inMemoryStores, sequentialIds } from './fakes';
 
 const request = {
   refundId: RefundId.parse('ref_0123456789ab'),
@@ -113,4 +121,80 @@ test.describe('MangopayRefundGateway (unit, scripted Mangopay)', () => {
     expect(await already('400', {})).toBe('REJECTED 400');
     expect(await already('500', {})).toBe('UNAVAILABLE 500');
   });
+});
+
+test.describe('A refund whose first answer was lost (unit, scripted Mangopay)', () => {
+  const START = Date.parse('2026-12-25T10:00:00.000Z');
+  const TOKEN: ScriptedAnswer = { body: '{"access_token":"t","expires_in":3600}' };
+  /** Mangopay does it, and the connection is cut in its answer. */
+  const LOST: ScriptedAnswer = { cutAfterHeaders: true };
+
+  /** A pay-in of 25.00 EUR, paid; two clients of Mangopay, as in the API: that of the requests and that of the pass. */
+  async function setUp(script: ScriptedAnswer[], tokens: ScriptedAnswer[]) {
+    let ms = START;
+    const clock = { now: () => new Date(ms) };
+    const { payers, unitOfWork } = inMemoryStores();
+    const payer = await payers.save(aPayer());
+    const payin = settlePayin(aPayin(payer.id), { status: 'SUCCEEDED' }, clock.now());
+    await unitOfWork.run(async ({ payins }) => {
+      await payins.create({ ...payin, status: 'CREATED' }, aContext());
+      await payins.changeStatus(payin, 'CREATED', aContext());
+    });
+    const mangopay = await startScriptedMangopay(script, tokens);
+    const config = { baseUrl: mangopay.url, clientId: 'c', apiKey: 'k', timeoutMs: 500, maxAttempts: 1 };
+    const time = { clock, sleep: () => Promise.resolve() };
+    const sender = () => {
+      const provider = new MangopayRefundGateway(
+        new MangopayClient({ ...config, backoffMs: 0, retryAfterMaxMs: 0 }, time),
+      );
+      return { provider, sendRefund: new SendRefund({ provider, unitOfWork, payers, clock }) };
+    };
+    const create = new CreateRefund({
+      ...{ unitOfWork, payers, clock, sendRefund: sender().sendRefund, ids: sequentialIds() },
+      onUnknownResult: () => undefined,
+    });
+    const reconcile = new ReconcileRefunds({
+      ...{ unitOfWork, clock, newRequestId: () => context().requestId },
+      settleRefund: new SettleRefund({ ...sender(), unitOfWork, clock }),
+    });
+    const { id: accountId, email } = anAdmin();
+    return {
+      mangopay,
+      refundAll: async (idempotencyKey: string) => {
+        const requestedBy = { accountId, email };
+        const { refund } = await create.execute(
+          { payinId: payin.id, amount: payin.amount, idempotencyKey, requestedBy },
+          context(),
+        );
+        return refund;
+      },
+      passLater: () => {
+        ms += 6 * 60_000;
+        return reconcile.execute(new AbortController().signal);
+      },
+      statusOf: (id: string) =>
+        unitOfWork.run(async ({ refunds }) => (await refunds.findById(RefundId.parse(id)))?.status),
+    };
+  }
+
+  for (const [what, script, tokens] of [
+    ['no token (400)', [LOST], [TOKEN, { status: 400 }]],
+    ['no token (401)', [LOST], [TOKEN, { status: 401 }]],
+    ['no token (404)', [LOST], [TOKEN, { status: 404 }]],
+    ['no new token (400) after a 401', [LOST, { status: 401 }], [TOKEN, TOKEN, { status: 400 }]],
+    ['the first answer unreadable (404)', [LOST, { status: 409 }, { status: 404 }], [TOKEN]],
+    ['the first answer unreadable (400)', [LOST, { status: 409 }, { status: 400 }], [TOKEN]],
+  ] satisfies [string, ScriptedAnswer[], ScriptedAnswer[]][]) {
+    test(`asked again, ${what}: still CREATED, its amount cannot be given back a second time`, async () => {
+      const { mangopay, refundAll, passLater, statusOf } = await setUp(script, tokens);
+      const first = await refundAll('key-1-0123456789abcdef');
+      const pass = await passLater();
+      const status = await statusOf(first.id);
+      const second = await refundAll('key-2-0123456789abcdef').catch((error: unknown) => error);
+      await mangopay.stop();
+      expect(pass).toMatchObject({ settled: 0, unknown: 0, failures: [{ id: first.id }] });
+      expect([first.status, status]).toEqual(['CREATED', 'CREATED']);
+      expect(second).toMatchObject({ code: 'REFUND_EXCEEDS_PAYIN' });
+    });
+  }
 });

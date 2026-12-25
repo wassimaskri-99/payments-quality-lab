@@ -125,11 +125,21 @@ test.describe('MangopayClient: the token is refused (unit)', () => {
     expect(calls).toHaveLength(1);
   });
 
-  test('wrong client id or API key (401 to the token request itself): refused after one request', async () => {
-    const { outcome, calls, tokenCalls } = await sendTo([CREATED], { tokens: [{ status: 401 }] });
-    expect(failureIn(outcome)).toEqual(failure('REJECTED', 1, 401));
-    expect([tokenCalls.length, calls.length]).toEqual([1, 0]);
-  });
+  for (const status of [400, 401, 403, 404, 408, 409]) {
+    test(`${status} to the token request itself: one request, and nothing is said of the call, which was not sent`, async () => {
+      const { outcome, calls, tokenCalls } = await sendTo([CREATED], { tokens: [{ status }] });
+      expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 1)); // no status: a 404 or a 409 would be taken for that of the call
+      expect((outcome as Error).message).toBe(`Provider gave no token (${status})`);
+      expect([tokenCalls.length, calls.length]).toEqual([1, 0]);
+    });
+
+    test(`${status} to the request of the new token, after a 401: UNAVAILABLE too, both requests counted`, async () => {
+      const firstToken = { body: '{"access_token":"token-1","expires_in":3600}' };
+      const { outcome, calls } = await sendTo([{ status: 401 }, CREATED], { tokens: [firstToken, { status }] });
+      expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 2));
+      expect(calls).toHaveLength(1);
+    });
+  }
 
   test('a call refused after another one has renewed the token uses that token', async () => {
     let release: () => void = () => undefined;
@@ -178,10 +188,13 @@ test.describe('MangopayClient: the token is refused (unit)', () => {
     expect(mangopay.tokenCalls).toHaveLength(2);
   });
 
-  test('the original answer cannot be read with this token: UNAVAILABLE, the client sends the same key again', async () => {
-    const { outcome } = await sendTo([{ status: 409 }, { status: 401 }]);
-    expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 1));
-  });
+  for (const status of [400, 401, 403, 404, 408, 409]) {
+    test(`the original answer cannot be read (${status}): UNAVAILABLE, the client sends the same key again`, async () => {
+      const { outcome, calls } = await sendTo([{ status: 409 }, { status }]);
+      expect(failureIn(outcome)).toEqual(failure('UNAVAILABLE', 1));
+      expect(calls).toHaveLength(2);
+    });
+  }
 });
 
 test.describe('MangopayClient: too many requests (unit)', () => {

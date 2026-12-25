@@ -21,9 +21,9 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   3. One transaction: Mangopay's id, status and event, only if the refund is still `CREATED`.
 - **Outcome of step 2.** `REJECTED`: refund `FAILED`, its amount is free again, except for `401`, `403` and `408`: they are given before
   Mangopay looks at the key, so they say nothing of an earlier try and count as `UNAVAILABLE`. `TIMEOUT` or `UNAVAILABLE`: nobody knows, the refund
-  stays `CREATED` and keeps its amount. **Known gap**: a token request refused with another 4xx (`400`, `404`) is still taken for a
-  refusal of the refund, although the refund was not asked: it frees an amount that an earlier try may have given back. To correct
-  before real money. The answer is `201` with the refund in all three cases: it exists, its status tells the rest.
+  stays `CREATED` and keeps its amount. A token request refused, whatever its status, and an original answer that cannot be read are
+  `UNAVAILABLE` too ([ADR 0012](0012-mangopay-idempotency.md)): the refund itself was not refused. The answer is `201`
+  with the refund in all three cases: it exists, its status tells the rest.
 - **Our own `Idempotency-Key`** is `request_key`, in the same transaction as the refund: no lease. Same key and content: the refund
   as it is now (`Idempotent-Replayed: true`), Mangopay is not asked. Other content: `422`. Kept as long as the refund.
 - **Result later.** `PAYIN_REFUND_SUCCEEDED | FAILED` only says "look": the refund is read again at Mangopay (id, pay-in, amount and

@@ -27,10 +27,20 @@ const hasStatus = (error: unknown, status: number): error is ProviderFailure =>
   error instanceof ProviderFailure && error.status === status;
 
 /**
+ * A token request refused says nothing of the call, which was not sent: an earlier try with the same key may have done the work,
+ * so never REJECTED (docs/adr/0012). Its status is in the message only: as a status it would be taken for that of the call.
+ */
+function asNoToken(error: unknown): never {
+  if (!(error instanceof ProviderFailure) || error.kind !== 'REJECTED') throw error;
+  throw new ProviderFailure('UNAVAILABLE', `Provider gave no token (${error.status})`, error.attempts);
+}
+
+/**
  * Everything every Mangopay adapter needs, in one place: OAuth2 client-credentials token (cached until shortly
  * before it expires, renewed once when Mangopay refuses it), timeout + retries (resilient-http.ts), the X-Request-Id
  * correlation header, and the original answer of a request Mangopay has already processed (409).
- * Throws only ProviderFailure. The body of the answer is unchecked: each adapter maps it with its own mapper.
+ * Throws only ProviderFailure; REJECTED = the call itself was refused, never the token request.
+ * The body of the answer is unchecked: each adapter maps it with its own mapper.
  */
 export class MangopayClient {
   private token: { value: string; expiresAt: number } | undefined;
@@ -130,6 +140,7 @@ export class MangopayClient {
       'X-Request-Id': ctx.requestId,
     };
     const init = { method: 'POST', headers, body: 'grant_type=client_credentials' };
-    return callWithRetry({ url: `${this.cfg.baseUrl}/v2.01/oauth/token`, init }, this.cfg, this.time);
+    const url = `${this.cfg.baseUrl}/v2.01/oauth/token`;
+    return callWithRetry({ url, init }, this.cfg, this.time).catch(asNoToken);
   }
 }

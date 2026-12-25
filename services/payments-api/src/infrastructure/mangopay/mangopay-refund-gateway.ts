@@ -8,7 +8,7 @@ import { fromCreatedRefundDto, toCreateRefundDto, toRefundResult } from './mango
 
 /**
  * Refusals given before Mangopay looks at the Idempotency-Key: they say nothing of an earlier try with the same key, which may
- * have moved the money.
+ * have moved the money. A token request refused never comes here as REJECTED (mangopay-client.ts).
  */
 const BEFORE_THE_KEY = [401, 403, 408];
 

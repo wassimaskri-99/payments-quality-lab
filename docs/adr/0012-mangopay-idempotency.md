@@ -30,6 +30,8 @@ only, while we accept 16 to 64 characters and `_`. And `POST /users/natural` was
 - A `401` means the token was refused before any work: one new token, and the same call with the same key. A second `401` is
   `PROVIDER_REJECTED`. The lookup after a `409` does not renew the token: it ends as `PROVIDER_UNAVAILABLE`, and the next
   request with the same key does.
+- A token request refused (any 4xx) is `PROVIDER_UNAVAILABLE`, for every operation: the call was not sent, and an earlier try with
+  the same key may have done the work. "Rejected" would let the client correct a request that is right, with another key.
 - The lease ([ADR 0009](0009-idempotency-lease.md)) covers five calls (token, call, new token, call, lookup), each with
   3 timeouts of 3 s and 2 waits of 2 s (`PROVIDER_RETRY_AFTER_MAX_MS`): 70 s by default. After a crash the key stays locked
   that long.
