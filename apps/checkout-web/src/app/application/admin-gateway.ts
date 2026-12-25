@@ -24,7 +24,8 @@ export interface Period {
 
 /** Port to payments-api: what an admin does. Throws PaymentsFailure only. */
 export interface AdminGateway {
-  searchPayments(filters: PaymentFilters, after?: string): Promise<Page<PaymentWithPayer>>;
+  /** `size`: how many for one page, when it matters. */
+  searchPayments(filters: PaymentFilters, after?: string, size?: number): Promise<Page<PaymentWithPayer>>;
   readPayment(paymentId: string): Promise<PaymentRecord>;
   /** One refund for one key, whatever the number of calls: the same key must be sent until an answer is received. */
   refund(order: RefundOrder, idempotencyKey: string): Promise<Refund>;

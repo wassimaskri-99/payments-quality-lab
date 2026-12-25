@@ -5,6 +5,7 @@ import { SearchPayments } from '../../application/admin-reads';
 import type { PaymentFilters } from '../../domain/payment-filters';
 import { FailureNotice } from '../failure-notice';
 import { loadedList } from '../loaded';
+import { ExportButton } from './export-button';
 import { fromAddress, toAddress } from './filter-address';
 import { PaymentFilterForm } from './payment-filter-form';
 import { PaymentTable } from './payment-table';
@@ -12,7 +13,7 @@ import { PaymentTable } from './payment-table';
 @Component({
   selector: 'app-payments-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FailureNotice, PaymentFilterForm, PaymentTable],
+  imports: [ExportButton, FailureNotice, PaymentFilterForm, PaymentTable],
   template: `
     <h1>Paiements</h1>
     <app-payment-filter-form [filters]="filters()" (apply)="search($event)" />
@@ -30,6 +31,7 @@ import { PaymentTable } from './payment-table';
     } @else if (payments.items().length === 0) {
       <p class="lead">Aucun paiement ne correspond à ces filtres.</p>
     } @else {
+      <app-export-button [filters]="filters()" />
       <app-payment-table [of]="payments" />
     }
   `,

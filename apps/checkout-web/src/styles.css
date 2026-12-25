@@ -466,6 +466,37 @@ thead th {
   }
 }
 
+/* The filters are longer than a narrow screen: folded there, always shown elsewhere. */
+@media (min-width: 48.001rem) {
+  .narrow-only {
+    display: none;
+  }
+}
+
+@media (max-width: 48rem) {
+  .filters.folded {
+    display: none;
+  }
+
+  .narrow-only {
+    margin: 0.5rem 0 1rem;
+  }
+}
+
+/* What was read, and the button to read it again. */
+.reading {
+  margin-top: 0.75rem;
+}
+
+.reading .hint {
+  margin: 0;
+}
+
+app-export-button {
+  display: block;
+  margin: 1rem 0;
+}
+
 @media print {
   :root {
     color-scheme: light;

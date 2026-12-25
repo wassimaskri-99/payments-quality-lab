@@ -51,6 +51,12 @@ describe('HttpAdminGateway', () => {
     });
   });
 
+  it('asks for larger pages when told to', async () => {
+    const fetch = answerWith(200, { items: [] });
+    await gateway.searchPayments({ status: 'FAILED' }, undefined, 100);
+    expect(Object.fromEntries(askedUrl(fetch).searchParams)).toEqual({ status: 'FAILED', limit: '100' });
+  });
+
   it('asks for nothing more than what is given', async () => {
     const fetch = answerWith(200, { items: [] });
     await gateway.searchPayments({});

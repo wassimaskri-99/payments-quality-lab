@@ -70,6 +70,15 @@ export class CheckoutPage {
     await expect(this.heading('Tableau de bord')).toBeVisible();
   }
 
+  readonly foldedFilters = () => this.page.getByRole('button', { name: /^Filtres/ });
+
+  /** On a narrow screen the filters are folded; elsewhere this does nothing. */
+  async openFilters() {
+    const button = this.foldedFilters();
+    await expect(this.page.getByRole('heading', { name: 'Paiements', exact: true })).toBeVisible();
+    if ((await button.isVisible()) && (await button.getAttribute('aria-expanded')) === 'false') await button.click();
+  }
+
   async expectAccessible() {
     const { violations } = await new AxeBuilder({ page: this.page }).analyze();
     expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);

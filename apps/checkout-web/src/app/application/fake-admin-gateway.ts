@@ -33,6 +33,7 @@ export const aRecord = (id: string, amountInCents = 2500): PaymentRecord => ({
 export class FakeAdminGateway extends FakeAnswers implements AdminGateway {
   readonly keys: string[] = [];
   readonly searches: PaymentFilters[] = [];
+  readonly sizes: (number | undefined)[] = [];
   readonly periods: Period[] = [];
   private readonly records: Map<string, PaymentRecord>;
   private readonly refunds = new Map<string, Refund>();
@@ -44,8 +45,9 @@ export class FakeAdminGateway extends FakeAnswers implements AdminGateway {
     this.records = new Map(records.map(record => [record.payment.id, record]));
   }
 
-  searchPayments(filters: PaymentFilters, after?: string): Promise<Page<PaymentWithPayer>> {
+  searchPayments(filters: PaymentFilters, after?: string, size?: number): Promise<Page<PaymentWithPayer>> {
     this.searches.push(filters);
+    this.sizes.push(size);
     return this.answer(() => pageOf([...this.records.values()], after));
   }
 

@@ -55,6 +55,17 @@ test('the numbers of the period, and a ledger that does not answer is said', asy
   await expect(checkout.menu('Tableau de bord')).toHaveAttribute('aria-current', 'page');
 });
 
+test('"Actualiser" reads the numbers again, and keeps the period and the focus', async ({ page, checkout }) => {
+  await checkout.signInAsAdmin();
+  await page.goto('/admin?periode=30j');
+  const refresh = page.getByRole('button', { name: 'Actualiser' });
+  await page.route(DASHBOARD, route => route.fulfill({ json: badDay }));
+  await refresh.press('Enter');
+  await expect(page.getByRole('row').filter({ hasText: 'EUR' }).first()).toContainText(/12\s345,67/);
+  await expect(refresh).toBeFocused();
+  await expect(page).toHaveURL(/\?periode=30j$/);
+});
+
 test('each alert is a sentence, with the payments to look at', async ({ page, checkout }) => {
   await page.route(DASHBOARD, route => route.fulfill({ json: badDay }));
   await checkout.signInAsAdmin();

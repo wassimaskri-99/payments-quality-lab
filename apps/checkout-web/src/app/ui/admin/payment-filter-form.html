@@ -1,5 +1,17 @@
+<button
+  #toggle
+  type="button"
+  class="secondary narrow-only"
+  aria-controls="filters"
+  [attr.aria-expanded]="opened()"
+  (click)="opened.set(!opened())"
+>
+  Filtres{{ active() > 0 ? ' (' + active() + ')' : '' }}
+</button>
 <form
+  id="filters"
   class="filters"
+  [class.folded]="!opened()"
   [formGroup]="form"
   (ngSubmit)="submit()"
   novalidate

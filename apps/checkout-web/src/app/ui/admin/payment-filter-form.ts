@@ -3,10 +3,12 @@ import {
   Component,
   computed,
   effect,
+  type ElementRef,
   inject,
   input,
   output,
   signal,
+  viewChild,
   viewChildren,
 } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
@@ -53,6 +55,10 @@ export class PaymentFilterForm {
   readonly filters = input.required<PaymentFilters>();
   readonly apply = output<PaymentFilters>();
   private readonly inputs = viewChildren(TextField);
+  private readonly toggle = viewChild.required<ElementRef<HTMLButtonElement>>('toggle');
+  /** On a narrow screen only: the filters are longer than the screen, and the payments come after them. */
+  protected readonly opened = signal(false);
+  protected readonly active = computed(() => Object.keys(this.filters()).length);
   protected readonly form = inject(NonNullableFormBuilder).group(typedFilters({}));
   protected readonly fields = FIELDS;
   protected readonly choices = [
@@ -80,8 +86,11 @@ export class PaymentFilterForm {
     const { filters, problems } = checkFilters(this.form.getRawValue());
     this.problems.set(problems);
     const wrong = FIELDS.findIndex(({ name }) => problems[name] !== undefined);
-    if (wrong === -1) return this.apply.emit(filters);
-    this.inputs()[wrong]?.focus();
+    if (wrong !== -1) return this.inputs()[wrong]?.focus();
+    this.apply.emit(filters);
+    this.opened.set(false);
+    // on a narrow screen the button that was pressed is folded away; on a wide one, this one cannot be seen nor focused
+    this.toggle().nativeElement.focus();
   }
 
   protected clear(): void {

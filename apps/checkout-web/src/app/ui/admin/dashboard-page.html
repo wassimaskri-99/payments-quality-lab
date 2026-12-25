@@ -1,5 +1,5 @@
 <h1>Tableau de bord</h1>
-<nav class="periods" aria-label="Période">
+<nav class="choices" aria-label="Période">
   @for (choice of periods; track choice.name) {
   <a
     routerLink="/admin"
@@ -20,9 +20,14 @@
 } @else if (!result) {
 <p role="status">Chargement du tableau de bord…</p>
 } @else { @let board = result.value;
-<p class="hint">
-  Du {{ board.from | date: "d MMMM 'à' HH:mm" : '' : 'fr' }} au {{ board.to | date: "d MMMM 'à' HH:mm" : '' : 'fr' }}.
-</p>
+<div class="actions reading">
+  <p class="hint">
+    Du {{ board.from | date: "d MMMM 'à' HH:mm" : '' : 'fr' }} au {{ board.to | date: "d MMMM 'à' HH:mm" : '' : 'fr' }}.
+  </p>
+  <button type="button" class="secondary" [attr.aria-disabled]="dashboard.loading()" (click)="dashboard.retry()">
+    {{ dashboard.loading() ? 'Actualisation…' : 'Actualiser' }}
+  </button>
+</div>
 
 <h2>Alertes</h2>
 @if (alerts().length === 0) {

@@ -23,8 +23,9 @@ export class HttpAdminGateway implements AdminGateway {
     private readonly calls = new ApiCalls(),
   ) {}
 
-  searchPayments(filters: PaymentFilters, after?: string): Promise<Page<PaymentWithPayer>> {
-    return this.calls.run(this.client.adminListPayins(toQuery(filters, after)), toPage(withPayer));
+  searchPayments(filters: PaymentFilters, after?: string, size?: number): Promise<Page<PaymentWithPayer>> {
+    const query = { ...toQuery(filters, after), ...(size !== undefined && { limit: String(size) }) };
+    return this.calls.run(this.client.adminListPayins(query), toPage(withPayer));
   }
 
   readPayment(paymentId: string): Promise<PaymentRecord> {

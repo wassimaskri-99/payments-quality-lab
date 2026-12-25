@@ -7,8 +7,8 @@ Front-end de paiement (Angular 22) : compte, paiement par carte sur la page de M
 | Adresse | Pour qui | Contenu |
 |---|---|---|
 | `/connexion`, `/inscription` | personne n'est connecté | session, compte |
-| `/espace` | user | historique ; `/payer`, `/profil`, `/paiements/:id`, `/paiements/:id/recu` (à imprimer), `/paiements/retour` |
-| `/admin` | admin | tableau de bord ; `/paiements` (filtres dans l'adresse), `/paiements/:id` (remboursement), `/payeurs`, `/payeurs/:id` |
+| `/espace` | user | historique (`?statut=`) ; `/payer`, `/profil` (changer son mot de passe), `/paiements/:id`, `/paiements/:id/recu` (à imprimer), `/paiements/retour` |
+| `/admin` | admin | tableau de bord ; `/paiements` (filtres dans l'adresse, export CSV), `/paiements/:id` (remboursement), `/payeurs`, `/payeurs/:id` |
 
 Chaque espace est chargé à son ouverture : un user ne reçoit jamais le code de l'admin. Les gardes protègent l'écran, pas les
 données : l'API décide ([ADR 0014](../../docs/adr/0014-accounts-sessions-authorisation.md)).
@@ -20,6 +20,8 @@ données : l'API décide ([ADR 0014](../../docs/adr/0014-accounts-sessions-autho
 - Déconnexion : la page est rechargée et rien ne reste dans l'onglet ; les autres onglets reviennent à la connexion. Une page
   rendue par « retour » est cachée jusqu'à ce que l'API ait dit qui est là.
 - Une autre personne se connecte : ce que l'onglet retenait de la première est effacé.
+- Changer son mot de passe demande l'actuel, ferme les sessions des autres appareils et garde celle-ci. Réponse perdue : la page dit
+  que le nouveau est peut-être déjà en place. Celui d'un admin vient de l'environnement.
 - Le mot de passe n'est ni gardé après l'envoi, ni dans l'adresse, ni dans le stockage. `sessionStorage` ne contient que nos numéros,
   des montants et des clés.
 
@@ -35,6 +37,8 @@ interroge l'API plusieurs fois, et elle s'arrête d'elle-même.
 | Montant valide envoyé | `POST /payins` avec une `Idempotency-Key`, puis départ vers `redirectUrl` |
 | Retour de Mangopay, `/espace/paiements/:id` | `GET /payins/{id}` toutes les 2 s jusqu'au résultat, 10 fois au plus ; ensuite un bouton |
 | Listes | une page de 20, la suivante avec « Afficher la suite » |
+| Export CSV | les pages de 100 de la recherche, l'une après l'autre, 5 000 paiements au plus ; une page illisible = pas de fichier |
+| Mot de passe changé | `PUT /account/password` |
 | Remboursement confirmé | `POST /admin/payins/{id}/refunds` avec une `Idempotency-Key`, puis relecture du paiement |
 
 Mêmes coordonnées = même clé : un double clic, une réponse perdue ou une panne ne créent jamais un second compte.

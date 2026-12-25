@@ -5,6 +5,7 @@ import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { PaymentsClient } from '@checkout-client/client';
 import { ListPayers, ReadDashboard, ReadPaymentRecord, SearchPayments } from './application/admin-reads';
 import { ChangePassword } from './application/change-password';
+import { CollectPayments } from './application/collect-payments';
 import { FindPayer } from './application/find-payer';
 import { FollowPayment } from './application/follow-payment';
 import { ListMyPayments, ReadReceipt } from './application/my-payments';
@@ -62,6 +63,7 @@ export const appConfig: ApplicationConfig = {
     },
     { provide: FollowPayment, useFactory: () => new FollowPayment(payments(), attempts, wait) },
     { provide: SearchPayments, useFactory: () => new SearchPayments(admin()) },
+    { provide: CollectPayments, useFactory: () => new CollectPayments(admin()) },
     { provide: ReadPaymentRecord, useFactory: () => new ReadPaymentRecord(admin()) },
     { provide: ListPayers, useFactory: () => new ListPayers(admin()) },
     { provide: ReadDashboard, useFactory: () => new ReadDashboard(admin(), () => new Date()) },
