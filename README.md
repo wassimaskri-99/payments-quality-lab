@@ -208,7 +208,7 @@ read -rs P && printf %s "$P" | npm run -s password:hash; unset P   # the hash of
 
 ## Postman / Newman
 
-`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions, + 5 requests and 5 assertions while Kafka is down when `persistence` is set (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
+`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 39 requests, 55 assertions, + 5 requests and 5 assertions while Kafka is down when `persistence` is set (44 and 60 in all) (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
 - **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). With the Kafka outage: start the API with `TEST_HOOKS=1`, add `-- --env-var persistence=memory` (or `postgres`, like the API). The CI runs both modes on every push.
