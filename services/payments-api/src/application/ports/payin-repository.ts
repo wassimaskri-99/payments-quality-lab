@@ -2,6 +2,18 @@ import type { Payin, PayinStatus } from '../../domain/payin/payin.js';
 import type { PayinId } from '../../domain/payin/value-objects.js';
 import type { RequestContext } from '../dto/request-context.js';
 
+/** Where a pay-in stands in the order of creation; the id decides between two pay-ins of the same moment. */
+export type PayinPosition = Pick<Payin, 'createdAt' | 'id'>;
+
+export interface UnsettledWindow {
+  /** Dates of creation, both included. */
+  readonly from: Date;
+  readonly to: Date;
+  /** Only the pay-ins that come after this one; undefined = from the oldest. */
+  readonly after: PayinPosition | undefined;
+  readonly limit: number;
+}
+
 /** Pay-ins and the history of their status. `ctx.requestId` is kept with every change. */
 export interface PayinRepository {
   /**
@@ -19,4 +31,8 @@ export interface PayinRepository {
    * false = another request changed it first, nothing written.
    */
   changeStatus(payin: Payin, from: PayinStatus, ctx: RequestContext): Promise<boolean>;
+  /** Pay-ins still CREATED, the oldest first. */
+  findUnsettled(window: UnsettledWindow): Promise<readonly Payin[]>;
+  /** How many pay-ins created before this date are still CREATED. */
+  countUnsettledBefore(date: Date): Promise<number>;
 }

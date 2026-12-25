@@ -17,7 +17,7 @@ export const anEvent = (resourceId = newResourceId(), n = 0): PaymentEvent =>
 export const aContext = (): RequestContext => ({ requestId: randomUUID() });
 
 /** A new pay-in of this payer, with its own ids. */
-export function aPayin(payerId: PayerId): Payin {
+export function aPayin(payerId: PayerId, createdAt = new Date('2026-12-18T10:00:00.123Z')): Payin {
   const unique = randomBytes(6).toString('hex');
   return startPayin({
     id: PayinId.parse(`pay_${unique}`),
@@ -26,6 +26,6 @@ export function aPayin(payerId: PayerId): Payin {
     amount: Money.create(2500, 'EUR'),
     returnUrl: 'http://localhost:5173/payins/return',
     redirectUrl: `http://127.0.0.1:4010/secure-mode/payin_m_${unique}`,
-    createdAt: new Date('2026-12-18T10:00:00.123Z'),
+    createdAt,
   });
 }

@@ -15,6 +15,14 @@ import type { Clock } from '../ports/system.js';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
 import { fromProvider } from './provider-call.js';
 
+export interface ReceiveProviderNotificationDeps {
+  readonly unitOfWork: UnitOfWork;
+  readonly provider: Pick<PayinProvider, 'readPayinOutcome'>;
+  readonly clock: Clock;
+  /** Money may have been paid that we cannot credit: its event leaves without a pay-in (docs/adr/0013). */
+  readonly onUnknownSuccess: (event: PaymentEvent, ctx: RequestContext) => void;
+}
+
 /**
  * Use case: accept a Mangopay notification once, apply the result of the pay-in, and leave its event in the outbox.
  * Mangopay retries until it gets a 200 within 2 s, so duplicates (also concurrent ones) are expected.
@@ -22,17 +30,14 @@ import { fromProvider } from './provider-call.js';
  * Anybody can call the webhook: a result is only believed when Mangopay itself confirms it (docs/adr/0006).
  */
 export class ReceiveProviderNotification {
-  constructor(
-    private readonly unitOfWork: UnitOfWork,
-    private readonly provider: Pick<PayinProvider, 'readPayinOutcome'>,
-    private readonly clock: Clock,
-  ) {}
+  constructor(private readonly deps: ReceiveProviderNotificationDeps) {}
 
   async execute(cmd: ProviderNotificationCommand, ctx: RequestContext): Promise<NotificationOutcome> {
-    const event = paymentEventFrom(cmd, this.clock.now());
-    const payin = await this.unitOfWork.run(({ payins }) => payins.findByProviderPayinId(event.resourceId));
+    const event = paymentEventFrom(cmd, this.deps.clock.now());
+    const { unitOfWork, onUnknownSuccess } = this.deps;
+    const payin = await unitOfWork.run(({ payins }) => payins.findByProviderPayinId(event.resourceId));
     const outcome = payin && (await this.confirmedOutcome(event, payin, ctx)); // network: outside the unit of work
-    return this.unitOfWork.run(async ({ payins, receipts, outbox }) => {
+    const accepted = await unitOfWork.run<NotificationOutcome>(async ({ payins, receipts, outbox }) => {
       if (!(await receipts.firstReceipt(event))) return 'duplicate';
       if (!payin) {
         await outbox.add(event, ctx);
@@ -43,6 +48,8 @@ export class ReceiveProviderNotification {
       await outbox.add(withPayin(event, current), { requestId });
       return 'published';
     });
+    if (!payin && accepted === 'published' && announcedResult(event) === 'SUCCEEDED') onUnknownSuccess(event, ctx);
+    return accepted;
   }
 
   /** What Mangopay says of a pay-in that is announced as ended and that we still think running. */
@@ -53,7 +60,7 @@ export class ReceiveProviderNotification {
   ): Promise<PayinOutcome | undefined> {
     const announced = announcedResult(event);
     if (!announced || payin.status !== 'CREATED') return undefined;
-    const outcome = await fromProvider(this.provider.readPayinOutcome(payin.providerPayinId, payin.amount, ctx));
+    const outcome = await fromProvider(this.deps.provider.readPayinOutcome(payin.providerPayinId, payin.amount, ctx));
     if (outcome?.status === announced) return outcome;
     // forged, or Mangopay is late on itself: not accepted, so a true notification comes again
     throw unconfirmed();

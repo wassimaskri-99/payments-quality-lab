@@ -43,11 +43,14 @@ relu se choisit par stub WireMock (ou `Prefer: example=succeeded|failed` sur Pri
 
 **Limites connues.**
 
-- Si toutes les notifications d'un pay-in se perdent, il reste `CREATED` et le crédit manque au ledger. Si l'API perd ses
+- Si toutes les notifications d'un pay-in se perdent, ou si son résultat est notifié avant son écriture, l'API relit le
+  résultat chez Mangopay ([ADR 0013](0013-payin-reconciliation.md)), sauf après 7 jours. Si l'API perd ses
   lignes (redémarrage en `PERSISTENCE=memory`, sauvegarde ancienne restaurée), la notification arrive comme celle d'un
-  pay-in inconnu. Un arrêt entre la réponse de Mangopay et l'écriture ne perd pas de crédit : personne n'a encore reçu la
-  page de paiement. Réconciliation proposée : [ADR 0013](0013-payin-reconciliation.md).
-- Une relecture lente peut dépasser les 2 s de Mangopay : la notification est renvoyée et traitée comme un doublon.
+  pay-in inconnu : un succès laisse alors un avertissement dans les logs, sans crédit. Un arrêt entre la réponse de Mangopay et l'écriture ne perd pas de crédit : personne n'a encore reçu la
+  page de paiement.
+- Une relecture lente peut dépasser les 2 s de Mangopay : la notification est renvoyée et traitée comme un doublon. La
+  relecture d'une notification garde les mêmes délais et nouveaux essais que les autres appels : jusqu'à 2 s d'attente après
+  chaque `429` (`PROVIDER_RETRY_AFTER_MAX_MS`).
 - Sans `RETURN_URL_ORIGINS`, `returnUrl` accepte toute origine `http(s)` : à définir avant d'ouvrir l'API à d'autres que notre front.
 - `GET /payins/{id}` n'est pas authentifié, comme `GET /users/{id}`.
 - `deploy.yml` ne transmet pas `MANGOPAY_PLATFORM_WALLET_ID` : en sandbox, `POST /payins` répond `502`.

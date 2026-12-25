@@ -13,6 +13,7 @@ import {
   payinReads,
   PAYINS_PATH,
   resetWireMock,
+  stub,
 } from '@support/wiremock';
 
 const DATE = 1_765_980_000;
@@ -209,6 +210,30 @@ test.describe('Card pay-in, with Mangopay', () => {
     for (const { value } of await publishedFor(request, payin.providerPayinId)) {
       expect(value.payin).toMatchObject({ payinId: payin.id, status: 'FAILED' });
     }
+  });
+
+  test('the result is notified before the pay-in is stored (its creation answer was late): the pay-in still gets it', async ({
+    request,
+  }) => {
+    const payment = aPayment(await newPayer(request));
+    const early = { providerPayinId: `payin_m_${randomUUID()}`, amount: payment.amount };
+    await payinIs(early, { Status: 'FAILED', ResultCode: '101109' });
+    const notified = () => notify(request, 'PAYIN_NORMAL_FAILED', early.providerPayinId);
+    const first = await notified();
+
+    const RedirectURL = 'http://127.0.0.1/secure-mode/early';
+    await stub({
+      priority: 1,
+      request: { method: 'POST', urlPathPattern: PAYINS_PATH },
+      response: {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+        jsonBody: { Id: early.providerPayinId, Status: 'CREATED', RedirectURL },
+      },
+    });
+    const { id } = (await (await pay(request, payment)).json()) as { id: string };
+    if (first.status() !== 200) await notified(); // Mangopay only sends again what was not accepted
+    await expect.poll(() => statusOf(request, id)).toBe('FAILED');
   });
 
   test('Mangopay down while creating: 502 with the attempts, then the same key works', async ({ request }) => {

@@ -2,7 +2,7 @@ import { expect, type test as baseTest } from '@playwright/test';
 import type { PayerRepository } from '@payments-api/application/ports/payer-repository';
 import type { PayinRepository } from '@payments-api/application/ports/payin-repository';
 import type { UnitOfWork } from '@payments-api/application/ports/unit-of-work';
-import { settlePayin } from '@payments-api/domain/payin/payin';
+import { type Payin, settlePayin } from '@payments-api/domain/payin/payin';
 import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 import { newResourceId } from '../events';
 import { aContext, anEvent, aPayin } from '../payment-events';
@@ -72,6 +72,20 @@ export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage:
       expect(await storage().published()).toEqual(events);
     });
 
+    test('a result notified for a resource is found, until its receipt is purged; other notifications are not one', async () => {
+      const hasResultOf = (rid: string) => storage().unitOfWork.run(({ receipts }) => receipts.hasResultOf(rid));
+      const [paid, failed, created] = [anEvent(), anEvent(), anEvent()];
+      await accept(paid);
+      await accept({ ...failed, type: 'PAYIN_NORMAL_FAILED' });
+      await accept({ ...created, type: 'PAYIN_NORMAL_CREATED' });
+      expect(await hasResultOf(paid.resourceId)).toBe(true);
+      expect(await hasResultOf(failed.resourceId)).toBe(true);
+      expect(await hasResultOf(created.resourceId)).toBe(false);
+      expect(await hasResultOf(newResourceId())).toBe(false);
+      await storage().purgeEvents(new Date(paid.receivedAt.getTime() + 1));
+      expect(await hasResultOf(paid.resourceId)).toBe(false);
+    });
+
     test('the purge forgets the receipts older than its date, not the others', async () => {
       const event = anEvent();
       await accept(event);
@@ -124,6 +138,28 @@ export function unitOfWorkSuite(test: typeof baseTest, adapter: string, storage:
         expect(await inUnit(payins => payins.findById(payin.id))).toEqual(settled);
       });
     }
+
+    test('the pay-ins without a result: in a window of dates, by date then id, page after page', async () => {
+      // years of its own: with PostgreSQL the other tests leave pay-ins in the same table
+      const at = (ms: number) => new Date(Date.UTC(2001, 0, 1) + ms);
+      const payer = await storage().payers.save(aPayer());
+      const [before, first, twinA, twinB, settled, last, after] = [0, 1, 2, 2, 3, 4, 5].map(ms =>
+        aPayin(payer.id, at(ms)),
+      );
+      for (const payin of [last, twinB, settled, after, first, twinA, before]) {
+        await inUnit(payins => payins.create(payin!, aContext()));
+      }
+      const ended = settlePayin(settled!, { status: 'SUCCEEDED' }, later);
+      await inUnit(payins => payins.changeStatus(ended, 'CREATED', aContext()));
+
+      const window = { from: at(1), to: at(4), limit: 2 };
+      const page = (after?: Payin) => inUnit(payins => payins.findUnsettled({ ...window, after }));
+      const twins = [twinA!, twinB!].sort((a, b) => (a.id < b.id ? -1 : 1));
+      expect(await page()).toEqual([first, twins[0]]);
+      expect(await page(twins[0])).toEqual([twins[1], last]);
+      expect(await page(last)).toEqual([]);
+      expect(await inUnit(payins => payins.countUnsettledBefore(at(2)))).toBe(2);
+    });
 
     test('a change of status is undone with its unit of work', async () => {
       const payin = await aStoredPayin();

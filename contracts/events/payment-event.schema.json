@@ -10,7 +10,7 @@
     "eventId": {
       "type": "string",
       "pattern": "^evt_[a-f0-9]{24}$",
-      "description": "Stable hash of type + resourceId + occurredAt: the same webhook always gives the same eventId"
+      "description": "Stable hash of type + resourceId + occurredAt: the same webhook always gives the same eventId. A result that payments-api read by itself at Mangopay (docs/adr/0013-payin-reconciliation.md) has another one, from type + resourceId only: one per result"
     },
     "type": {
       "type": "string",

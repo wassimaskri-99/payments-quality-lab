@@ -32,10 +32,10 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 | Layer | Files | Role |
 | --- | --- | --- |
 | domain | `payer/payer.ts`, `payer/value-objects.ts` (`PayerId`, `Email`, `PersonName`), `payin/` (`Payin` and its allowed transitions, `PayinId`, `Money` in cents), `payment-event/payment-event.ts`, `shared/domain-error.ts` | a value that exists is valid; `eventIdOf()` makes duplicates detectable |
-| application | `use-cases/create-payer.ts`, `get-payer.ts`, `create-payin.ts`, `get-payin.ts` (`once-per-key.ts`: idempotency shared by both creations), `receive-provider-notification.ts`, `relay-outbox.ts`; `ports/` (`PaymentProvider`, `PayinProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
+| application | `use-cases/create-payer.ts`, `get-payer.ts`, `create-payin.ts`, `get-payin.ts` (`once-per-key.ts`: idempotency shared by both creations), `receive-provider-notification.ts`, `relay-outbox.ts`; for a result nobody notified: `settle-payin.ts`, called by `catch-up-payin.ts` and `reconcile-payins.ts`; `ports/` (`PaymentProvider`, `PayinProvider`, `PayerRepository`, `PayinRepository`, `IdempotencyStore`, `UnitOfWork`, `WebhookDedupStore`, `Outbox`, `PaymentEventPublisher`, `Metrics`, `Clock`, `IdGenerator`); `dto/` (+ `RequestContext`, passed to every use case) + mapper; `application-error.ts` | business flows; no HTTP status, no library |
 | infrastructure | `mangopay/` (`MangopayClient`: token, renewed once after a 401 + retries + correlation header, shared by every Mangopay adapter; gateway, PascalCase DTOs, mapper, retry policy), `messaging/` (Kafka / no-op transport, wire message, readiness, relay loop, direct publication in memory mode), `logging/` (email masking), `persistence/` (memory; `postgres/`: pool, transactions, row mappers, error translation), `idempotency/` (the lease algorithm over a small record store), `metrics/` (no-op until wave 2), `system/` | the outside world behind the ports |
 | interface | `http/routes/*`, `http/correlation.ts` (X-Request-Id), `http/presenters/error.presenter.ts` (the only `code -> HTTP status` table), `http/openapi-contract.ts` | request validation from `contracts/payments-api.yaml` |
-| main | `config.ts` + `persistence-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay with PostgreSQL, purges), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
+| main | `config.ts` + `persistence-config.ts`, `storage.ts` (memory or PostgreSQL), `background.ts` (outbox relay with PostgreSQL, reconciliation of pay-ins, purges), `alerts.ts` (warnings in the logs), `container.ts`, `app.ts`, `server.ts` | env validation, wiring, start/stop |
 
 ### ledger-worker
 
@@ -78,7 +78,8 @@ front -> GET /payins/{id} until the result          Mangopay -> GET /hooks/mango
 ```
 
 Neither the return address nor the notification is believed: only what Mangopay answers to the API
-([ADR 0006](adr/0006-card-web-payin.md)).
+([ADR 0006](adr/0006-card-web-payin.md)). A result that is never notified, or before the pay-in is stored, is read by the
+API itself: at once when the pay-in is stored, otherwise every 5 minutes ([ADR 0013](adr/0013-payin-reconciliation.md)).
 
 ## Enforced, not just written
 

@@ -10,6 +10,7 @@ import { payersRoutes } from '../interface/http/routes/payers.routes.js';
 import { testHookRoutes } from '../interface/http/routes/test-hooks.routes.js';
 import { webhookRoutes } from '../interface/http/routes/webhooks.routes.js';
 import { answerUnreadable, answerUnroutable, registerUnknownRoute } from '../interface/http/unroutable.js';
+import { alertsIn } from './alerts.js';
 import { startBackgroundWork } from './background.js';
 import type { AppConfig } from './config.js';
 import { buildContainer } from './container.js';
@@ -37,8 +38,8 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     // A value of the wrong type is refused, not converted: "2500" is not an amount
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false, keywords: ['example'] } },
   });
-  const c = buildContainer(cfg, (problem, reason) => app.log.warn({ reason }, problem));
-  const stopBackgroundWork = startBackgroundWork(c, cfg, app.log);
+  const c = buildContainer(cfg, alertsIn(app.log));
+  const background = startBackgroundWork(c, cfg, app.log);
 
   registerCorrelation(app);
   registerGracefulClose(app);
@@ -57,8 +58,9 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   if (cfg.testHooks)
     testHookRoutes(app, { payers: c.payers, publisher: c.publisher, pendingEvents: c.storage.pendingEvents });
 
+  app.addHook('preClose', async () => background.beginStop());
   app.addHook('onClose', async () => {
-    await stopBackgroundWork();
+    await background.stop();
     await Promise.all([c.publisher.close(), c.storage.close()]);
   });
   return app;

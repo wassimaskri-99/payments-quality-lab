@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { ApplicationError } from '@payments-api/application/application-error';
+import { CatchUpPayin } from '@payments-api/application/use-cases/catch-up-payin';
 import { CreatePayin, type CreatePayinDeps } from '@payments-api/application/use-cases/create-payin';
 import { GetPayin } from '@payments-api/application/use-cases/get-payin';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
+import { SettlePayin } from '@payments-api/application/use-cases/settle-payin';
 import type { Payin } from '@payments-api/domain/payin/payin';
 import { ReturnOrigin } from '@payments-api/domain/payin/value-objects';
 import { payinResponseCodec } from '@payments-api/infrastructure/idempotency/payin-response.codec';
@@ -38,10 +40,28 @@ async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOr
     payers,
   });
   const idempotency = inMemoryIdempotencyFor<Payin>(payinResponseCodec);
-  const deps = { provider, payers, unitOfWork, idempotency, clock: fixedClock(), ids: sequentialIds(), ...limits };
+  const settlePayin = new SettlePayin({ unitOfWork, provider, clock: fixedClock('2026-12-17T15:00:00.500Z') });
+  const notCaughtUp: unknown[] = [];
+  const onFailure = (payin: Payin, error: unknown) => void notCaughtUp.push([payin.id, (error as Error).message]);
+  const catchUpPayin = new CatchUpPayin({ unitOfWork, settlePayin, onFailure });
+  const deps = {
+    catchUpPayin,
+    provider,
+    payers,
+    unitOfWork,
+    idempotency,
+    clock: fixedClock(),
+    ids: sequentialIds(),
+    ...limits,
+  };
   const createPayin = new CreatePayin(deps);
   const getPayin = new GetPayin(unitOfWork);
-  const receive = new ReceiveProviderNotification(unitOfWork, provider, fixedClock('2026-12-17T15:01:00.000Z'));
+  const receive = new ReceiveProviderNotification({
+    unitOfWork,
+    provider,
+    clock: fixedClock('2026-12-17T15:01:00.000Z'),
+    onUnknownSuccess: () => undefined,
+  });
   const command = {
     payerId: payer.id as string,
     amount: { value: 2500, currency: 'EUR' },
@@ -51,7 +71,7 @@ async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOr
   const pay = async () => (await createPayin.execute(command, CREATION)).payin;
   const notify = (eventType: string, resourceId = 'payin_m_1', unixDate = 1_765_980_000) =>
     receive.execute({ eventType, resourceId, unixDate }, WEBHOOK);
-  return { provider, publisher, payer, createPayin, getPayin, command, pay, notify };
+  return { provider, publisher, payer, notCaughtUp, createPayin, getPayin, command, pay, notify };
 }
 
 const codeOf = (work: Promise<unknown>) =>
@@ -288,5 +308,61 @@ test.describe('Result of a pay-in, told by a notification (unit)', () => {
     expect(provider.read).toEqual([]);
     expect(publisher.sent[0]).not.toHaveProperty('payin');
     expect(publisher.requestIds).toEqual([WEBHOOK.requestId]);
+  });
+});
+
+test.describe('Result notified before the pay-in is stored: its creation answer was late (unit)', () => {
+  for (const outcome of [{ status: 'SUCCEEDED' }, { status: 'FAILED', failureCode: '101109' }] as const) {
+    test(`${outcome.status}: read at Mangopay when the pay-in is stored, one more event, this one with the pay-in`, async () => {
+      const { provider, publisher, getPayin, pay, notify } = await setUp();
+      const type = `PAYIN_NORMAL_${outcome.status}`;
+      provider.outcome = outcome;
+      expect(await notify(type)).toBe('published'); // unknown here: accepted, never sent again
+
+      const created = await pay();
+      expect(created.status).toBe('CREATED'); // the answer of a creation does not change
+      expect(await getPayin.execute(created.id)).toMatchObject(outcome);
+      expect(provider.read).toEqual(['payin_m_1']);
+      expect(publisher.sent.map(e => [e.type, e.payin?.status])).toEqual([
+        [type, undefined],
+        [type, outcome.status],
+      ]);
+      expect(new Set(publisher.sent.map(e => e.eventId)).size).toBe(2); // or the ledger would drop the second one
+      expect(publisher.requestIds[1]).toBe(CREATION.requestId);
+    });
+  }
+
+  test('a result notified by somebody else (forged): Mangopay says it still runs, nothing changes', async () => {
+    const { publisher, getPayin, pay, notify, notCaughtUp } = await setUp();
+    await notify('PAYIN_NORMAL_SUCCEEDED');
+    const { id } = await pay();
+    expect((await getPayin.execute(id)).status).toBe('CREATED');
+    expect(publisher.sent).toHaveLength(1);
+    expect(notCaughtUp).toEqual([]);
+  });
+
+  test('no result notified before, or that of another pay-in: Mangopay is not asked', async () => {
+    const { provider, pay, notify } = await setUp();
+    await notify('PAYIN_NORMAL_CREATED');
+    await notify('PAYIN_NORMAL_SUCCEEDED', 'payin_m_2');
+    await pay();
+    expect(provider.read).toEqual([]);
+  });
+
+  test('Mangopay does not answer: the creation succeeds all the same, and the failure is told', async () => {
+    const { provider, getPayin, pay, notify, notCaughtUp } = await setUp();
+    await notify('PAYIN_NORMAL_SUCCEEDED');
+    provider.readPayinOutcome = () => Promise.reject(failure('TIMEOUT'));
+    const { id } = await pay();
+    expect((await getPayin.execute(id)).status).toBe('CREATED');
+    expect(notCaughtUp).toEqual([[id, 'provider TIMEOUT']]);
+  });
+
+  test('a replayed creation asks Mangopay nothing more', async () => {
+    const { provider, createPayin, command, pay, notify } = await setUp();
+    await notify('PAYIN_NORMAL_SUCCEEDED');
+    await pay();
+    await createPayin.execute(command, CREATION);
+    expect(provider.read).toHaveLength(1);
   });
 });

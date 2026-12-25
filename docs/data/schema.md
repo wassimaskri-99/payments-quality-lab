@@ -142,7 +142,7 @@ erDiagram
 | `payin_status_history` | `payin_id` | `text` | non | Le pay-in |
 | `payin_status_history` | `from_status` | `text` | oui | Vide pour la création |
 | `payin_status_history` | `to_status` | `text` | non | Nouveau statut |
-| `payin_status_history` | `request_id` | `uuid` | non | `X-Request-Id` de la requête à l'origine du changement |
+| `payin_status_history` | `request_id` | `uuid` | non | `X-Request-Id` de la requête, ou du passage de la réconciliation, à l'origine du changement |
 | `payin_status_history` | `occurred_at` | `timestamp with time zone` | non | Date du changement |
 | `webhook_receipts` | `event_key` | `text` | non | Id de l'événement : hash du type, de la ressource et de la date |
 | `webhook_receipts` | `event_type` | `text` | non | `EventType` de Mangopay |
@@ -238,6 +238,8 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 |---|---|---|---|
 | `idempotency_keys` | `ix_idempotency_keys_expires_at` | `btree (expires_at)` | Purge : `DELETE … WHERE expires_at <= $1` |
 | `ledger_entries` | `uq_ledger_entries_payin_credit` | `UNIQUE btree (payin_id) WHERE (direction = 'credit'::text)` | **Crédit unique** : un pay-in est crédité une seule fois, même si deux événements différents annoncent son succès |
+| `payins` | `ix_payins_unsettled` | `btree (created_at, id) WHERE (status = 'CREATED'::text)` | Réconciliation : les pay-ins encore sans résultat, du plus ancien au plus récent ([ADR 0013](../adr/0013-payin-reconciliation.md)) |
+| `webhook_receipts` | `ix_webhook_receipts_resource_id` | `btree (resource_id)` | À chaque pay-in créé : son résultat a-t-il été notifié avant son écriture ? |
 | `outbox` | `ix_outbox_pending` | `btree (aggregate_id, created_at, id) WHERE (published_at IS NULL)` | Relais : le plus ancien événement en attente de chaque ressource ; ne contient que les lignes en attente |
 | `processed_events` | `ix_processed_events_processed_at` | `btree (processed_at)` | `GET /entries` : les derniers événements |
 | `processed_events` | `ix_processed_events_resource_id` | `btree (resource_id, processed_at)` | `GET /entries?resourceId=…` |

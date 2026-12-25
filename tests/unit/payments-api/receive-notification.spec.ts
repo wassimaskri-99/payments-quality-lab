@@ -10,14 +10,19 @@ import { FakePayinProvider, FakePublisher, context, fixedClock } from './fakes';
 const cmd = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };
 
 /** The real storage of PERSISTENCE=memory, in front of a fake event bus. */
-function setup(publisher: PaymentEventPublisher = new FakePublisher()) {
+function setup(publisher: PaymentEventPublisher = new FakePublisher(), unknownSuccesses: string[] = []) {
   const unitOfWork = new InMemoryUnitOfWork({
     receipts: new InMemoryReceipts(),
     outbox: new DirectOutbox(publisher),
     payins: new Map(),
     payers: new InMemoryPayerRepository(),
   });
-  return new ReceiveProviderNotification(unitOfWork, new FakePayinProvider(), fixedClock());
+  return new ReceiveProviderNotification({
+    unitOfWork,
+    provider: new FakePayinProvider(),
+    clock: fixedClock(),
+    onUnknownSuccess: ({ resourceId }, { requestId }) => void unknownSuccesses.push(`${resourceId} ${requestId}`),
+  });
 }
 
 test.describe('ReceiveProviderNotification use case (unit, in-memory storage)', () => {
@@ -28,6 +33,25 @@ test.describe('ReceiveProviderNotification use case (unit, in-memory storage)', 
     expect(await useCase.execute(cmd, context())).toBe('duplicate');
     expect(publisher.sent).toHaveLength(1);
     expect(publisher.sent[0]?.receivedAt.toISOString()).toBe('2026-12-17T15:00:00.000Z');
+  });
+
+  test('a success of a pay-in we do not know is told once, a failure is not', async () => {
+    const unknownSuccesses: string[] = [];
+    const useCase = setup(new FakePublisher(), unknownSuccesses);
+    await useCase.execute({ ...cmd, eventType: 'PAYIN_NORMAL_FAILED' }, context());
+    expect(unknownSuccesses).toEqual([]);
+    await useCase.execute(cmd, context());
+    expect(unknownSuccesses).toHaveLength(1);
+    await useCase.execute(cmd, context()); // duplicate
+    expect(unknownSuccesses).toEqual([`payin_1 ${context().requestId}`]);
+  });
+
+  test('a success that is not accepted is not told yet: it comes again', async () => {
+    const publisher = new FakePublisher();
+    publisher.failures = 1;
+    const unknownSuccesses: string[] = [];
+    await expect(setup(publisher, unknownSuccesses).execute(cmd, context())).rejects.toThrow();
+    expect(unknownSuccesses).toEqual([]);
   });
 
   test('publishes the event with the request id of the webhook call', async () => {

@@ -5,7 +5,8 @@ leurs notifications, et les écritures du ledger. À lancer après les migration
 `ENV_NAME` vaut `preprod` ou `prod`, ou si la base n'est pas sur cette machine). Relancer ne change rien : ids et dates
 sont fixes. Les noms sont inventés et les adresses sont en `example.com`.
 
-`GET /payins/{id}` les lit. Mangopay ne les connaît pas : une notification sur le pay-in 12 est refusée (`502`).
+`GET /payins/{id}` les lit. Mangopay ne les connaît pas : une notification sur le pay-in 12 est refusée (`502`),
+et la réconciliation ([ADR 0013](../adr/0013-payin-reconciliation.md)) écrit un avertissement à son sujet.
 
 | Pay-in | Ce que fait le client | Résultat | `ResultCode` |
 |---|---|---|---|

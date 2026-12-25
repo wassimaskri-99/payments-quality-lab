@@ -25,6 +25,8 @@ export interface AppConfig {
   readonly database: DatabaseConfig | undefined;
   readonly idempotency: IdempotencyConfig;
   readonly outbox: OutboxConfig;
+  /** Pause between two reads at Mangopay of the pay-ins without a result. */
+  readonly payinReconcileIntervalMs: number;
 }
 
 export interface ProviderConfig {
@@ -128,5 +130,6 @@ export function loadConfig(env: Env = process.env): AppConfig {
     database: databaseConfig(env, outbox.batchSize * (kafka?.publishTimeoutMs ?? 0)),
     idempotency: idempotencyConfig(env, provider),
     outbox,
+    payinReconcileIntervalMs: int(env, 'PAYIN_RECONCILE_INTERVAL_MS', 300_000, 100, 86_400_000),
   };
 }

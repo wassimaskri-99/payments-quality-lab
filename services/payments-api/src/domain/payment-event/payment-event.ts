@@ -28,7 +28,9 @@ const ANNOUNCED: Readonly<Record<string, Exclude<PayinStatus, 'CREATED'>>> = {
   PAYIN_NORMAL_SUCCEEDED: 'SUCCEEDED',
   PAYIN_NORMAL_FAILED: 'FAILED',
 };
-export const announcedResult = (event: PaymentEvent) => ANNOUNCED[event.type];
+export const announcedResult = (event: Pick<PaymentEvent, 'type'>) => ANNOUNCED[event.type];
+/** The types of notification that announce a result. */
+export const RESULT_TYPES: readonly string[] = Object.keys(ANNOUNCED);
 
 export const withPayin = (event: PaymentEvent, { id, status, amount }: Payin): PaymentEvent => ({
   ...event,
@@ -38,9 +40,20 @@ export const withPayin = (event: PaymentEvent, { id, status, amount }: Payin): P
 const EVENT_TYPE = /^[A-Z][A-Z0-9_]{2,63}$/;
 
 /** Same notification -> same id: this is what makes a provider retry detectable as a duplicate. */
-export function eventIdOf(n: ProviderNotification): string {
-  const digest = createHash('sha256').update(`${n.eventType}|${n.resourceId}|${n.unixDate}`).digest('hex');
-  return `evt_${digest.slice(0, 24)}`;
+export const eventIdOf = (n: ProviderNotification): string => idOf(`${n.eventType}|${n.resourceId}|${n.unixDate}`);
+
+const idOf = (content: string): string => `evt_${createHash('sha256').update(content).digest('hex').slice(0, 24)}`;
+
+/**
+ * The event of a result that we read ourselves at Mangopay (docs/adr/0013). Its id is never the id of a notification: one
+ * may have been published before, without the pay-in, and the consumers would take this event for its duplicate.
+ */
+export function readResultEvent(ended: Payin): PaymentEvent {
+  const type = `PAYIN_NORMAL_${ended.status}`;
+  const resourceId = ended.providerPayinId;
+  const [occurredAt, receivedAt] = [ended.updatedAt, ended.updatedAt];
+  const eventId = idOf(`read|${type}|${resourceId}`);
+  return withPayin({ eventId, type, resourceId, occurredAt, receivedAt, source: 'mangopay-webhook' }, ended);
 }
 
 export function paymentEventFrom(n: ProviderNotification, receivedAt: Date): PaymentEvent {

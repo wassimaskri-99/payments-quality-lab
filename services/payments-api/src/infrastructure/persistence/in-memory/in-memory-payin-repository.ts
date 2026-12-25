@@ -1,5 +1,5 @@
 import type { RequestContext } from '../../../application/dto/request-context.js';
-import type { PayinRepository } from '../../../application/ports/payin-repository.js';
+import type { PayinPosition, PayinRepository, UnsettledWindow } from '../../../application/ports/payin-repository.js';
 import type { PayerRepository } from '../../../application/ports/payer-repository.js';
 import type { Payin, PayinStatus } from '../../../domain/payin/payin.js';
 import type { PayinId } from '../../../domain/payin/value-objects.js';
@@ -8,6 +8,9 @@ import type { Journal } from './journal.js';
 
 /** Of the history kept by PostgreSQL, only what the use cases read: who created the pay-in. */
 export type PayinTable = Map<PayinId, { readonly payin: Payin; readonly createdBy: string }>;
+
+const isAfter = (payin: PayinPosition, { createdAt, id }: PayinPosition): boolean =>
+  payin.createdAt > createdAt || (payin.createdAt.getTime() === createdAt.getTime() && payin.id > id);
 
 export class InMemoryPayinRepository implements PayinRepository {
   constructor(
@@ -46,6 +49,21 @@ export class InMemoryPayinRepository implements PayinRepository {
     this.payins.set(payin.id, { ...stored, payin });
     this.journal.onRollback(() => this.payins.set(payin.id, stored));
     return true;
+  }
+
+  findUnsettled({ from, to, after, limit }: UnsettledWindow): Promise<readonly Payin[]> {
+    const found = this.unsettled().filter(
+      p => p.createdAt >= from && p.createdAt <= to && (after === undefined || isAfter(p, after)),
+    );
+    return Promise.resolve(found.sort((a, b) => (isAfter(a, b) ? 1 : -1)).slice(0, limit));
+  }
+
+  countUnsettledBefore(date: Date): Promise<number> {
+    return Promise.resolve(this.unsettled().filter(p => p.createdAt < date).length);
+  }
+
+  private unsettled(): Payin[] {
+    return [...this.payins.values()].map(({ payin }) => payin).filter(payin => payin.status === 'CREATED');
   }
 
   private byProvider(providerPayinId: string): Payin | undefined {

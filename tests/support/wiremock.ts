@@ -56,6 +56,7 @@ export const payinReads = (providerPayinId: string) => callsTo('GET', payinPath(
 export const payinIs = (
   { providerPayinId, amount }: { providerPayinId: string; amount: { value: number; currency: string } },
   state: { Status: string; ResultCode?: string },
+  fixedDelayMilliseconds = 0,
 ) =>
   stub({
     priority: 1,
@@ -64,6 +65,7 @@ export const payinIs = (
       status: 200,
       headers: { 'Content-Type': 'application/json' },
       jsonBody: { Id: providerPayinId, DebitedFunds: { Currency: amount.currency, Amount: amount.value }, ...state },
+      fixedDelayMilliseconds,
     },
   });
 
