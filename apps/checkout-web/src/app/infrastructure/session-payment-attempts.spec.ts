@@ -13,6 +13,24 @@ describe('SessionPaymentAttempts', () => {
     expect(new SessionPaymentAttempts().read()).toBeUndefined();
   });
 
+  it('a full storage does not bring back an older attempt', () => {
+    const attempts = new SessionPaymentAttempts();
+    attempts.save(attempt);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    attempts.save({ ...attempt, amountInCents: 3000 });
+    expect(attempts.read()).toMatchObject({ amountInCents: 3000 });
+  });
+
+  it.each(['null', '{}', '"x"', '[]', '{not json', '{"payerId":"usr_000000000001","amountInCents":"2500","key":"k"}'])(
+    'ignores a damaged value: %s',
+    stored => {
+      sessionStorage.setItem('payment-attempt', stored);
+      expect(new SessionPaymentAttempts().read()).toBeUndefined();
+    },
+  );
+
   it('works for the page when the browser refuses the storage', () => {
     for (const method of ['getItem', 'setItem', 'removeItem'] as const) {
       vi.spyOn(Storage.prototype, method).mockImplementation(() => {

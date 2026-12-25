@@ -25,8 +25,11 @@ La tentative (payeur, montant, clé, id du paiement) reste dans `sessionStorage`
 |---|---|
 | double-clique, ou réessaie après une réponse perdue, même page rechargée | même clé, un seul paiement |
 | revient en arrière depuis Mangopay et valide le même montant | retour au même paiement |
-| a payé, revient en arrière et valide le même montant | le paiement déjà fait s'affiche |
-| réessaie après un échec, ou change le montant | nouveau paiement |
+| a payé sans voir le résultat, revient en arrière et valide le même montant | le paiement déjà fait s'affiche |
+| réessaie après une erreur de l'API ou de Mangopay, avant toute page de paiement | nouvelle clé, aucun paiement n'a commencé |
+| a vu le résultat, ou change le montant | nouveau paiement |
+
+La protection vaut pour un onglet.
 
 L'adresse de retour (`/paiements/retour?transactionId=…`) n'est jamais crue : n'importe qui peut l'écrire. Le résultat vient
 de l'API, qui l'a relu chez Mangopay.

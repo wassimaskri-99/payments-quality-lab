@@ -57,6 +57,32 @@ describe('StartPayment', () => {
     expect(gateway.keys).toEqual(['key-1', 'key-1']);
   });
 
+  it('Mangopay refused or was down: a new key, because it can keep answering the same error to the first one', async () => {
+    const { gateway, startPayment } = setUp();
+    for (const kind of ['unavailable', 'refused'] as const) {
+      gateway.failNext(new PaymentsFailure(kind));
+      await startPayment.execute(PAYER, '25');
+    }
+    expect(await startPayment.execute(PAYER, '25')).toEqual(FIRST);
+    expect(gateway.keys).toEqual(['key-1', 'key-2', 'key-3']);
+  });
+
+  it.each(['unreachable', 'busy'] as const)('%s: the first request may still give a payment, same key', async kind => {
+    const { gateway, startPayment } = setUp();
+    gateway.failNext(new PaymentsFailure(kind));
+    await startPayment.execute(PAYER, '25');
+    await startPayment.execute(PAYER, '25');
+    expect(gateway.keys).toEqual(['key-1', 'key-1']);
+  });
+
+  it('a payment that cannot be read is not forgotten', async () => {
+    const { gateway, startPayment } = setUp();
+    await startPayment.execute(PAYER, '25');
+    gateway.failNext(new PaymentsFailure('unavailable'));
+    expect(await startPayment.execute(PAYER, '25')).toMatchObject({ kind: 'failed' });
+    expect(startPayment.paymentInProgress()).toBe('pay_000000000001');
+  });
+
   it('"back" from the payment page, then pay again: the same payment goes on', async () => {
     const { gateway, startPayment } = setUp();
     await startPayment.execute(PAYER, '25');
@@ -122,14 +148,45 @@ describe('FollowPayment', () => {
   });
 
   it('stops at a failure, and keeps the payment of another tab in progress', async () => {
-    const { startPayment, follow, gateway, settle } = setUp();
+    const { startPayment, follow, settle } = setUp();
     await startPayment.execute(PAYER, '25');
     await startPayment.execute(PAYER, '30');
     settle('pay_000000000001', 'FAILED', '101101');
     await follow('pay_000000000001');
     expect(startPayment.paymentInProgress()).toBe('pay_000000000002');
     expect(await follow('unknown')).toMatchObject([{ kind: 'failed', failure: { kind: 'notFound' } }]);
+  });
+
+  it('a read that fails does not end the wait: the payment stays on the page', async () => {
+    const { gateway, startPayment, follow, settle, during, pauses } = setUp();
+    await startPayment.execute(PAYER, '25');
+    during(() => {
+      if (pauses.length === 1) gateway.failNext(new PaymentsFailure('unavailable'), new PaymentsFailure('unreachable'));
+      if (pauses.length === 3) settle('pay_000000000001', 'SUCCEEDED');
+    });
+    const views = await follow('pay_000000000001');
+    expect(views.map(view => view.kind === 'found' && [view.payment.status, view.waiting])).toEqual([
+      ['CREATED', true],
+      ['CREATED', true],
+      ['CREATED', true],
+      ['SUCCEEDED', false],
+    ]);
+  });
+
+  it('nothing to show yet: the failure is told at once', async () => {
+    const { gateway, startPayment, follow } = setUp();
+    await startPayment.execute(PAYER, '25');
     gateway.failNext(new PaymentsFailure('unavailable'));
-    expect(await follow('pay_000000000002')).toMatchObject([{ kind: 'failed', failure: { kind: 'unavailable' } }]);
+    expect(await follow('pay_000000000001')).toMatchObject([{ kind: 'failed', failure: { kind: 'unavailable' } }]);
+  });
+
+  it('the last reads fail after a first one: the payment is shown as waiting for a new check', async () => {
+    const { gateway, startPayment, follow, during, pauses } = setUp();
+    await startPayment.execute(PAYER, '25');
+    during(
+      () =>
+        pauses.length === 1 && gateway.failNext(...Array.from({ length: 9 }, () => new PaymentsFailure('unavailable'))),
+    );
+    expect((await follow('pay_000000000001')).at(-1)).toMatchObject({ kind: 'found', waiting: false });
   });
 });

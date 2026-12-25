@@ -19,25 +19,32 @@ export class FollowPayment {
     private readonly wait: (ms: number) => Promise<void>,
   ) {}
 
+  /** A read that fails is told only when there is nothing to show: a person who has just paid must not lose the page. */
   async *execute(paymentId: string): AsyncGenerator<PaymentView> {
+    let payment: Payment | undefined;
     for (let read = 1; read <= READS; read++) {
-      const view = await this.look(paymentId, read < READS);
-      yield view;
-      if (view.kind === 'failed' || !view.waiting) return;
+      const result = await this.look(paymentId);
+      if (result instanceof PaymentsFailure) {
+        if (!payment) return yield { kind: 'failed', failure: result };
+      } else {
+        payment = result;
+      }
+      const waiting = read < READS && !isSettled(payment);
+      yield { kind: 'found', payment, waiting };
+      if (!waiting) return;
       await this.wait(PAUSE_MS);
     }
   }
 
-  private async look(paymentId: string, more: boolean): Promise<PaymentView> {
+  private async look(paymentId: string): Promise<Payment | PaymentsFailure> {
     try {
       const payment = await this.gateway.findPayment(paymentId);
-      const settled = isSettled(payment);
       // the same amount asked from now on is a new payment
-      if (settled && this.attempts.read()?.paymentId === paymentId) this.attempts.clear();
-      return { kind: 'found', payment, waiting: more && !settled };
+      if (isSettled(payment) && this.attempts.read()?.paymentId === paymentId) this.attempts.clear();
+      return payment;
     } catch (error) {
       if (!(error instanceof PaymentsFailure)) throw error;
-      return { kind: 'failed', failure: error };
+      return error;
     }
   }
 }

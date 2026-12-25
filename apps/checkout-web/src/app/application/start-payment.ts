@@ -34,9 +34,19 @@ export class StartPayment {
       return await this.start(payerId, checked.cents);
     } catch (error) {
       if (!(error instanceof PaymentsFailure)) throw error;
-      if (error.kind === 'keyReused') this.attempts.clear();
+      if (this.isOver(error)) this.attempts.clear();
       return { kind: 'failed', failure: error };
     }
+  }
+
+  /**
+   * This key will give no payment: the API has answered an error, and Mangopay repeats its first answer to a key for
+   * 24 hours. A new key charges nobody twice, no payment page was given. `unreachable` and `busy` keep the key: the
+   * payment may exist.
+   */
+  private isOver({ kind }: PaymentsFailure): boolean {
+    const answered = kind !== 'unreachable' && kind !== 'busy';
+    return answered && this.paymentInProgress() === undefined;
   }
 
   private async start(payerId: string, amountInCents: number): Promise<PaymentStart> {
