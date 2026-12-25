@@ -228,6 +228,15 @@ describe('FollowPayment', () => {
     expect(await startPayment.execute(PAYER, '25')).toEqual(SECOND);
   });
 
+  it('a payment is in progress until its result is shown', async () => {
+    const { startPayment, follow, settle } = setUp();
+    await startPayment.execute(PAYER, '25');
+    settle('pay_000000000001', 'SUCCEEDED');
+    expect(startPayment.isInProgress('pay_000000000001')).toBe(true);
+    await follow('pay_000000000001');
+    expect(startPayment.isInProgress('pay_000000000001')).toBe(false);
+  });
+
   it('asks 10 times at most', async () => {
     const { gateway, startPayment, follow } = setUp();
     await startPayment.execute(PAYER, '25');

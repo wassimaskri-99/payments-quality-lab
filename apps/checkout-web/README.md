@@ -30,6 +30,7 @@ sans nom ni e-mail. Une par payeur et par montant, les 10 dernières.
 | quitte le formulaire avant la réponse | la réponse tardive ne l'emmène nulle part ; le même montant retrouve ce paiement |
 | réessaie après une erreur de l'API ou de Mangopay, avant toute page de paiement | nouvelle clé ; aucune page de paiement n'a été donnée, donc rien ne peut être débité (un paiement inutilisé peut rester chez Mangopay) |
 | retrouve une tentative dont l'API ne connaît plus le paiement | tentative oubliée, nouveau paiement |
+| a vu le résultat, puis revient en arrière jusqu'au formulaire | montant vide : un seul clic ne paie pas une seconde fois |
 | a vu le résultat, ou change le montant | nouveau paiement |
 
 La protection vaut pour un onglet. Le retour de Mangopay affiche le paiement dont la page a été ouverte en dernier.
@@ -43,6 +44,7 @@ de l'API, qui l'a relu chez Mangopay.
   refusé, il pourrait vouloir dire 25,50. Le formulaire demande des euros ; un paiement créé ailleurs s'affiche dans sa devise.
 - Adresse avec un numéro inconnu ou impossible : « Dossier introuvable » ou « Paiement introuvable ».
 - Clavier : « Réessayer » garde le focus pendant l'appel et après un nouvel échec ; s'il disparaît, le focus va au message.
+  Quand « Réessayer » ou « Vérifier de nouveau » laisse la place à la réponse, le focus va à la page.
 
 ## Couches (vérifiées par `npm run lint:arch`)
 

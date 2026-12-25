@@ -36,12 +36,14 @@
 </dl>
 @if (payment.status === 'CREATED' && !result.waiting) {
 <p>
-  <button type="button" class="secondary" [disabled]="loading()" (click)="follow(id())">Vérifier de nouveau</button>
+  <button type="button" class="secondary" [attr.aria-disabled]="loading()" (click)="followAgain()">
+    Vérifier de nouveau
+  </button>
 </p>
 }
 <a [routerLink]="['/payeurs', payment.payerId]">
   {{ payment.status === 'FAILED' ? 'Réessayer le paiement' : 'Revenir à mon dossier' }}
 </a>
 } @else if (result?.kind === 'failed') {
-<app-failure-notice attempt="findPayment" [failure]="result.failure" [busy]="loading()" (retry)="follow(id())" />
+<app-failure-notice attempt="findPayment" [failure]="result.failure" [busy]="loading()" (retry)="followAgain()" />
 }

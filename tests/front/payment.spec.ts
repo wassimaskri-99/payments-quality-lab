@@ -310,3 +310,73 @@ test('retried with the keyboard, and there is nothing left to retry: the focus g
   await expect(page.getByRole('alert')).toContainText('Dossier introuvable');
   await expect(page.getByRole('alert')).toBeFocused();
 });
+
+test('"Vérifier de nouveau" with the keyboard: the focus is not lost', async ({ page, checkout }) => {
+  await page.clock.install();
+  await amount(page).fill('25');
+  await payButton(page).click();
+  await expect(checkout.heading(SIMULATOR)).toBeVisible();
+  await page.goto('/paiements/retour');
+  const again = page.getByRole('button', { name: 'Vérifier de nouveau' });
+  await expect(async () => {
+    await page.clock.runFor(2000);
+    await expect(again).toBeVisible({ timeout: 100 });
+  }).toPass();
+  await again.press('Enter');
+  await expect(page.getByText('Cela prend quelques secondes')).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused();
+});
+
+for (const [what, path, route] of [
+  ['the payment', 'retour', '**/api/payins/*'],
+  ['the payer', '', '**/api/users/*'],
+] as const) {
+  test(`${what} read again with the keyboard, and it works: the focus is not lost`, async ({ page, checkout }) => {
+    const payerPage = page.url();
+    await amount(page).fill('25');
+    await payButton(page).click();
+    await expect(checkout.heading(SIMULATOR)).toBeVisible();
+    await page.route(route, request => request.abort());
+    await page.goto(path === '' ? payerPage : `/paiements/${path}`);
+    const retry = page.getByRole('button', { name: 'Réessayer' });
+    await expect(retry).toBeVisible();
+    await page.unroute(route);
+    await retry.press('Enter');
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByRole('main')).toBeFocused();
+  });
+}
+
+for (const [what, seen, kept] of [
+  ['a payment still in progress: the amount is kept', false, '25'],
+  ['a payment whose result was seen: the amount is empty, one click pays nothing', true, ''],
+] as const) {
+  // The browser of the tests keeps no page in memory: this one stays open (204), and is told that it is shown again.
+  test(`the form shown again by "back", exactly as it was left, after ${what}`, async ({ page, checkout }) => {
+    await page.route('**/secure-mode/**', route => route.fulfill({ status: 204 }));
+    const leaving = page.waitForRequest('**/secure-mode/**');
+    const answered = page.waitForResponse('**/api/payins');
+    await amount(page).fill('25');
+    await payButton(page).click();
+    const { id } = (await (await answered).json()) as { id: string };
+    const paymentPage = (await leaving).url();
+    if (seen) {
+      expect((await page.request.post(`${paymentPage}/pay`, { maxRedirects: 0 })).status()).toBe(303);
+      // the page of the result, in the same tab: it shares the storage of the form
+      await page.evaluate(
+        src => document.body.append(Object.assign(document.createElement('iframe'), { src })),
+        `/paiements/${id}`,
+      );
+      await expect(page.frameLocator('iframe').getByRole('heading', { name: 'Paiement réussi' })).toBeVisible();
+    }
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await expect(payButton(page)).toBeEnabled();
+    await expect(amount(page)).toHaveValue(kept);
+    if (seen) {
+      checkout.calls.length = 0;
+      await payButton(page).click();
+      await expect(page.getByText('Indiquez un montant.')).toBeVisible();
+      expect(checkout.calls).toEqual([]);
+    }
+  });
+}
