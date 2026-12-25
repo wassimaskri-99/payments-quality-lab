@@ -152,6 +152,21 @@ test.describe('checkout-client -> payments-api, accounts and session (Pact consu
     });
   });
 
+  // The person of these states has no password that anybody knows: only the refusal can be verified here, the change itself is in
+  // tests/integration/api/session.spec.ts.
+  test('is told that the current password is wrong', async () => {
+    const input = { currentPassword: 'not this sentence', newPassword: 'another sentence to remember' };
+    pact
+      .given(USER_SIGNED_IN)
+      .uponReceiving('a request to change the password with a wrong current one')
+      .withRequest({ method: 'PUT', path: '/account/password', headers: jsonBody, body: input })
+      .willRespondWith({ status: 401, body: error('INVALID_CREDENTIALS') });
+    await pact.executeTest(async server => {
+      const cause = await failed(new PaymentsClient(server.url).changePassword(input));
+      expect(cause).toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' });
+    });
+  });
+
   test('signs out', async () => {
     pact
       .given(USER_SIGNED_IN)
@@ -165,6 +180,19 @@ test.describe('checkout-client -> payments-api, accounts and session (Pact consu
 });
 
 test.describe('checkout-client -> payments-api, lists, refunds and dashboard (Pact consumer)', () => {
+  test('reads the payments of the person that have succeeded', async () => {
+    pact
+      .given(PAID)
+      .given(USER_SIGNED_IN)
+      .uponReceiving('a request for the pay-ins of the person that have succeeded')
+      .withRequest({ method: 'GET', path: '/payins', query: { status: 'SUCCEEDED' } })
+      .willRespondWith({ status: 200, body: { items: eachLike(payin) } });
+    await pact.executeTest(async server => {
+      const page = await new PaymentsClient(server.url).listPayins({ status: 'SUCCEEDED' });
+      expect(page.items[0]).toMatchObject({ status: 'SUCCEEDED' });
+    });
+  });
+
   test('reads the history of the person', async () => {
     pact
       .given(PAID)

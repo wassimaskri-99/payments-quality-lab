@@ -91,3 +91,51 @@ test.describe('Session API — contract checks', () => {
     },
   );
 });
+
+test.describe('PUT /account/password — contract checks', () => {
+  const NEXT = 'another sentence to remember';
+  const change = (request: APIRequestContext, Cookie: string, currentPassword: string, newPassword = NEXT) =>
+    request.put('/account/password', { headers: { Cookie }, data: { currentPassword, newPassword } });
+  const signedIn = async (request: APIRequestContext) => {
+    const { email, password } = await newAccount(request);
+    const open = async () => cookieFrom((await signIn(request, { email, password })).headers()['set-cookie']);
+    return { email, password, here: await open(), elsewhere: await open() };
+  };
+
+  test('204 without a body; the new password signs in, the other sessions are over, this one is not', async ({
+    request,
+  }) => {
+    const { email, password, here, elsewhere } = await signedIn(request);
+    const res = await change(request, here, password);
+    expect([res.status(), await res.text()]).toEqual([204, '']);
+    expect(res.headers()).toMatchObject({ 'cache-control': 'no-store', 'x-request-id': expect.any(String) });
+    expect((await read(request, here)).status()).toBe(200);
+    expect((await read(request, elsewhere)).status()).toBe(401);
+    expect((await signIn(request, { email, password })).status()).toBe(401);
+    expect((await signIn(request, { email, password: NEXT })).status()).toBe(200);
+  });
+
+  test('a wrong current password: 401 INVALID_CREDENTIALS, and the session is still there', async ({ request }) => {
+    const { password, here } = await signedIn(request);
+    const res = await change(request, here, `${password}!`);
+    expect([res.status(), (await res.json()).code]).toEqual([401, 'INVALID_CREDENTIALS']);
+    expect(validateAgainst('Error', await res.json())).toEqual([]);
+    expect((await read(request, here)).status()).toBe(200);
+  });
+
+  test('a new password too short: 400, without a word of what was typed', async ({ request }) => {
+    const { password, here } = await signedIn(request);
+    const res = await change(request, here, password, 'too short');
+    expect([res.status(), (await res.json()).code]).toEqual([400, 'VALIDATION_ERROR']);
+    expect(await res.text()).not.toContain('too short');
+  });
+
+  test('an admin: 403', { tag: '@test-session' }, async ({ request }) => {
+    const { headers } = await asAdmin(request);
+    const res = await request.put('/account/password', {
+      headers,
+      data: { currentPassword: 'a sentence is easier', newPassword: NEXT },
+    });
+    expect([res.status(), (await res.json()).code]).toEqual([403, 'FORBIDDEN']);
+  });
+});

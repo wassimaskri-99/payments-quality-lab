@@ -52,6 +52,11 @@ export interface Credentials {
   password: string;
 }
 
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+}
+
 export interface Session {
   accountId: string;
   role: 'user' | 'admin';
@@ -101,6 +106,7 @@ export type AdminPayinQuery = Partial<
     | 'maxAmount'
     | 'createdFrom'
     | 'createdTo'
+    | 'limit'
     | 'cursor',
     string
   >
@@ -228,14 +234,21 @@ export class PaymentsClient {
     return this.send<Session>('/session', { method: 'GET' });
   }
 
-  /** Answers without a body. */
-  async signOut(): Promise<void> {
-    const res = await this.fetch('/session', { method: 'DELETE' });
-    if (!res.ok) throw errorOf(res, await res.json().catch(() => undefined));
+  signOut(): Promise<void> {
+    return this.sendForNothing('/session', { method: 'DELETE' });
+  }
+
+  /** Not to be sent again without a word to the person: when the answer is lost, the current password may be the new one. */
+  changePassword(input: ChangePasswordInput): Promise<void> {
+    return this.sendForNothing('/account/password', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
   }
 
   /** The pay-ins of the person who is signed in. */
-  listPayins(query: { cursor?: string } = {}): Promise<Page<Payin>> {
+  listPayins(query: { status?: OperationStatus; cursor?: string } = {}): Promise<Page<Payin>> {
     return this.list('/payins', query);
   }
 
@@ -259,6 +272,12 @@ export class PaymentsClient {
   /** Without a period: the last 24 hours. */
   adminDashboard(period: { from?: string; to?: string } = {}): Promise<Dashboard> {
     return this.list('/admin/dashboard', period);
+  }
+
+  /** For the answers without a body. */
+  private async sendForNothing(path: string, init: RequestInit): Promise<void> {
+    const res = await this.fetch(path, init);
+    if (!res.ok) throw errorOf(res, await res.json().catch(() => undefined));
   }
 
   private list<T>(path: string, query: Readonly<Record<string, string>>): Promise<T> {

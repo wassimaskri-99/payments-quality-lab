@@ -15,7 +15,8 @@ export interface SessionRepository {
   /** The session and its account as it is now; undefined when it is unknown, expired, or its account disabled. */
   find(tokenHash: string, now: Date): Promise<{ readonly account: Account; readonly expiresAt: Date } | undefined>;
   close(tokenHash: string): Promise<void>;
-  closeAllOf(accountId: AccountId): Promise<void>;
+  /** `except`: the hash of the token of a session that stays open. */
+  closeAllOf(accountId: AccountId, except?: string): Promise<void>;
   /** Deletes the expired sessions and returns how many. */
   purgeExpired(now: Date): Promise<number>;
 }

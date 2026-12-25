@@ -103,12 +103,14 @@ sequenceDiagram
 ```
 
 **States.** The key of a creation: free, `in_progress`, `completed`, then free again after 24 h. A session: open, then closed
-by the sign-out, by its end (8 h, never prolonged), or because its admin was removed.
+by the sign-out, by its end (8 h, never prolonged), because its admin was removed, or because its user changed the password
+from another session (`ChangePassword`, `PUT /account/password`).
 
 **Stored.** `idempotency_keys`; `payers` and `accounts` together; `login_attempts`; `sessions`. Never the password nor the token.
 
 **Safe to repeat.** The key with its lease ([ADR 0009](adr/0009-idempotency-lease.md)), `uq_accounts_email`,
-`uq_payers_provider_user_id`. Two sign-ins are two sessions.
+`uq_payers_provider_user_id`. Two sign-ins are two sessions. Another password: the hash changes only if it is still the one that was
+compared, and the other sessions close in the same transaction.
 
 | What fails | What the person sees | What is left | Again | Proved by |
 | --- | --- | --- | --- | --- |
@@ -118,6 +120,7 @@ by the sign-out, by its end (8 h, never prolonged), or because its admin was rem
 | Process killed during the call to Mangopay | no answer, then `409` until the lease is over | the same | the same | `persistence/restart.spec.ts` |
 | Process killed, account stored, key not completed | `409 EMAIL_ALREADY_USED` | the account, complete | the person signs in | `unit/payments-api/create-account.spec.ts` |
 | PostgreSQL, at sign-in or sign-out | `503`; after a sign-out, still signed in | the session, if it was open | the person | `unit/payments-api/sign-in.spec.ts`, `front/session.spec.ts` |
+| PostgreSQL, or no answer, while the password changes | an error | the old password with every session, or the new one with this session only | the person: one of the two passwords is right | `support/suites/session-storage.suite.ts`, `front/profile.spec.ts` |
 | Two sign-ups at once, one e-mail | `201` and `409` | one account; a user nobody uses at Mangopay | no need | `persistence/accounts.spec.ts` |
 | Kafka | nothing: not used here | | | |
 

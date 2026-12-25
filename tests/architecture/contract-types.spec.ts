@@ -60,6 +60,7 @@ const REPEATED: readonly (readonly [who: string, does: 'reads' | 'sends', type: 
   ['checkout-client', 'reads', `${CLIENT}.Page<${CLIENT}.PayinWithPayer>`, 'Api.AdminPayinPage'],
   ['checkout-client', 'sends', `${CLIENT}.CreateUserInput`, 'Api.CreateUserRequest'],
   ['checkout-client', 'sends', `${CLIENT}.CreateAccountInput`, 'Api.CreateAccountRequest'],
+  ['checkout-client', 'sends', `${CLIENT}.ChangePasswordInput`, 'Api.ChangePasswordRequest'],
   ['checkout-client', 'sends', `${CLIENT}.Credentials`, 'Api.CreateSessionRequest'],
   ['checkout-client', 'sends', `${CLIENT}.CreatePayinInput`, 'Api.CreatePayinRequest'],
   ['payments-api', 'sends', `import('${API}/interface/http/presenters/error.presenter').ErrorBody`, 'Api.Error'],

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.6.0
+  version: 0.7.0
   description: >
     Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
@@ -14,7 +14,7 @@ info:
     Operations marked `x-planned-in` are part of the contract but not served yet (contract first).
     Access (docs/adr/0014-accounts-sessions-authorisation.md): an operation with `security` needs the cookie given by
     POST /session, else 401 UNAUTHENTICATED. /admin/* also needs the role admin, else 403 FORBIDDEN. What belongs to
-    somebody else answers exactly like what does not exist. A POST or a DELETE sent by the page of another site
+    somebody else answers exactly like what does not exist. A POST, a PUT or a DELETE sent by the page of another site
     (Sec-Fetch-Site) gets 403 FORBIDDEN. Every answer carries Cache-Control: no-store.
     The operations served before 0.6.0 refuse a request without a session from PQL-23 only.
     Lists: the newest first, `limit` items at most (default 20); `nextCursor` is present when there are others: send it back
@@ -339,6 +339,50 @@ paths:
           $ref: '#/components/responses/StorageUnavailable'
         '504':
           $ref: '#/components/responses/ProviderTimeout'
+  /account/password:
+    put:
+      operationId: changePassword
+      summary: Change the password of the signed-in user
+      description: >
+        Needs the current password: a session left open is not enough. Every other session of the account is closed, this
+        one stays open. The password of an admin comes from the environment and is not changed here (403).
+        No answer received: the change may be done, then the current password is the new one.
+      security: [{ session: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: The current password is wrong (INVALID_CREDENTIALS), or there is no session (UNAUTHENTICATED)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Asked by an admin, or sent by the page of another site (FORBIDDEN)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyAttempts'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
   /session:
     post:
       operationId: signIn
@@ -1014,6 +1058,21 @@ components:
           maxLength: 128
           description: Counted after Unicode NFKC. No other rule
       example: { firstName: Ada, lastName: Lovelace, email: ada@example.com, password: a sentence is easier }
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+          description: Counted after Unicode NFKC. No other rule
+      example: { currentPassword: a sentence is easier, newPassword: another sentence to remember }
     CreateSessionRequest:
       type: object
       additionalProperties: false

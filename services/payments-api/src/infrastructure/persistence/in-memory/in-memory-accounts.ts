@@ -1,6 +1,6 @@
 import type { AccountRepository } from '../../../application/ports/account-repository.js';
 import type { PayerRepository } from '../../../application/ports/payer-repository.js';
-import type { Account, AdminAccount } from '../../../domain/account/account.js';
+import type { Account, AdminAccount, UserAccount } from '../../../domain/account/account.js';
 import type { LoginEmail } from '../../../domain/account/value-objects.js';
 import type { PayerId } from '../../../domain/payer/value-objects.js';
 import type { Journal } from './journal.js';
@@ -20,6 +20,7 @@ export class InMemoryAccounts {
       findByEmail: email => this.findByEmail(email),
       findAdmins: () => Promise.resolve([...this.byEmail.values()].filter(a => a.role === 'admin')),
       updateAdmin: admin => this.updateAdmin(admin, journal),
+      changePassword: (user, passwordHash) => this.changePassword(user, passwordHash, journal),
       create: async account => {
         // a simultaneous one waits for the outcome of the first one, like on a unique constraint of PostgreSQL
         await journal.lock(`account:${account.email}`);
@@ -38,6 +39,15 @@ export class InMemoryAccounts {
     if (stored?.role !== 'admin') throw new Error('Admin to update not found');
     this.byEmail.set(admin.email, admin);
     journal.onRollback(() => this.byEmail.set(admin.email, stored));
+  }
+
+  private async changePassword(user: UserAccount, passwordHash: string, journal: Journal): Promise<boolean> {
+    await journal.lock(`account:${user.email}`);
+    const stored = this.byEmail.get(user.email);
+    if (stored?.role !== 'user' || stored.passwordHash !== user.passwordHash) return false;
+    this.byEmail.set(user.email, { ...stored, passwordHash });
+    journal.onRollback(() => this.byEmail.set(user.email, stored));
+    return true;
   }
 
   private async checkPayer(payerId: PayerId): Promise<void> {

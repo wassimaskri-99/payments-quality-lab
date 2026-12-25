@@ -1,5 +1,5 @@
 import type { AccountRepository } from '../../../application/ports/account-repository.js';
-import type { Account, AdminAccount } from '../../../domain/account/account.js';
+import type { Account, AdminAccount, UserAccount } from '../../../domain/account/account.js';
 import type { LoginEmail } from '../../../domain/account/value-objects.js';
 import { ACCOUNT_COLUMNS, type AccountRow, toAccount, toAccountValues } from './account.row.js';
 import type { SqlSession } from './sql-session.js';
@@ -12,6 +12,8 @@ const BY_EMAIL = `SELECT ${ACCOUNT_COLUMNS} FROM app.accounts WHERE email = $1`;
 // always in the same order: two API instances that start together never wait for each other
 const ADMINS = `SELECT ${ACCOUNT_COLUMNS} FROM app.accounts WHERE role = 'admin' ORDER BY id`;
 const UPDATE_ADMIN = `UPDATE app.accounts SET password_hash = $2, disabled_at = $3 WHERE id = $1 AND role = 'admin'`;
+const CHANGE_PASSWORD = `
+  UPDATE app.accounts SET password_hash = $3 WHERE id = $1 AND password_hash = $2 AND role = 'user'`;
 
 export class PostgresAccountRepository implements AccountRepository {
   constructor(private readonly db: SqlSession) {}
@@ -23,6 +25,10 @@ export class PostgresAccountRepository implements AccountRepository {
   async findByEmail(email: LoginEmail): Promise<Account | undefined> {
     const [row] = await this.db.query<AccountRow>(BY_EMAIL, [email]);
     return row && toAccount(row);
+  }
+
+  async changePassword(user: UserAccount, passwordHash: string): Promise<boolean> {
+    return (await this.db.execute(CHANGE_PASSWORD, [user.id, user.passwordHash, passwordHash])) === 1;
   }
 
   async findAdmins(): Promise<readonly AdminAccount[]> {

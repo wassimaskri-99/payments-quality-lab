@@ -4,6 +4,11 @@ import { isDisabled } from '../../../domain/account/account.js';
 import type { AccountId } from '../../../domain/account/value-objects.js';
 import type { Journal } from './journal.js';
 
+const belongingTo =
+  (accountId: AccountId, except: string | undefined) =>
+  ({ account, tokenHash }: NewSession): boolean =>
+    account.id === accountId && tokenHash !== except;
+
 /** Sessions of this process (PERSISTENCE=memory): a restart signs everybody out. Bounded by the purge. */
 export class InMemorySessions implements SessionRepository {
   private readonly sessions = new Map<string, NewSession>();
@@ -29,16 +34,16 @@ export class InMemorySessions implements SessionRepository {
     return Promise.resolve();
   }
 
-  closeAllOf(accountId: AccountId): Promise<void> {
-    this.remove(({ account }) => account.id === accountId);
+  closeAllOf(accountId: AccountId, except?: string): Promise<void> {
+    this.remove(belongingTo(accountId, except));
     return Promise.resolve();
   }
 
   /** The same sessions, inside a unit of work: those it closes are open again when it fails. */
   in(journal: Journal): Pick<SessionRepository, 'closeAllOf'> {
     return {
-      closeAllOf: accountId => {
-        const closed = this.remove(({ account }) => account.id === accountId);
+      closeAllOf: (accountId, except) => {
+        const closed = this.remove(belongingTo(accountId, except));
         journal.onRollback(() => closed.forEach(session => this.sessions.set(session.tokenHash, session)));
         return Promise.resolve();
       },

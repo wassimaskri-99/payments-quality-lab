@@ -57,6 +57,7 @@ Feature: Outage — PostgreSQL stops answering: a clean 503 everywhere, and ever
       | POST   | /users                        | nobody | 201  | data.payer()                                                                                                             |
       | POST   | /accounts                     | nobody | 201  | data.account()                                                                                                           |
       | POST   | /session                      | nobody | 200  | { email: '#(login.email)', password: '#(login.password)' }                                                           |
+      | PUT    | /account/password             | user   | 204  | { currentPassword: '#(login.password)', newPassword: '#(login.password)' }                                               |
       | POST   | /payins                       | user   | 201  | { payerId: '#(paid.payin.payerId)', amount: { value: 2500, currency: 'EUR' }, returnUrl: 'http://localhost:5173/retour' } |
       | POST   | /admin/payins/{payin}/refunds | admin  | 409  | { amount: { value: 100, currency: 'EUR' } }                                                                              |
 

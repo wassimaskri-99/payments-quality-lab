@@ -73,6 +73,31 @@ Feature: Sessions — sign in (POST /session), who am I (GET), sign out (DELETE)
     * match res.response.code == 'TOO_MANY_ATTEMPTS'
     * match data.headerOf(res, 'Retry-After') == '#regex [1-9][0-9]{0,2}'
 
+  Scenario: changing the password closes the other sessions, keeps this one, and only the new password signs in
+    * def me = call read('classpath:common/session.feature')
+    * def other = signIn(me.account.email, me.account.password)
+    * def next = data.password()
+    * def change = function(current, chosen){ return karate.call('classpath:common/send-as.feature', { verb: 'put', path: '/account/password', cookie: me.cookie, body: { currentPassword: current, newPassword: chosen } }) }
+    * def status = function(cookie){ return karate.call('classpath:common/get-as.feature', { path: '/session', cookie: cookie }).responseStatus }
+    * def wrong = change(next, next)
+    * match wrong.responseStatus == 401
+    * match wrong.response == contract.schema('Error')
+    * match wrong.response.code == 'INVALID_CREDENTIALS'
+    * def short = change(me.account.password, 'too short')
+    * match short.responseStatus == 400
+    * match short.response.code == 'VALIDATION_ERROR'
+    * match change(me.account.password, next).responseStatus == 204
+    * match status(me.cookie) == 200
+    * match status(other.cookie) == 401
+    * match signIn(me.account.email, me.account.password).responseStatus == 401
+    * match signIn(me.account.email, next).responseStatus == 200
+    # wrong guesses count like those of the sign-in: ten, then nobody is compared any more
+    * def guesses = karate.repeat(10, function(){ return change('not this sentence', next).responseStatus })
+    * match each guesses == 401
+    * def blocked = change(next, next)
+    * match blocked.responseStatus == 429
+    * match blocked.response.code == 'TOO_MANY_ATTEMPTS'
+
   Scenario Outline: a body that is not a sign-in is refused with 400 — <case>
     Given path 'session'
     And request <body>
@@ -88,7 +113,7 @@ Feature: Sessions — sign in (POST /session), who am I (GET), sign out (DELETE)
       | an unknown field   | { email: 'ada@example.com', password: 'x', role: 'admin' }      |
       | password too long  | { email: 'ada@example.com', password: '#(data.passwordOfLength(129))' } |
 
-  Scenario Outline: a page of another site cannot sign anybody in or out, nor pay — <method> /<path>
+  Scenario Outline: a page of another site cannot sign anybody in or out, change a password, nor pay — <method> /<path>
     Given path '<path>'
     And header Sec-Fetch-Site = 'cross-site'
     And request {}
@@ -101,6 +126,7 @@ Feature: Sessions — sign in (POST /session), who am I (GET), sign out (DELETE)
       | method | path     |
       | post   | session  |
       | delete | session  |
+      | put    | account/password |
       | post   | accounts |
       | post   | users    |
       | post   | payins   |

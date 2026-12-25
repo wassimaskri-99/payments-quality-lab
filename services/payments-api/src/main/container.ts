@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CatchUpPayin } from '../application/use-cases/catch-up-payin.js';
+import { ChangePassword } from '../application/use-cases/change-password.js';
 import { ComparePassword } from '../application/use-cases/compare-password.js';
 import { CreateAccount } from '../application/use-cases/create-account.js';
 import { CreatePayer } from '../application/use-cases/create-payer.js';
@@ -86,6 +87,7 @@ function buildAccounts(cfg: AppConfig, storage: Storage, { provider, alerts }: A
     signIn: new SignIn({ accounts, comparePassword, openSession, adminsUpToDate }),
     readSession: new ReadSession({ sessions, clock: systemClock, adminsUpToDate }),
     signOut: new SignOut(sessions),
+    changePassword: new ChangePassword({ sessions, unitOfWork, comparePassword, hasher, clock: systemClock }),
   };
 }
 

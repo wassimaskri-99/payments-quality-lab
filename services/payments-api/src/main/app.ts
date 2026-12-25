@@ -103,7 +103,7 @@ function registerRoutes(app: FastifyInstance, c: Container, cfg: AppConfig): voi
     storageReady: () => c.storage.isReady(),
   });
   const cookie = sessionCookie({ secure: cfg.accounts.secureCookie });
-  accountsRoutes(app, { createAccount: c.createAccount });
+  accountsRoutes(app, { createAccount: c.createAccount, changePassword: c.changePassword });
   sessionRoutes(app, { signIn: c.signIn, signOut: c.signOut, cookie });
   payersRoutes(app, { createPayer: c.createPayer, getPayer: c.getPayer });
   payinsRoutes(app, { createPayin: c.createPayin, getPayin: c.getPayin, listPayins: c.listPayins });

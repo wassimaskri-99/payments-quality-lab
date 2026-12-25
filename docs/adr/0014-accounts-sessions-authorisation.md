@@ -17,6 +17,10 @@ the personal data of everybody. No e-mail is sent by this project, so an address
   expand it). Compared with `timingSafeEqual`. Two hashes at a time per instance, 20 waiting, then `429`: the four threads
   of Node also serve DNS and files. The password is not in the idempotency fingerprint (a SHA-256 of it would be a weak hash
   in the database); a replay with another password is refused with `422 IDEMPOTENCY_KEY_REUSED`.
+- **Another password** (added with PQL-50). `PUT /account/password` asks the current one: a session left open on a shared computer is
+  not enough, and a wrong one counts in the limit of the sign-in. In one transaction the hash is replaced, only if it still is the
+  one compared, and every other session of the account is deleted: whoever knew the old password is out. This session stays. An
+  admin gets `403`: its hash comes from the environment. No key: after a lost answer, the new password is the current one, or not.
 - **No oracle at login.** Unknown e-mail, wrong password, disabled admin: the same `401 INVALID_CREDENTIALS`, after a real scrypt
   on a fixed hash. At sign-up `409 EMAIL_ALREADY_USED` does tell that an account exists: without a verification e-mail,
   hiding it would only leave the person without an explanation.
@@ -24,7 +28,7 @@ the personal data of everybody. No e-mail is sent by this project, so an address
   `session`: `HttpOnly; Path=/; SameSite=Lax`, `Secure` unless `SESSION_COOKIE_SECURE=0` (local only). `Lax`: the way back from
   Mangopay is a navigation from another site. Fixed life `SESSION_TTL_MINUTES` (480), never prolonged. A login always creates a new
   token. Logout deletes the row. Expired rows are purged with the keys. All answers carry `Cache-Control: no-store`.
-- **CSRF.** No `GET` changes anything, except the webhook, which ignores sessions. A `POST` or `DELETE` whose `Sec-Fetch-Site` is present and neither `same-origin`
+- **CSRF.** No `GET` changes anything, except the webhook, which ignores sessions. A `POST`, `PUT` or `DELETE` whose `Sec-Fetch-Site` is present and neither `same-origin`
   nor `none` gets `403`, login included. With `SameSite=Lax`, JSON bodies only and no CORS, no token is needed.
 - **Brute force.** `login_attempts`, one row per SHA-256 of the e-mail, known or not: 10 attempts per 15 minutes, then `429` +
   `Retry-After`, even with the right password. The replay of `POST /accounts` compares a password too: same count. Counted in
@@ -52,7 +56,7 @@ paper, but depends on how browsers treat the reload after a payment. *First acco
 as it already loses the payers. Known limits: anybody can keep an address blocked by failing 10 times every 15 minutes;
 one try on each of many addresses is slowed down by scrypt only; about 12 anonymous calls per second (two hashes of 164 ms at a
 time) keep the queue full, and then most people get `429` at the sign-in and the sign-up, admins included: only a limit per IP in the proxy helps;
-whoever signs up first with the address of a future admin keeps it as a user; no change, reset or verification of a user's password; no
+whoever signs up first with the address of a future admin keeps it as a user; no reset of a lost password and no verification of the e-mail of a user; no
 second factor for admins. Passwords need HTTPS: none is configured here, so no real person before that.
 
 Protected by: a test that starts the API with a route without `access`; one table of every route × (nobody, owner, other user,

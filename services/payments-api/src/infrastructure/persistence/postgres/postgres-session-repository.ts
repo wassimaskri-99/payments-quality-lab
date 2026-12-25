@@ -15,7 +15,7 @@ const FIND = `
   JOIN LATERAL (SELECT ${ACCOUNT_COLUMNS} FROM app.accounts WHERE id = session.account_id) AS account ON true
   WHERE session.token_hash = $1 AND session.expires_at > $2 AND account.disabled_at IS NULL`;
 const CLOSE = 'DELETE FROM app.sessions WHERE token_hash = $1';
-const CLOSE_ALL = 'DELETE FROM app.sessions WHERE account_id = $1';
+const CLOSE_ALL = 'DELETE FROM app.sessions WHERE account_id = $1 AND token_hash IS DISTINCT FROM $2';
 const PURGE = `
   DELETE FROM app.sessions
   WHERE token_hash IN (SELECT token_hash FROM app.sessions WHERE expires_at <= $1 LIMIT $2)`;
@@ -36,8 +36,8 @@ export class PostgresSessionRepository implements SessionRepository {
     await this.db.execute(CLOSE, [tokenHash]);
   }
 
-  async closeAllOf(accountId: AccountId): Promise<void> {
-    await this.db.execute(CLOSE_ALL, [accountId]);
+  async closeAllOf(accountId: AccountId, except?: string): Promise<void> {
+    await this.db.execute(CLOSE_ALL, [accountId, except ?? null]);
   }
 
   purgeExpired(now: Date): Promise<number> {

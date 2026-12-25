@@ -13,7 +13,7 @@ interface Operation {
   readonly security?: readonly object[];
   readonly 'x-planned-in'?: string;
 }
-const METHODS = ['get', 'post', 'delete'] as const;
+const METHODS = ['get', 'post', 'put', 'delete'] as const;
 const { paths } = yaml.load(readFileSync('contracts/payments-api.yaml', 'utf8')) as {
   readonly paths: Readonly<Record<string, Readonly<Record<string, Operation>>>>;
 };

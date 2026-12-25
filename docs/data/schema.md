@@ -357,7 +357,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | Table | Droits | Pourquoi |
 |---|---|---|
 | `payers` | `SELECT`, `INSERT` | Un payeur n'est ni modifié ni supprimé par l'API (anonymisation : ticket RGPD à venir) |
-| `accounts` | `SELECT`, `INSERT` | Inscrire, retrouver ; jamais supprimer. Et `UPDATE` sur `password_hash` et `disabled_at` seulement (admins de l'environnement) : un droit par colonne, vérifié par `sessions.spec.ts` |
+| `accounts` | `SELECT`, `INSERT` | Inscrire, retrouver ; jamais supprimer. Et `UPDATE` sur `password_hash` (un user change le sien, les admins viennent de l'environnement) et `disabled_at` seulement : un droit par colonne, vérifié par `sessions.spec.ts` |
 | `sessions` | `SELECT`, `INSERT`, `DELETE` | Ouvrir, lire, fermer, purger ; jamais prolonger |
 | `login_attempts` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Compter, oublier après un succès, purger |
 | `idempotency_keys` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Réserver, terminer, libérer, purger |
