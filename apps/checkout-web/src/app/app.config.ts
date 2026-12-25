@@ -7,6 +7,7 @@ import { ListPayers, ReadDashboard, ReadPaymentRecord, SearchPayments } from './
 import { FindPayer } from './application/find-payer';
 import { FollowPayment } from './application/follow-payment';
 import { ListMyPayments, ReadReceipt } from './application/my-payments';
+import { RefundPayment } from './application/refund-payment';
 import { ReadSession, SignIn, SignOut } from './application/sessions';
 import { SignUp } from './application/sign-up';
 import { StartPayment } from './application/start-payment';
@@ -62,5 +63,6 @@ export const appConfig: ApplicationConfig = {
     { provide: ReadPaymentRecord, useFactory: () => new ReadPaymentRecord(admin()) },
     { provide: ListPayers, useFactory: () => new ListPayers(admin()) },
     { provide: ReadDashboard, useFactory: () => new ReadDashboard(admin(), () => new Date()) },
+    { provide: RefundPayment, useFactory: () => new RefundPayment(admin(), intentions, newKey) },
   ],
 };
