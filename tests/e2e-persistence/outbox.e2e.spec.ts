@@ -90,6 +90,25 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
     expect(await messagesOn(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`)).toBe(1);
   });
 
+  test('events accepted without KAFKA_BROKERS are in the ledger once the API has a broker', async ({
+    freshDatabase,
+    freshLedger,
+  }) => {
+    const kafka = { KAFKA_BROKERS: BROKER, KAFKA_TOPIC_PREFIX: isolatedPrefix() };
+    await started(new WorkerProcess({ ...databaseEnv(ledgerAppSettings(freshLedger)), ...kafka }));
+    const api = await started(new ApiProcess({ ...databaseEnv(appSettings(freshDatabase)), KAFKA_BROKERS: '' }));
+    const rid = newResourceId();
+    for (const date of [DATE, DATE + 1]) {
+      const hook = await fetch(api.url + hookUrl({ EventType: TYPE, RessourceId: rid, Date: date }));
+      expect([hook.status, await hook.json()]).toEqual([200, { status: 'published' }]);
+    }
+    expect(await api.stop()).toBe(0);
+    await api.start(kafka);
+    await expect
+      .poll(async () => (await processed(freshLedger)).map(e => e.occurred_at.getTime() / 1000), { timeout: 20_000 })
+      .toEqual([DATE, DATE + 1]);
+  });
+
   test('PERSISTENCE=memory, Kafka down: the webhook answers 503 and keeps nothing; Kafka back: the retry is published once', async () => {
     const KAFKA_TOPIC_PREFIX = isolatedPrefix();
     await createTopic(BROKER, `${KAFKA_TOPIC_PREFIX}payments.events`);

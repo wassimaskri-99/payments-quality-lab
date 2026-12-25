@@ -8,6 +8,8 @@ export interface IncomingMessage {
   readonly offset: string;
   /** x-request-id header: the request that caused the event (docs/adr/0007-correlation-id.md). */
   readonly requestId?: string | undefined;
+  /** How many times an operator has sent it again after a rejection (npm run dlq:replay). */
+  readonly replays?: number;
 }
 
 export type ValidationResult =
@@ -27,7 +29,9 @@ export interface DeadLetterPublisher {
  * Only the metrics of docs/quality/kpi-catalogue.md exist; label values come from closed lists.
  */
 export interface LedgerMetricLabels {
-  readonly ledger_entries_total: { readonly outcome: 'recorded' | 'no_entry' | 'already_credited' | 'duplicate' };
+  readonly ledger_entries_total: {
+    readonly outcome: 'recorded' | 'no_entry' | 'already_credited' | 'already_debited' | 'duplicate';
+  };
   readonly dlq_messages_total: {
     readonly reason: 'invalid_json' | 'schema_violation' | 'key_mismatch' | 'storage_refused';
   };

@@ -90,9 +90,20 @@ test.describe('Outbox and its relay — PostgreSQL (persistence)', () => {
     const refuseBad = (e: PaymentEvent) =>
       e.eventId === refused.eventId ? Promise.reject(new Error('message too large')) : Promise.resolve();
 
-    const failure = { reason: 'message too large', eventId: refused.eventId, requestId: ctx.requestId };
-    expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 0, failure });
-    expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({ published: 1, failure });
+    // what an operator needs to find it: which event, of which resource, tried how many times, since when
+    const { eventId, resourceId } = refused;
+    const failure = {
+      ...{ reason: 'message too large', eventId, resourceId, requestId: ctx.requestId },
+      waitingSince: expect.any(Date),
+    };
+    expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({
+      published: 0,
+      failure: { ...failure, attempts: 1 },
+    });
+    expect(await pendingEvents.publishBatch(10, refuseBad)).toEqual({
+      published: 1,
+      failure: { ...failure, attempts: 2 },
+    });
     expect((await pendingEvents.backlog()).pending).toBe(2);
     expect(await relay()).toEqual([refused]);
     expect(await relay()).toEqual([next]);

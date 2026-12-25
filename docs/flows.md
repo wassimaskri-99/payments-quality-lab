@@ -268,13 +268,37 @@ keys differ, and a sum does not mind.
 | What fails | What is left | Again | Proved by |
 | --- | --- | --- | --- |
 | Kafka down | the events, in order | the relay, after a pause that doubles up to 5 s | `e2e-persistence/outbox.e2e.spec.ts`, `persistence/outbox.spec.ts` |
-| Kafka refuses one message | it holds back its own resource, the others go on | the relay, for ever; each try is logged | `persistence/relay.spec.ts` |
+| Kafka refuses one message | it holds back its own resource, the others go on | the relay, for ever: [what to do](#an-event-that-kafka-always-refuses) | `persistence/relay.spec.ts` |
+| No `KAFKA_BROKERS` (development only) | the events: the relay does not run, a warning says it at start-up | the relay, once a broker is set | `e2e-persistence/outbox.e2e.spec.ts`, `persistence/outbox.spec.ts` |
 | API killed between Kafka and `published_at` | the rows, not published | any relay sends them again; the ledger ignores the duplicate | `e2e-persistence/outbox.e2e.spec.ts` |
 | PostgreSQL of the API lost during a batch | the same | the same | `persistence/outbox.spec.ts` |
 | Relay cut from the network | rows locked, then freed by PostgreSQL | any relay | `persistence/outbox.spec.ts` |
 | PostgreSQL of the ledger down | the message in Kafka, offset not committed | the worker: kafkajs restarts its consumer | `e2e-persistence/outbox.e2e.spec.ts`, `unit/ledger-worker/ledger.spec.ts` |
 | Worker killed between the entry and the offset | the entry | Kafka gives the message again: `duplicate` | `e2e/kafka.e2e.spec.ts` (the same message twice) |
 | The consumer cannot go on (right withdrawn, defect) | the messages in Kafka | the worker exits with 1, its supervisor starts it again | `unit/ledger-worker/kafka-runtime.spec.ts` |
+
+### An event that Kafka always refuses
+
+**Find it.** Each try writes `outbox not published, next try soon` with `reason`, `eventId`, `resourceId`, `requestId`, `attempts` and
+`waitingSince`, never the payload. Kafka down: one line for each batch, whatever the event. One event refused for itself: the
+same `eventId` again and again, its `attempts` growing while the others are published. In the database `payments`:
+
+```sql
+SELECT id, event_type, aggregate_id, attempts, created_at FROM app.outbox
+WHERE published_at IS NULL ORDER BY attempts DESC LIMIT 20;
+```
+
+**Repair the cause** that `reason` gives (size accepted by the topic, right to write on it): the relay sends the event by itself, then
+those that wait behind it. Nothing else to do.
+
+**When it cannot be repaired**, and the next events of this resource must go: put this one aside by hand, with its `id`.
+
+```sql
+UPDATE app.outbox SET published_at = now() WHERE id = '...' AND published_at IS NULL;
+```
+
+It then never reaches the ledger: if it moved money, `LEDGER_GAP` stays. The row is deleted after 30 days; until then,
+`published_at = NULL` gives it back to the relay.
 
 ## 5. Reconciliation of pay-ins
 
@@ -476,16 +500,53 @@ sequenceDiagram
 | `refused by the ledger storage` | SQLSTATE 22 or 23 |
 
 **Stored.** Nothing in the ledger. The message keeps its key and value; headers `error`, `original-topic`,
-`original-partition`, `original-offset`, `x-request-id`.
+`original-partition`, `original-offset`, `x-request-id`, and `replays` once it has been replayed.
 
 **Safe to repeat.** At least once: killed before the offset is committed, the worker puts the message aside a second time.
 
 | What fails | What is left | Again | Proved by |
 | --- | --- | --- | --- |
 | The rejected topic is out of reach | the message in Kafka, offset not committed | the worker | `unit/ledger-worker/ledger.spec.ts` |
-| A poison message | the message in `payments.events.dlq`, the partition goes on | | `e2e/kafka.e2e.spec.ts` |
+| A poison message | the message in `payments.events.dlq`, the partition goes on | an operator, once its cause is repaired | `e2e/kafka.e2e.spec.ts` |
 
-Nobody reads `payments.events.dlq`: when the message moved money, the dashboard shows it as `LEDGER_GAP`.
+Nobody reads `payments.events.dlq` by itself: when the message moved money, the dashboard shows it as `LEDGER_GAP`.
+
+### Send them again
+
+Once the cause is repaired (a worker brought up to date, for example), an operator sends them again (`ReplayDeadLetters`):
+
+```bash
+npm run -s dlq:replay                                  # lists them, sends nothing
+npm run -s dlq:replay -- --send --message 0:12         # this one: partition 0, offset 12 of payments.events.dlq
+npm run -s dlq:replay -- --send --all                  # every one that can pass
+# in the container of the worker: node services/ledger-worker/src/main/dlq-replay.js
+```
+
+It needs `KAFKA_BROKERS`, and `KAFKA_TOPIC_PREFIX` or `KAFKA_TOPIC` when the worker has them. One JSON line for each message on the standard output:
+position, reason, event id and type, request id, never the key nor the content.
+
+| State | Meaning |
+| --- | --- |
+| `ready`, `sent` | valid: would be sent, or was |
+| `left-aside` | not sent, `why` says it: still invalid, or refused again after a replay (then only `--message` sends it) |
+| `already-replayed` | sent by an earlier run; with every message asked for, only counted |
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | listed, or nothing is left to send |
+| 1 | stopped before the end (Kafka): run it again |
+| 2 | wrong options or settings, nothing read |
+| 3 | finished, but a message was left aside, or there is none at this position |
+
+Each message is first written on `payments.events`, then a mark is written behind it in `payments.events.dlq`.
+
+| What fails | What is left | Again | Proved by |
+| --- | --- | --- | --- |
+| Stopped between the message and its mark | the message, sent but not marked | the next run sends it a second time: `duplicate` in the ledger | `unit/ledger-worker/dlq-replay.spec.ts` |
+| Two runs at once | some messages sent twice | no need, for the same reason | |
+| The event was already credited | nothing more in the ledger | no need | `e2e/dlq-replay.e2e.spec.ts` |
+| Refused again by the ledger | a new message in `payments.events.dlq`, with `replays` | only an operator who names it: no loop | `unit/ledger-worker/dlq-replay.spec.ts` |
+| Kafka down, or silent for 30 s | nothing sent, or a part and its marks | the operator: exit code 1 | `e2e/dlq-replay.e2e.spec.ts`, `unit/ledger-worker/dlq-replay.spec.ts` |
 
 ## What nobody repairs
 
@@ -496,9 +557,9 @@ These stay as they are until a person acts. The first three are decisions; each 
 | Pay-in without a result after 7 days | logs, `PAYINS_WITHOUT_RESULT` | look in Mangopay; a notification sent again still settles it |
 | Refund without an id after 23 h, or without a result after 7 days | logs, `REFUNDS_WITHOUT_RESULT` | look in Mangopay; without an id, what is found cannot be recorded, even when Mangopay notifies it |
 | Refund made in Mangopay itself, not here | one warning in the logs | nothing is recorded: the ledger keeps the money |
-| Rejected message | logs of the worker, `/stats`, `LEDGER_GAP` if money moved | no tool sends it again |
-| Event that Kafka always refuses | logs, `LEDGER_GAP` if money moved | no tool puts it aside: its resource waits |
-| API with PostgreSQL but no `KAFKA_BROKERS` (development only) | a warning at start-up, then `LEDGER_GAP` | its events are marked published and went nowhere |
+| Rejected message | logs of the worker, `/stats`, `LEDGER_GAP` if money moved | repair the cause, then `npm run dlq:replay` ([flow 9](#send-them-again)), before Kafka deletes it (retention of the topic) |
+| Event that Kafka always refuses | logs, with its `attempts`; `LEDGER_GAP` if money moved | [repair the cause, or put it aside by hand](#an-event-that-kafka-always-refuses): its resource waits meanwhile |
+| API with PostgreSQL but no `KAFKA_BROKERS` (development only) | a warning at start-up, then `LEDGER_GAP` | set it and start again: the events waited in the outbox |
 | `memory`: worker restarted | `LEDGER_GAP` | the ledger is empty, and Kafka does not give again what was committed |
 | `memory`: API restarted | warnings about unknown pay-ins | the pay-ins are lost, a paid one has no credit |
 

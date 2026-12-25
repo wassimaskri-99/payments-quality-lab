@@ -4,7 +4,8 @@
  * an id, an email or a free text can never become a label (no high cardinality, no personal data).
  */
 export type PayinStatusLabel = 'CREATED' | 'SUCCEEDED' | 'FAILED';
-export type ProviderOperation = 'token' | 'create_payer' | 'create_payin' | 'get_payin';
+export type ProviderOperation =
+  'token' | 'create_payer' | 'create_payin' | 'get_payin' | 'create_refund' | 'get_refund';
 export type HttpRoute =
   '/health' | '/ready' | '/hooks/mangopay' | '/users' | '/users/{id}' | '/payins' | '/payins/{id}' | 'unmatched';
 export type WebhookEventLabel = 'PAYIN_NORMAL_CREATED' | 'PAYIN_NORMAL_SUCCEEDED' | 'PAYIN_NORMAL_FAILED' | 'OTHER';

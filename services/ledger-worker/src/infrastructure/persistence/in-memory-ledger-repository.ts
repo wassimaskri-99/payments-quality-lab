@@ -9,7 +9,10 @@ import {
 } from '../../application/ports/ledger-repository.js';
 import type { LedgerEntry } from '../../domain/ledger.js';
 
-/** Ledger of one process (PERSISTENCE=memory): lost at each restart, then rebuilt only from what Kafka still has. */
+/**
+ * Ledger of one process (PERSISTENCE=memory): empty again after a restart. Kafka does not give back what was read before, since the
+ * offsets are committed: only the messages that come next, or not committed yet, are in it.
+ */
 export class InMemoryLedgerRepository implements LedgerRepository {
   private readonly events = new Map<string, ProcessedEvent>();
   readonly entries: LedgerEntry[] = [];

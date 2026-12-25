@@ -143,7 +143,10 @@ export class KafkaTransport implements Transport {
   }
 }
 
-/** No broker: nothing leaves the process, events are dropped. For development and tests only (warning at start-up). */
+/**
+ * No broker: nothing leaves the process, events are dropped. For development and tests only (warning at start-up). With
+ * PostgreSQL it is given events by the tests only: without a broker, the relay does not run (main/event-bus.ts).
+ */
 export class NoopTransport implements Transport {
   readonly kind = 'memory' as const;
   send(): Promise<void> {

@@ -5,7 +5,7 @@ Services that only talk over HTTP or Kafka, never by import:
 | Service | Role | Talks to |
 | --- | --- | --- |
 | `services/payments-api` | public REST API (accounts and sessions, payers, card pay-ins, refunds, admin space, Mangopay webhook) | Mangopay (HTTP), Kafka (produce), PostgreSQL (database `payments`), ledger-worker (HTTP `GET /totals`, for the dashboard only) |
-| `services/ledger-worker` | builds the ledger from payment events | Kafka (consume, DLQ produce), PostgreSQL (database `ledger`) |
+| `services/ledger-worker` | builds the ledger from payment events | Kafka (consume, DLQ produce; its command `npm run dlq:replay` does the reverse), PostgreSQL (database `ledger`) |
 | `services/checkout-client` | TypeScript client used by a front-end (Pact consumer) | payments-api (HTTP) |
 | `apps/checkout-web` | front-end in the browser (Angular): user space `/espace`, admin space `/admin` | payments-api, through checkout-client and `/api` on its own origin |
 
@@ -39,7 +39,7 @@ Dependencies point inwards only: `main -> interface / infrastructure -> applicat
 
 ### ledger-worker
 
-`domain/ledger.ts` (which event moves money: pure) · `application/use-cases/process-payment-event.ts` + ports (`EventValidator`, `DeadLetterPublisher`, `LedgerRepository`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher, `persistence/`: memory or PostgreSQL, dedup by eventId) · `interface/http/ledger-view.ts` · `main/config.ts` (env read and validated once) + `main/worker.ts`.
+`domain/ledger.ts` (which event moves money: pure) · `application/use-cases/process-payment-event.ts`, `replay-dead-letters.ts` (what an operator sends again) + ports (`EventValidator`, `DeadLetterPublisher`, `DeadLetterQueue`, `LedgerRepository`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher and reader, `persistence/`: memory or PostgreSQL, dedup by eventId) · `interface/http/ledger-view.ts`, `interface/cli/dlq-replay.command.ts` · `main/config.ts` (env read and validated once) + `main/worker.ts`, `main/dlq-replay.ts`.
 
 ### Structured data at each boundary
 

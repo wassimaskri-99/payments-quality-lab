@@ -1,19 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { IncomingMessage } from '../application/ports/ports.js';
 import { ProcessPaymentEvent } from '../application/use-cases/process-payment-event.js';
-import { AjvEventValidator } from '../infrastructure/ajv-event-validator.js';
 import { KafkaDeadLetterPublisher } from '../infrastructure/kafka/kafka-dead-letter-publisher.js';
 import { KafkaRuntime } from '../infrastructure/kafka/kafka-runtime.js';
 import { InMemoryLedgerRepository } from '../infrastructure/persistence/in-memory-ledger-repository.js';
 import { PostgresLedgerRepository } from '../infrastructure/persistence/postgres/postgres-ledger-repository.js';
 import { startLedgerView } from '../interface/http/ledger-view.js';
 import { loadWorkerConfig } from './config.js';
+import { createEventValidator } from './event-validator.js';
 
 // Composition root of ledger-worker.
 const cfg = loadWorkerConfig();
 const { kafka, port, host } = cfg;
-const schemaPath = resolve(__dirname, '../../../../contracts/events/payment-event.schema.json');
 
 const postgres = cfg.database && new PostgresLedgerRepository(cfg.database, reason => console.error(reason));
 const ledger = postgres ?? new InMemoryLedgerRepository();
@@ -24,7 +21,7 @@ const runtime = new KafkaRuntime(kafka, error => {
 });
 const processEvent = new ProcessPaymentEvent(
   ledger,
-  new AjvEventValidator(JSON.parse(readFileSync(schemaPath, 'utf8')) as object),
+  createEventValidator(),
   new KafkaDeadLetterPublisher(runtime.producer, kafka.topic),
 );
 

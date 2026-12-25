@@ -84,7 +84,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PORT` / `HOST` | payments-api | `3000` / `127.0.0.1` | HTTP listener (Playwright starts its own API on `3300` + offset) |
 | `LOG` | payments-api | on | `off` disables the JSON logs |
 | `SHUTDOWN_REQUESTS_TIMEOUT_MS` | payments-api | `80000` (100–600000) | On SIGTERM, time left to the running requests; then their connections are cut and the storage and Kafka are closed. Longer than the slowest request (77 s); with the 30 s of the relay, shorter than `stop_grace_period` (120 s) |
-| `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch). Never in preprod/prod |
+| `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch); without `KAFKA_BROKERS`, events are published on a bus in memory. Never in preprod/prod |
 | `TEST_SESSIONS` | payments-api | `0` | `1`, with `TEST_HOOKS=1`: `POST /__test/sessions` gives anybody a session, of an admin too. Set only by the local and CI runs, never in a deployed environment, `test` included |
 | `PROVIDER_MODE` | payments-api | `mock` | `mock` (Prism) or `sandbox` (real Mangopay sandbox, needs the keys) |
 | `MANGOPAY_BASE_URL` | payments-api | mock: `http://127.0.0.1:4010` | Mangopay base URL |
@@ -98,7 +98,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `SESSION_TTL_MINUTES` | payments-api | `480` (1–10080) | Life of a session, never prolonged |
 | `SESSION_COOKIE_SECURE` | payments-api | `1` | `0` = the session cookie also goes over `http`: this machine only |
 | `RETURN_URL_ORIGINS` | payments-api | none: any `http(s)` site | Comma-separated origins (`https://shop.example.com,http://localhost:5173`) a payer may be sent back to; another `returnUrl` gets `400` ([ADR 0006](docs/adr/0006-card-web-payin.md)) |
-| `KAFKA_BROKERS` | both | API: none (events go nowhere, development only) · worker: `localhost:9092` | Comma-separated brokers |
+| `KAFKA_BROKERS` | both | API: none (development only: events wait in the outbox with `postgres`, go nowhere with `memory`) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
 | `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
@@ -247,7 +247,7 @@ open tests/karate/target/karate-reports/karate-summary.html
 - Mangopay retries until it gets a 200 within 2 s, so duplicates are expected: the same notification (also 5 at once) publishes **one** event.
 - **No `200` before the event is safe** ([ADR 0008](docs/adr/0008-webhook-outbox.md)). `PERSISTENCE=memory`: published on Kafka before the answer; Kafka down -> **503 EVENT_BUS_UNAVAILABLE**, Mangopay retries.
 - `PERSISTENCE=postgres`, **transactional outbox**: the notification and its event are stored in one transaction, then a relay publishes it. Kafka down -> still **200**, published when Kafka is back. Database down -> **503** so Mangopay retries, and the retry is not lost.
-- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. A pay-in is credited **once**, even when two different events say it succeeded. The ledger is append-only: PostgreSQL refuses `UPDATE` and `DELETE` to the worker. Events of one payment keep their order (same key, same partition).
+- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going; `npm run dlq:replay` lists what is there and sends it again ([how](docs/flows.md#send-them-again)). A pay-in is credited **once**, even when two different events say it succeeded. The ledger is append-only: PostgreSQL refuses `UPDATE` and `DELETE` to the worker. Events of one payment keep their order (same key, same partition).
 - Without a broker the webhook tests still run (in-memory bus). With `KAFKA_BROKERS` set, the end-to-end Kafka tests run too:
 
 ```bash

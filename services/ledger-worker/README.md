@@ -5,11 +5,13 @@ Consumes `payments.events`, records each event once (by eventId) the credit of e
 ```
 src/
 ├── domain/ledger.ts                       entryFor(): which event moves money
-├── application/                           use-cases/process-payment-event.ts · ports/ (EventValidator, DeadLetterPublisher, LedgerRepository)
-├── infrastructure/                        ajv-event-validator.ts · kafka/ (runtime, DLQ publisher) · persistence/ (memory, PostgreSQL)
-├── interface/http/ledger-view.ts
-└── main/                                  config.ts · worker.ts (composition root)
+├── application/                           use-cases/ (process-payment-event.ts, replay-dead-letters.ts) · ports/ (EventValidator, DeadLetterPublisher, DeadLetterQueue, LedgerRepository)
+├── infrastructure/                        ajv-event-validator.ts · kafka/ (runtime, DLQ publisher and reader) · persistence/ (memory, PostgreSQL)
+├── interface/                             http/ledger-view.ts · cli/dlq-replay.command.ts
+└── main/                                  config.ts · worker.ts, dlq-replay.ts (composition roots)
 migrations/                                database `ledger` (docs/data/schema.md)
 ```
 
 Run: `docker compose --profile kafka up` (Redpanda + worker) or `KAFKA_BROKERS=localhost:9092 npm run worker`.
+
+Rejected messages: `npm run dlq:replay` lists them, `npm run dlq:replay -- --send --message <partition>:<offset>` or `--send --all` sends them again ([docs/flows.md](../../docs/flows.md#send-them-again)).
