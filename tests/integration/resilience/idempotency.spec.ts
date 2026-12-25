@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
-import { resetWireMock, userCalls } from '@support/wiremock';
+import { aPayment, newPayer, pay } from '@support/payins';
+import { payinCalls, resetWireMock, userCalls } from '@support/wiremock';
 
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
 
@@ -56,6 +57,21 @@ test.describe('Idempotency — a payer is never created twice', () => {
     expect(responses.map(r => r.status())).toEqual([201, 201, 201, 201, 201]);
     expect(ids.size).toBe(1);
     expect(await userCalls()).toHaveLength(1);
+  });
+
+  test('one key used at the same time for a payer and for two payments: one is done, the others are refused', async ({
+    request,
+  }) => {
+    const payment = aPayment(await newPayer(request));
+    await resetWireMock(); // forgets the call of that payer
+    const headers = { 'Idempotency-Key': newKey() };
+    const responses = await Promise.all([
+      request.post('/users', { headers, data: body }),
+      pay(request, payment, headers),
+      pay(request, { ...payment, amount: { value: 2600, currency: 'EUR' } }, headers),
+    ]);
+    expect(responses.map(r => r.status()).sort()).toEqual([201, 422, 422]);
+    expect([...(await userCalls()), ...(await payinCalls())]).toHaveLength(1);
   });
 
   test('two clients never share a key at Mangopay, even with the same body', async ({ request }) => {

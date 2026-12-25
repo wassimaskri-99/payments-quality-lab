@@ -190,6 +190,27 @@ test.describe('Card pay-in, with Mangopay', () => {
     expect(lookup!.url).toContain(`/responses/${calls[0]!.headers['Idempotency-Key']}`);
   });
 
+  test('SUCCEEDED and FAILED notified at the same time: the pay-in gets the one Mangopay confirms', async ({
+    request,
+  }) => {
+    const payin = await newPayin(request);
+    await payinIs(payin, { Status: 'FAILED', ResultCode: '101101' });
+    const [succeeded, failed] = await Promise.all([
+      notify(request, 'PAYIN_NORMAL_SUCCEEDED', payin.providerPayinId),
+      notify(request, 'PAYIN_NORMAL_FAILED', payin.providerPayinId),
+    ]);
+    expect(failed.status()).toBe(200);
+    expect(await statusOf(request, payin.id)).toBe('FAILED');
+    // read after the result was stored, the other one is accepted, but the event never says that the money came
+    expect([200, 502]).toContain(succeeded.status());
+    await expect
+      .poll(async () => (await publishedFor(request, payin.providerPayinId)).length)
+      .toBe(succeeded.status() === 200 ? 2 : 1);
+    for (const { value } of await publishedFor(request, payin.providerPayinId)) {
+      expect(value.payin).toMatchObject({ payinId: payin.id, status: 'FAILED' });
+    }
+  });
+
   test('Mangopay down while creating: 502 with the attempts, then the same key works', async ({ request }) => {
     const payment = aPayment(await newPayer(request));
     const key = newKey();

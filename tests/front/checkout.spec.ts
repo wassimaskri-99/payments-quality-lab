@@ -121,3 +121,15 @@ test('an unknown payer, then an unknown page: a way back to the form', async ({ 
   await page.goto('/nowhere');
   await expect(checkout.heading("Cette page n'existe pas")).toBeVisible();
 });
+
+test('names and an address without a space, as long as accepted: the page never scrolls sideways', async ({
+  page,
+  checkout,
+}) => {
+  const email = `${'a'.repeat(64)}@${`${'b'.repeat(60)}.`.repeat(3)}fr`;
+  await checkout.fill({ firstName: 'W'.repeat(100), lastName: 'M'.repeat(100), email });
+  await checkout.submit();
+  await expect(page.getByText(email)).toBeVisible();
+  const hidden = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(hidden).toBe(0);
+});
