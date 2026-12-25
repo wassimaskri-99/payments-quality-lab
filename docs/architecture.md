@@ -25,7 +25,16 @@ interface/       HTTP controllers, presenters, OpenAPI schemas   Fastify lives h
 main/            config + composition root + entry point        the only place that wires concrete classes
 ```
 
-Dependencies point inwards only: `main -> interface / infrastructure -> application -> domain`.
+Dependencies point inwards only:
+
+```mermaid
+flowchart LR
+  main["main<br/>wires everything"] --> interface["interface<br/>HTTP, command line"]
+  main --> infrastructure["infrastructure<br/>Mangopay, Kafka, PostgreSQL"]
+  interface --> application["application<br/>use cases and ports"]
+  infrastructure --> application
+  application --> domain["domain<br/>rules, no dependency"]
+```
 
 ### payments-api
 

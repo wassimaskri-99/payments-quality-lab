@@ -1,6 +1,6 @@
 # checkout-web
 
-Front-end de paiement (Angular 22) : compte, paiement par carte sur la page de Mangopay, historique et reçu pour un user ; paiements, payeurs, tableau de bord et remboursements pour un admin. Au-dessus de `payments-api`. Lancer et tester : [README](../../README.md#checkout-front-end).
+Front-end de paiement (Angular 22) : compte, paiement par carte sur la page de Mangopay, historique et reçu pour un user ; paiements, payeurs, tableau de bord et remboursements pour un admin. Au-dessus de `payments-api`. Lancer et tester : [guide](../../docs/guide.md#checkout-front-end).
 
 ## Les pages
 
