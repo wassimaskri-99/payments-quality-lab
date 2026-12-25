@@ -36,11 +36,18 @@ export interface ReconciliationPass {
 const MAX_READS = 100;
 const FAILURES_IN_A_ROW = 3;
 
+/** Mangopay refuses who asks, not only what is asked: a key withdrawn or a right missing refuses the next ones too. */
+const ACCESS_REFUSED: readonly unknown[] = [401, 403];
+
+const providerStatusOf = (error: unknown) =>
+  error instanceof ApplicationError ? error.details['providerStatus'] : undefined;
 /** Mangopay answers, but not about this one: the next one can be read. Anything else can fail them all. */
-const concernsOne = (error: unknown) => error instanceof ApplicationError && error.code === 'PROVIDER_REJECTED';
+const concernsOne = (error: unknown) =>
+  error instanceof ApplicationError &&
+  error.code === 'PROVIDER_REJECTED' &&
+  !ACCESS_REFUSED.includes(providerStatusOf(error));
 /** It will not change: no use telling it every 5 minutes for 7 days. */
-const isUnknownAtProvider = (error: unknown) =>
-  error instanceof ApplicationError && error.details['providerStatus'] === 404;
+const isUnknownAtProvider = (error: unknown) => providerStatusOf(error) === 404;
 
 /**
  * Asks Mangopay again about the operations whose result was never notified (docs/adr/0013). One call = one pass, one operation

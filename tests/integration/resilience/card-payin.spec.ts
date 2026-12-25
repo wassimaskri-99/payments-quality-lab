@@ -29,9 +29,14 @@ const publishedFor = async (request: APIRequestContext, key: string) =>
     (await (await request.get('/__test/published')).json()) as {
       key: string;
       headers: Record<string, string>;
-      value: { payin?: object };
+      value: { type: string; payin?: object };
     }[]
   ).filter(e => e.key === key);
+/** Waits until the relay has nothing left to publish: then what is not published never will be. */
+const relayed = (request: APIRequestContext) =>
+  expect
+    .poll(async () => ((await (await request.get('/__test/outbox')).json()) as { pending: number }).pending)
+    .toBe(0);
 
 test.describe('Card pay-in, with Mangopay', () => {
   test.beforeEach(resetWireMock);
@@ -100,13 +105,17 @@ test.describe('Card pay-in, with Mangopay', () => {
     expect(await statusOf(request, payin.id, owner)).toBe('SUCCEEDED');
   });
 
-  test('a result is final: a later FAILED does not undo SUCCEEDED', async ({ request }) => {
+  test('a result is final: a later FAILED does not undo SUCCEEDED, and no event tells it', async ({ request }) => {
     const { payin, owner } = await newPayin(request);
     await payinIs(payin, { Status: 'SUCCEEDED' });
     await notify(request, 'PAYIN_NORMAL_SUCCEEDED', payin.providerPayinId);
     await payinIs(payin, { Status: 'FAILED' });
-    expect((await notify(request, 'PAYIN_NORMAL_FAILED', payin.providerPayinId, DATE + 1)).status()).toBe(200);
+    const later = await notify(request, 'PAYIN_NORMAL_FAILED', payin.providerPayinId, DATE + 1);
+    expect([later.status(), await later.json()]).toEqual([200, { status: 'duplicate' }]);
     expect(await statusOf(request, payin.id, owner)).toBe('SUCCEEDED');
+    await relayed(request);
+    const events = await publishedFor(request, payin.providerPayinId);
+    expect(events.map(e => e.value.type)).toEqual(['PAYIN_NORMAL_SUCCEEDED']);
   });
 
   for (const [label, answer] of [
@@ -212,14 +221,14 @@ test.describe('Card pay-in, with Mangopay', () => {
     ]);
     expect(failed.status()).toBe(200);
     expect(await statusOf(request, payin.id, owner)).toBe('FAILED');
-    // read after the result was stored, the other one is accepted, but the event never says that the money came
+    // read after the result was stored, the other one is a duplicate: no event ever says that the money came
     expect([200, 502]).toContain(succeeded.status());
-    await expect
-      .poll(async () => (await publishedFor(request, payin.providerPayinId)).length)
-      .toBe(succeeded.status() === 200 ? 2 : 1);
-    for (const { value } of await publishedFor(request, payin.providerPayinId)) {
-      expect(value.payin).toMatchObject({ payinId: payin.id, status: 'FAILED' });
-    }
+    if (succeeded.status() === 200) expect(await succeeded.json()).toEqual({ status: 'duplicate' });
+    await relayed(request);
+    const events = await publishedFor(request, payin.providerPayinId);
+    expect(events.map(e => e.value)).toMatchObject([
+      { type: 'PAYIN_NORMAL_FAILED', payin: { payinId: payin.id, status: 'FAILED' } },
+    ]);
   });
 
   test('the result is notified before the pay-in is stored (its creation answer was late): the pay-in still gets it', async ({

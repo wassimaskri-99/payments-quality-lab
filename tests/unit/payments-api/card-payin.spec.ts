@@ -318,21 +318,47 @@ test.describe('Result of a pay-in, told by a notification (unit)', () => {
     expect((await getPayin.execute(id)).status).toBe('SUCCEEDED');
   });
 
-  test('two different results at once: the first one stored wins, both events tell it', async () => {
+  test('two different results at once: the first one stored wins, and only its event leaves', async () => {
     const { provider, publisher, getPayin, pay, notify } = await setUp();
     const { id } = await pay();
     const answers = [{ status: 'SUCCEEDED' }, { status: 'FAILED', failureCode: '101101' }] as const;
     let asked = 0;
     provider.readPayinOutcome = () => Promise.resolve(answers[asked++]);
-    await Promise.all([notify('PAYIN_NORMAL_SUCCEEDED'), notify('PAYIN_NORMAL_FAILED')]);
+    const outcomes = await Promise.all([notify('PAYIN_NORMAL_SUCCEEDED'), notify('PAYIN_NORMAL_FAILED')]);
+    expect(outcomes).toEqual(['published', 'duplicate']);
     expect(asked).toBe(2); // both were confirmed before one was stored
     const payin = await getPayin.execute(id);
     expect(payin.status).toBe('SUCCEEDED');
     expect(payin).not.toHaveProperty('failureCode');
-    expect(publisher.sent.map(e => [e.type, e.payin?.status])).toEqual([
-      ['PAYIN_NORMAL_SUCCEEDED', 'SUCCEEDED'],
-      ['PAYIN_NORMAL_FAILED', 'SUCCEEDED'],
-    ]);
+    expect(publisher.sent.map(e => [e.type, e.payin?.status])).toEqual([['PAYIN_NORMAL_SUCCEEDED', 'SUCCEEDED']]);
+  });
+
+  for (const [first, second] of [
+    ['SUCCEEDED', 'FAILED'],
+    ['FAILED', 'SUCCEEDED'],
+  ] as const) {
+    test(`${second} notified for a pay-in already ${first}: a duplicate, no event, Mangopay is not asked`, async () => {
+      const { provider, publisher, getPayin, pay, notify } = await setUp();
+      const { id } = await pay();
+      provider.outcome = { status: first };
+      await notify(`PAYIN_NORMAL_${first}`);
+      const before = await getPayin.execute(id);
+      for (const seconds of [1, 1, 2]) {
+        expect(await notify(`PAYIN_NORMAL_${second}`, 'payin_m_1', 1_765_980_000 + seconds)).toBe('duplicate');
+      }
+      expect(await getPayin.execute(id)).toEqual(before);
+      expect(publisher.sent.map(e => e.type)).toEqual([`PAYIN_NORMAL_${first}`]);
+      expect(provider.read).toHaveLength(1);
+    });
+  }
+
+  test('a notification that announces no result, after the result: its event still leaves', async () => {
+    const { provider, publisher, pay, notify } = await setUp();
+    await pay();
+    provider.outcome = { status: 'SUCCEEDED' };
+    await notify('PAYIN_NORMAL_SUCCEEDED');
+    expect(await notify('PAYIN_NORMAL_CREATED')).toBe('published');
+    expect(publisher.sent.map(e => e.payin?.status)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
   });
 
   test('two notifications of the same result at once: one change of status, both events tell it', async () => {
@@ -428,6 +454,25 @@ test.describe('Result notified before the pay-in is stored: its creation answer 
     expect(await getPayin.execute(payin.id)).toEqual(payin);
     expect(await codeOf(getPayin.execute('pay_000000000002'))).toBe('NOT_FOUND');
     expect((await createPayin.execute(command, CREATION)).replayed).toBe(true);
+  });
+
+  test('killed once the pay-in is stored, its result notified since: the same key gives it, Mangopay is not asked again', async () => {
+    const { store, endLease } = interruptedIdempotencyFor<Payin>(payinResponseCodec);
+    const { provider, publisher, createPayin, command, pay, notify, notCaughtUp } = await setUp({ idempotency: store });
+    // Mangopay gives the same pay-in to the same key (docs/adr/0012)
+    provider.createCardPayin = () =>
+      Promise.resolve({ providerPayinId: 'payin_m_1', redirectUrl: 'https://pay.example.com/payin_m_1' });
+    await expect(pay()).rejects.toThrow('process killed');
+    provider.outcome = { status: 'SUCCEEDED' };
+    expect(await notify('PAYIN_NORMAL_SUCCEEDED')).toBe('published');
+    endLease();
+
+    const { payin, replayed } = await createPayin.execute(command, CREATION);
+    expect(replayed).toBe(false);
+    expect(payin).toMatchObject({ id: 'pay_000000000001', status: 'SUCCEEDED' });
+    expect(provider.read).toHaveLength(1); // by the notification
+    expect(notCaughtUp).toEqual([]); // nothing is missing: no "next try later" in the logs
+    expect(publisher.sent).toHaveLength(1);
   });
 
   test('a replayed creation asks Mangopay nothing more', async () => {

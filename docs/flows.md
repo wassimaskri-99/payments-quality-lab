@@ -174,7 +174,7 @@ lost answer give one payment.
 | Mangopay refuses or is down | `502` or `504` | nothing here, the key is free | the payer | `integration/resilience/card-payin.spec.ts`, `front/payment.spec.ts` |
 | Mangopay creates it but answers too late | normal answer: the retry finds it (`409`) | one pay-in | the client of Mangopay | `integration/resilience/card-payin.spec.ts` |
 | PostgreSQL, or process killed, after Mangopay | an error | a pay-in at Mangopay that nobody can pay: its page was given to nobody | the client, same key: same pay-in | `unit/payments-api/card-payin.spec.ts` |
-| Process killed, pay-in stored, key not completed | an error, then `409` until the lease is over | the pay-in | the client, same key: same pay-in | `unit/payments-api/card-payin.spec.ts` |
+| Process killed, pay-in stored, key not completed | an error, then `409` until the lease is over | the pay-in | the client, same key: same pay-in, with its result if it was notified since; Mangopay is not read again then | `unit/payments-api/card-payin.spec.ts` |
 | Restart while the payer is at Mangopay | nothing | the pay-in | no need | `persistence/restart.spec.ts` |
 | The session ends meanwhile | signs in, comes back to the same payment | the pay-in | the payer | `front/session.spec.ts` |
 | The result does not come in 20 s | "being confirmed", do not pay again | `CREATED` | flow 3 or 5 | `front/payment.spec.ts` |
@@ -207,7 +207,8 @@ sequenceDiagram
 | Notification | Mangopay asked? | Event in the outbox |
 | --- | --- | --- |
 | `PAYIN_NORMAL_SUCCEEDED`, `PAYIN_NORMAL_FAILED`, pay-in `CREATED` | yes | with the pay-in and its new status |
-| the same types, pay-in already ended | no | with the pay-in and the status stored first |
+| the same result as the one stored, pay-in already ended | no | one more, with the pay-in; the ledger credits once |
+| the other result, pay-in already ended | no | none: answered `duplicate` |
 | another type about a pay-in of ours | no | with the pay-in as it is |
 | a pay-in we do not know | no | without a pay-in; a success also writes a warning |
 | `PAYIN_REFUND_*` | flow 7 | flow 7 |
@@ -216,7 +217,7 @@ sequenceDiagram
 transaction, never inside.
 
 **Safe to repeat.** The receipt is the primary key `event_key`, a hash of type, id and date (`eventIdOf`). The status only
-changes from `CREATED`, so of two results the first stored wins.
+changes from `CREATED`, so of two results the first stored wins, and the other one leaves no event.
 
 | What fails | Answer to Mangopay | What is left | Again | Proved by |
 | --- | --- | --- | --- | --- |
@@ -278,7 +279,7 @@ keys differ, and a sum does not mind.
 ## 5. Reconciliation of pay-ins
 
 **Trigger.** Two of them. At once, when a pay-in has just been stored and a result was already notified for it
-(`CatchUpPayin`). Then a pass every 5 minutes, in each API instance, on the pay-ins `CREATED` for 20 minutes to 7 days
+(`CatchUpPayin`), unless it has already ended. Then a pass every 5 minutes, in each API instance, on the pay-ins `CREATED` for 20 minutes to 7 days
 (`ReconcilePayins`), 100 at most.
 
 ```mermaid
@@ -307,6 +308,7 @@ made of the type and the resource, never of a date: it is not the one of a notif
 | --- | --- | --- | --- |
 | Mangopay, for one pay-in | `CREATED`, a warning with our id | the next pass | `unit/payments-api/reconcile-payins.spec.ts` |
 | Three failures in a row | the pass ends | the next pass, from where this one ended | `unit/payments-api/reconcile-payins.spec.ts` |
+| Mangopay refuses our key or our rights (401, 403) | counts as one of these three failures; any other 4xx does not | the same | `unit/payments-api/reconciliation-refused.spec.ts` |
 | Mangopay does not know it (404) | `CREATED`, told once per process | each pass | `unit/payments-api/reconcile-payins.spec.ts` |
 | PostgreSQL | nothing changed | the next pass | `unit/payments-api/pass-loop.spec.ts` |
 | Kafka | the event waits in the outbox; with `memory`, the status is undone | flow 4; the next pass | `unit/payments-api/reconcile-payins.spec.ts` |
