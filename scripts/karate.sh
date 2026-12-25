@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs the Karate suite in one mode: starts what the mode needs, runs it, stops everything.
 #
-# Usage: scripts/karate.sh default|resilience|kafka [maven options]
+# Usage: scripts/karate.sh default|resilience|kafka|refunds [maven options]
 #   default     payments-api -> Prism                     everything except @resilience and @kafka
 #   resilience  payments-api -> WireMock -> Prism         @resilience
+#   refunds     payments-api -> mock that remembers       @remembering-mangopay: payments paid, then refunded
 #   kafka       default + ledger-worker on a real broker  @kafka (KAFKA_BROKERS, default localhost:9092)
 #
 #   PERSISTENCE=memory|postgres  storage of the services (default memory; postgres needs Docker)
@@ -12,10 +13,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 mode=${1:-}
-case "$mode" in default | resilience | kafka) shift ;; *) echo "usage: scripts/karate.sh default|resilience|kafka" >&2; exit 2 ;; esac
+case "$mode" in default | resilience | kafka | refunds) shift ;; *) echo "usage: scripts/karate.sh default|resilience|kafka|refunds" >&2; exit 2 ;; esac
 export PERSISTENCE=${PERSISTENCE:-memory} PQL_PORT_OFFSET=${PQL_PORT_OFFSET:-0}
 at() { echo $(($1 + PQL_PORT_OFFSET)); }
-api=$(at 3300) worker=$(at 3400) prism=$(at 4010) wiremock=$(at 4020) postgres=$(at 5440) control=$(at 5441)
+api=$(at 3300) worker=$(at 3400) prism=$(at 4010) wiremock=$(at 4020) mangopay=$(at 4030) postgres=$(at 5440) control=$(at 5441)
 logs=$(mktemp -d)
 
 set -m # each service gets its own process group, so that its children stop with it
@@ -59,6 +60,12 @@ case "$mode" in
     start worker "http-get://127.0.0.1:$worker/health" env WORKER_PORT="$worker" DB_PORT="$postgres" \
       DB_PASSWORD="${LEDGER_APP_PASSWORD:-}" node --import tsx services/ledger-worker/src/main/worker.ts
     options+=(-Dtags=@kafka "-DledgerUrl=http://127.0.0.1:$worker" -DreportDir=target/karate-reports-kafka) ;;
+  refunds)
+    unset KAFKA_BROKERS
+    start mangopay "tcp:$mangopay" env MANGOPAY_MOCK_PORT="$mangopay" PRISM_PORT="$prism" REFUND_RESULT=later \
+      HOOK_DELAY_MS=400 HOOK_URL="http://127.0.0.1:$api/hooks/mangopay" node --import tsx mocks/mangopay/server.ts
+    provider=http://127.0.0.1:$mangopay
+    options+=(-Dtags=@remembering-mangopay "-DmangopayUrl=$provider" -DreportDir=target/karate-reports-refunds) ;;
   default) unset KAFKA_BROKERS ;;
 esac
 start api "http-get://127.0.0.1:$api/health" env PORT="$api" LOG=off TEST_HOOKS=1 TEST_SESSIONS=1 MANGOPAY_BASE_URL="$provider" \

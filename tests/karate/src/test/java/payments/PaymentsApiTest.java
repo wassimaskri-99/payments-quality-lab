@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>-Dpersistence: memory or postgres, how the API stores its data. Selects the scenarios of that mode while
  *       Kafka is down. Also says that the API was started with TEST_HOOKS=1: empty (a deployed environment), the
  *       scenarios that need its hooks (@kafka-down, @test-hooks) are not run.</li>
+ *   <li>-DmangopayUrl: the mock of Mangopay that remembers (mocks/mangopay), behind the API. Empty: the scenarios that
+ *       need a payment really paid and refunded there (@remembering-mangopay) are not run.</li>
  *   <li>-Dthreads: scenarios run in parallel (default 4), except the ones tagged @exclusive.</li>
  *   <li>-DreportDir: where the HTML report goes (default target/karate-reports).</li>
  * </ul>
@@ -44,6 +46,7 @@ class PaymentsApiTest {
         // memory and postgres do not give the same answers while Kafka is down
         tags.add(persistence.isEmpty() ? "~@kafka-down" : "~@kafka-down-not-" + persistence);
         if (persistence.isEmpty()) tags.add("~@test-hooks");
+        if (property("mangopayUrl", "").isEmpty()) tags.add("~@remembering-mangopay");
         return tags;
     }
 

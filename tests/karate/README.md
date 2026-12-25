@@ -25,6 +25,8 @@ objet Java garde son état. La couche support a ses propres tests JUnit (`suppor
 `user`, `session` et `cookie`. Un `Background` l'appelle par `callonce`, puis `configure headers = { Cookie: '#(me.cookie)' }` :
 l'en-tête est écrit à la main, car le cookie est `Secure` et Karate ne le renverrait pas en HTTP. Karate garde les cookies qu'il
 reçoit : `configure cookies = null` après chaque connexion, pour que l'appelant soit toujours celui qui est écrit.
+Attention : un feature appelé reprend le client HTTP de l'appelant s'il a déjà fait une requête, avec les cookies reçus, qui passent
+avant l'en-tête. Un scénario qui change de personne fait donc ses requêtes par des étapes de `common/`, pas par lui-même.
 
 `common/test-session.feature` (`POST /__test/sessions`) donne une session d'admin, ou celle d'un payeur de `POST /users`, qui n'a pas
 de compte. Il lui faut `TEST_HOOKS=1` : ses scénarios portent `@test-hooks` et ne tournent que si `persistence` est donné.
@@ -38,6 +40,7 @@ arrête tout, même en cas d'échec. Il refuse de démarrer si un port est déj�
 npm run test:karate:unit        # couche support seule (JUnit, quelques secondes)
 npm run test:karate             # défaut : API + mock Prism, tout sauf @resilience et @kafka
 npm run test:karate:resilience  # API -> WireMock -> Prism
+npm run test:karate:refunds     # API -> mock qui se souvient (mocks/mangopay) : payer, rembourser, tableau de bord
 npm run test:karate:kafka       # + ledger-worker sur un vrai broker (KAFKA_BROKERS, défaut localhost:9092)
 
 PERSISTENCE=postgres npm run test:karate   # même suite sur un vrai PostgreSQL (Docker, Testcontainers)
@@ -53,13 +56,14 @@ mvn -B -f tests/karate/pom.xml test -Dtest=PaymentsApiTest -DbaseUrl=https://tes
 | `baseUrl` | `http://127.0.0.1:3000` | API testée |
 | `wiremockUrl` | vide | nécessaire à `@resilience` : sans elle ces scénarios **échouent** |
 | `persistence` | vide | `memory` ou `postgres` : choisit le scénario « Kafka en panne » de ce mode et dit que l'API a `TEST_HOOKS=1` (`@test-hooks`) ; vide = environnement déployé, ces scénarios ne sont pas lancés |
+| `mangopayUrl` | vide | le mock qui se souvient, derrière l'API ; vide = les scénarios `@remembering-mangopay` ne sont pas lancés |
 | `prismUrl` | `http://127.0.0.1:4010` | route par défaut de WireMock |
 | `ledgerUrl` | vide | nécessaire à `@kafka` : sans elle ces scénarios **échouent** |
 | `contractsDir` | `../../contracts` | contrats OpenAPI lus pour les schémas |
 | `providerMaxAttempts` / `providerTimeoutMs` | `3` / `800` | réglages de l'API en `@resilience` |
 | `tags` | `~@resilience;~@kafka` | `;` = ET, `,` = OU |
 | `threads` | `4` | exécution parallèle ; un scénario `@exclusive` tourne seul |
-| `reportDir` | `target/karate-reports` | rapport HTML (`-resilience` et `-kafka` pour ces modes) |
+| `reportDir` | `target/karate-reports` | rapport HTML (`-resilience`, `-kafka` et `-refunds` pour ces modes) |
 | `karate.log` | `WARN` | `DEBUG` affiche les requêtes dans la console |
 
 Rapports : `target/karate-reports/karate-summary.html`, JUnit XML et Cucumber JSON (lisible par Allure).
@@ -77,6 +81,8 @@ les tests ne garde que les en-têtes.
 | `payments/session.feature` | smoke, regression | connexion, lecture, déconnexion, attributs du cookie, deux sessions indépendantes, mauvais mot de passe = e-mail inconnu, 11e essai → 429, 4 corps invalides, page d'un autre site → 403 |
 | `payments/access.feature` | smoke, regression, test-hooks | sans session ou jeton inventé → 401 sur chaque route, paiement et profil d'autrui = inconnus, payer pour autrui → 422 même avec sa clé, user sur `/admin` → 403, un admin lit tout et ne paie pas |
 | `payments/lists.feature` | smoke, regression, test-hooks | mes paiements page par page, paramètre inconnu → 400, recherche d'un admin par tous les filtres, détail, payeur par id |
+| `payments/dashboard.feature` | regression, test-hooks | admin seulement, 24 h par défaut, ledger absent dit clairement, 4 périodes refusées |
+| `payments/refunds.feature` | remembering-mangopay | partiel puis le reste, `CREATED` puis fait à la notification, vu par le payeur, une clé = un remboursement même 5 fois à la fois, paiement refusé ou en attente → 409, 9 refus sans rien enregistrer, totaux du tableau de bord |
 | `payments/users-create.feature` | smoke, regression | création conforme au schéma `User`, relecture identique (test-hooks), pas de dédup par contenu, bornes 100 / 254 conservées, accents et arabe |
 | `payments/users-read.feature` | regression | 404 `NOT_FOUND` pour id inconnu, mal formé, majuscules, trop court, autre ressource ; message sans donnée personnelle |
 | `payments/users-validation.feature` | regression | 15 corps invalides, bornes refusées (101, 255) et acceptées (1, 100, 254), NUL, demi-emoji, message sans email |

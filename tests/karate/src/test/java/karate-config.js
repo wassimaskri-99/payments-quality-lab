@@ -15,6 +15,8 @@ function fn() {
     prismUrl: prop('prismUrl', 'http://127.0.0.1:4010'),
     // read-only view of the ledger-worker: only needed by @kafka
     ledgerUrl: prop('ledgerUrl', ''),
+    // the mock of Mangopay that remembers its pay-ins and refunds: only needed by @remembering-mangopay
+    mangopayUrl: prop('mangopayUrl', ''),
     // how the API stores its data (memory or postgres); empty = unknown, the @kafka-down scenarios are not run
     persistence: prop('persistence', ''),
     // the OpenAPI contracts are the single source of the response schemas (nothing copied by hand)
