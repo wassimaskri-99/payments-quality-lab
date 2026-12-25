@@ -14,6 +14,14 @@ export interface ReceiveRefundNotificationDeps {
   readonly provider: Pick<RefundProvider, 'readRefund'>;
   /** For a result about an id that we do not know. */
   readonly unknownRefunds: Pick<ReceiveUnknownRefund, 'execute'>;
+  /** Its amount is free again here, and Mangopay says it was given back: nothing changes, but a person must look. */
+  readonly onSuccessAfterFailure: (refund: Refund, ctx: RequestContext) => void;
+}
+
+interface Received {
+  readonly outcome: NotificationOutcome;
+  /** Stored as FAILED, and announced as given back. */
+  readonly contradicted?: Refund;
 }
 
 interface Known {
@@ -34,12 +42,14 @@ export class ReceiveRefundNotification {
     const known = await unitOfWork.run(stores => find(event.resourceId, stores));
     if (!known && announcedRefundResult(event)) return unknownRefunds.execute(event, ctx);
     const result = known && (await this.confirmedResult(event, known, ctx)); // network: outside the unit of work
-    return unitOfWork.run<NotificationOutcome>(async stores => {
-      if (!(await stores.receipts.firstReceipt(event))) return 'duplicate';
+    const { outcome, contradicted } = await unitOfWork.run<Received>(async stores => {
+      if (!(await stores.receipts.firstReceipt(event))) return { outcome: 'duplicate' };
       if (known) return accept(event, known, result, stores);
       await stores.outbox.add(event, ctx);
-      return 'published';
+      return { outcome: 'published' };
     });
+    if (contradicted) this.deps.onSuccessAfterFailure(contradicted, ctx);
+    return outcome;
   }
 
   /** What Mangopay says of a refund that is announced as ended and that we still think running. */
@@ -65,19 +75,22 @@ async function accept(
   { refund, payin }: Known,
   result: RefundResult | undefined,
   { refunds, outbox }: TransactionalStores,
-): Promise<NotificationOutcome> {
+): Promise<Received> {
   if (result) {
     const ended = acknowledgeRefund(refund, { providerRefundId: event.resourceId, result }, event.receivedAt);
-    if (!(await refunds.update(ended))) return 'duplicate'; // ended meanwhile: its event has left
-    await outbox.add(withRefund(event, ended, payin), { requestId: refund.requestId });
-    return 'published';
+    if (await refunds.update(ended)) {
+      await outbox.add(withRefund(event, ended, payin), { requestId: refund.requestId });
+      return { outcome: 'published' };
+    }
+    // ended meanwhile: its event has left
   }
   const stored = (await refunds.findById(refund.id)) ?? refund;
   if (announcedRefundResult(event)) {
     // read as ended, running again now: the change was undone (memory only), so this notification must come again
     if (stored.status === 'CREATED') throw unconfirmed();
-    return 'duplicate';
+    const isContradicted = stored.status === 'FAILED' && announcedRefundResult(event) === 'SUCCEEDED';
+    return { outcome: 'duplicate', ...(isContradicted ? { contradicted: stored } : {}) };
   }
   await outbox.add(withRefund(event, stored, payin), { requestId: refund.requestId });
-  return 'published';
+  return { outcome: 'published' };
 }

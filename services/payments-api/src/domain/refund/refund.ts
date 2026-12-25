@@ -120,16 +120,26 @@ export function matchRefund(found: RefundAtProvider, refunds: readonly Refund[])
   const { madeFor } = found;
   const waiting = refunds.filter(refund => isWaitingFor(refund, found));
   const isNamed = madeFor !== undefined && madeFor !== 'unnamed';
-  const suspects = isNamed ? refunds.filter(({ id }) => id === madeFor) : waiting;
+  const suspects = isNamed
+    ? refunds.filter(({ id }) => id === madeFor)
+    : waiting.length > 0
+      ? waiting
+      : refused(found, refunds);
   const [suspect, ...others] = suspects;
   if (!suspect) return { kind: 'none' };
   const isSure = madeFor !== undefined && others.length === 0 && waiting.includes(suspect);
   return isSure ? { kind: 'one', refund: suspect } : { kind: 'undecided', suspects };
 }
 
+/** Asked by us, and nothing waits for it: maybe one that we hold as refused. Never sure, so never settled. */
+const refused = (found: RefundAtProvider, refunds: readonly Refund[]): readonly Refund[] =>
+  found.madeFor === 'unnamed'
+    ? refunds.filter(refund => refund.status === 'FAILED' && hasNoIdAndAmountOf(found, refund))
+    : [];
+
 /** Its answer was lost, and it has this amount. */
-const isWaitingFor = ({ status, providerRefundId, amount }: Refund, found: RefundAtProvider): boolean =>
-  status === 'CREATED' &&
-  providerRefundId === undefined &&
-  amount.value === found.amount.value &&
-  amount.currency === found.amount.currency;
+const isWaitingFor = (refund: Refund, found: RefundAtProvider): boolean =>
+  refund.status === 'CREATED' && hasNoIdAndAmountOf(found, refund);
+
+const hasNoIdAndAmountOf = (found: RefundAtProvider, { providerRefundId, amount }: Refund): boolean =>
+  providerRefundId === undefined && amount.value === found.amount.value && amount.currency === found.amount.currency;

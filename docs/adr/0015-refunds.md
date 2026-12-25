@@ -37,7 +37,9 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
     one and no other refund fits. Then id, result, receipt and event are stored in one transaction, under the lock of the pay-in.
     The event has the id of a result read by us, never that of the notification: it may have left before, without the refund.
   - It may be ours but nothing proves which one (old `Tag` and several fit; no `Tag` of ours, so maybe made in Mangopay itself; the named one
-    has another amount or has ended): nothing is guessed, no refund changes, one `error` line gives the ids to compare. `REFUNDS_WITHOUT_RESULT` stays on.
+    has another amount or has ended; old `Tag`, and only refused ones fit): nothing is guessed, no refund changes, one `error` line gives the ids
+    to compare. `REFUNDS_WITHOUT_RESULT` stays on for those still `CREATED`; when ours is held as `FAILED`, that line is the only trace.
+  - A success announced for a refund stored as `FAILED` with its id: `duplicate`, and a warning, as for a pay-in ([ADR 0013](0013-payin-reconciliation.md)).
   - None fits: an event without a refund and, for a success, a warning, as before. Not confirmed, unknown to Mangopay (`404`) or
     Mangopay down: `502` or `504`, nothing stored, so it is notified again.
   - **Abuse.** Anybody can call the webhook, and each call with an unknown id now costs one read at Mangopay: one attempt, no
@@ -74,7 +76,7 @@ All this holds with `PERSISTENCE=postgres` only. With `memory` (today every file
 the refunds, one without an answer included, and the ledger, which does not forget at the same moment, then shows a gap. No refund of a refund, no dispute.
 
 **To check in the official doc.** `Fees` of 0
-accepted. That `GET /refunds/{RefundId}` gives the `Tag` back like the creation does (without it: the alert, never a guess). Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key. Whether a known key gets its `409`
+accepted. That `GET /refunds/{RefundId}` gives the `Tag` back like the creation does (without it: the alert, never a guess). Which wallet must have the money, and the `ResultCode` when it has not. Whether a `5xx` is kept under the key. Whether a known key gets its `409`, also when the body has another `Tag` than the first time (a refund asked before the deployment of PQL-46 and again after it),
 before the content is checked: if not, asking again for a refund already made could get a `400`, taken for a refusal.
 
 Protected by: the refund suite shared by memory and PostgreSQL (20 simultaneous refunds, sum never above), a kill between

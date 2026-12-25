@@ -1,3 +1,4 @@
+import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 import { ApplicationError } from '@payments-api/application/application-error';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
 import { ReceiveRefundNotification } from '@payments-api/application/use-cases/receive-refund-notification';
@@ -20,6 +21,20 @@ export const DAY = 24 * HOUR;
 export const WEBHOOK = context('22222222-2222-4222-8222-222222222222');
 export const SUCCEEDED: RefundResult = { status: 'SUCCEEDED' };
 export const FAILED: RefundResult = { status: 'FAILED', failureCode: '101101' };
+
+/** What the operator is told. */
+function people() {
+  const unknown: string[] = [];
+  const undecided: (readonly string[])[] = [];
+  const paidAfterFailure: string[] = [];
+  return {
+    ...{ unknown, undecided, paidAfterFailure },
+    onUnknownSuccess: ({ resourceId }: PaymentEvent) => void unknown.push(resourceId),
+    onUndecided: ({ resourceId }: PaymentEvent, suspects: readonly Refund[]) =>
+      void undecided.push([resourceId, ...suspects.map(({ id }) => id)]),
+    onSuccessAfterFailure: ({ id }: Refund) => void paidAfterFailure.push(id),
+  };
+}
 
 /** A pay-in with refunds in the real in-memory storage; Mangopay and Kafka are fakes, and the clock moves by hand. */
 export async function setUp() {
@@ -45,8 +60,7 @@ export async function setUp() {
       newRequestId: () => WEBHOOK.requestId,
     });
   const reconcile = reconciler();
-  const unknown: string[] = [];
-  const undecided: (readonly string[])[] = [];
+  const { unknown, undecided, paidAfterFailure, ...told } = people();
   const receive = new ReceiveProviderNotification({
     unitOfWork,
     provider: new FakePayinProvider(),
@@ -56,12 +70,8 @@ export async function setUp() {
     refundNotifications: new ReceiveRefundNotification({
       unitOfWork,
       provider,
-      unknownRefunds: new ReceiveUnknownRefund({
-        unitOfWork,
-        provider,
-        onUnknownSuccess: ({ resourceId }) => void unknown.push(resourceId),
-        onUndecided: ({ resourceId }, suspects) => void undecided.push([resourceId, ...suspects.map(({ id }) => id)]),
-      }),
+      onSuccessAfterFailure: told.onSuccessAfterFailure,
+      unknownRefunds: new ReceiveUnknownRefund({ unitOfWork, provider, ...told }),
     }),
   });
   /** A refund stored now, CREATED; `providerRefundId`: Mangopay has given it an id. */
@@ -83,6 +93,7 @@ export async function setUp() {
       provider,
       unknown,
       undecided,
+      paidAfterFailure,
       stored,
       read,
       reconciler,

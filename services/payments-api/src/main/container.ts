@@ -115,6 +115,7 @@ function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopa
     refundNotifications: new ReceiveRefundNotification({
       unitOfWork,
       provider,
+      onSuccessAfterFailure: alerts.onRefundSuccessAfterFailure,
       // anybody can name an unknown id: one call each, Mangopay notifies again if it fails
       unknownRefunds: new ReceiveUnknownRefund({
         unitOfWork,

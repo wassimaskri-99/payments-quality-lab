@@ -242,3 +242,46 @@ test.describe('An unknown refund settled while somebody else works on it (unit)'
     expect([provider.asked.length, provider.made.size]).toEqual([1, 1]);
   });
 });
+
+// Money has left for a refund that we hold as FAILED: its amount can be given back a second time.
+test.describe('A refund given back by Mangopay and held here as FAILED (unit)', () => {
+  test('asked with the old Tag, then taken for refused: told as maybe ours, never as made in Mangopay', async () => {
+    const { stored, sendRefund, provider, payin, notify, read, undecided, unknown } = await setUp();
+    const refused = await stored();
+    provider.refuseWith = new ProviderFailure('REJECTED', 'refused', 1, 400);
+    await sendRefund.execute(refused, context());
+    provider.refuseWith = undefined;
+    const { providerPayinId } = payin;
+    const shown = { providerRefundId: LATE, providerPayinId, amount: refused.amount };
+    provider.shown.set(LATE, { ...shown, madeFor: 'unnamed' });
+    await notify(SUCCESS, LATE);
+    expect({ undecided, unknown }).toEqual({ undecided: [[LATE, refused.id]], unknown: [] });
+    expect((await read(refused)).status).toBe('FAILED');
+    // another amount, or no Tag of ours: made in Mangopay itself
+    provider.shown.set('refund_m_other', {
+      ...shown,
+      providerRefundId: 'refund_m_other',
+      amount: { value: 1, currency: 'EUR' },
+      madeFor: 'unnamed',
+    });
+    provider.shown.set('refund_m_dashboard', { ...shown, providerRefundId: 'refund_m_dashboard' });
+    await notify(SUCCESS, 'refund_m_other');
+    await notify(SUCCESS, 'refund_m_dashboard');
+    expect(undecided).toHaveLength(1);
+    expect(unknown).toEqual(['refund_m_other', 'refund_m_dashboard']);
+  });
+
+  test('stored as FAILED with its id, then announced as given back: a duplicate, and somebody is told once', async () => {
+    const { stored, provider, notify, read, publisher, paidAfterFailure } = await setUp();
+    const refund = await stored('refund_m_1');
+    provider.result = FAILED;
+    expect(await notify('PAYIN_REFUND_FAILED')).toBe('published');
+    expect(await notify('PAYIN_REFUND_FAILED', 'refund_m_1', START / 1000 + 1)).toBe('duplicate');
+    expect(paidAfterFailure).toEqual([]);
+    provider.result = SUCCEEDED;
+    expect([await notify(SUCCESS), await notify(SUCCESS)]).toEqual(['duplicate', 'duplicate']);
+    expect(paidAfterFailure).toEqual([refund.id]);
+    expect((await read(refund)).status).toBe('FAILED');
+    expect(publisher.sent).toHaveLength(1);
+  });
+});

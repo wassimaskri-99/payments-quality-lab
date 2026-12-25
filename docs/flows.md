@@ -562,7 +562,8 @@ These stay as they are until a person acts. The first three are decisions; each 
 | Pay-in without a result after 7 days | logs, `PAYINS_WITHOUT_RESULT` | look in Mangopay; a notification sent again still settles it |
 | Refund without an id after 23 h, or without a result after 7 days | logs, `REFUNDS_WITHOUT_RESULT` | look in Mangopay; if its notification comes again, it is settled; if Mangopay never made it, nothing can close it |
 | Refund made in Mangopay itself, not here | one warning in the logs | nothing is recorded: the ledger keeps the money |
-| Refund notified that may be several of ours, or made elsewhere with the amount of one of ours | one error in the logs, `REFUNDS_WITHOUT_RESULT` | compare them in Mangopay |
+| Refund notified that may be several of ours, or made elsewhere with the amount of one of ours | one error in the logs, and `REFUNDS_WITHOUT_RESULT` while ours is `CREATED` | compare them in Mangopay |
+| Refund given back by Mangopay, held here as `FAILED` | one line in the logs, nothing on the dashboard | compare it in Mangopay before giving its amount back again |
 | Rejected message | logs of the worker, `/stats`, `LEDGER_GAP` if money moved | repair the cause, then `npm run dlq:replay` ([flow 9](#send-them-again)), before Kafka deletes it (retention of the topic) |
 | Event that Kafka always refuses | logs, with its `attempts`; `LEDGER_GAP` if money moved | [repair the cause, or put it aside by hand](#an-event-that-kafka-always-refuses): its resource waits meanwhile |
 | API with PostgreSQL but no `KAFKA_BROKERS` (development only) | a warning at start-up, then `LEDGER_GAP` | set it and start again: the events waited in the outbox |
