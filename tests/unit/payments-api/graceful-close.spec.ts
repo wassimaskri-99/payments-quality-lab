@@ -99,6 +99,17 @@ test.describe('A client that does not finish (unit, real app on a port)', () => 
     expect(lines.some(l => String(l['msg']).includes('cut'))).toBe(false);
   });
 
+  test('stop just after the bytes of requests have arrived, before the server has read them: they are answered', async () => {
+    const { app, url } = await started();
+    const late = Array.from({ length: 10 }, () => unfinishedRequest(url, '/health'));
+    const last = await Promise.all(late); // sent, perhaps not even accepted by the server
+    const closed = app.close();
+    await expect.poll(() => app.server.listening).toBe(false);
+    const answers = await Promise.all(last.map(request => request.complete()));
+    expect(answers.map(({ status }) => status)).toEqual(Array.from({ length: 10 }, () => 200));
+    await closed;
+  });
+
   test('running: a body never sent is refused with 408, { code, message } and an X-Request-Id', async () => {
     const { app, lines, url } = await started();
     expect(app.server).toMatchObject({ requestTimeout: 10_000, headersTimeout: 10_000 });

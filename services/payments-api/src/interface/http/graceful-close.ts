@@ -3,6 +3,9 @@ import type { Socket } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 import type { FastifyInstance } from 'fastify';
 
+/** Connections accepted at most once the stop has begun: one turn of the event loop each. */
+const MAX_LATE_CONNECTIONS = 1000;
+
 /**
  * A request running when the API stops is answered, then its connection is closed. Otherwise the client keeps
  * it open (keep-alive, 72 s) and the process is killed before it has closed its database and Kafka connections.
@@ -15,11 +18,11 @@ import type { FastifyInstance } from 'fastify';
  */
 export function registerGracefulClose(app: FastifyInstance, timeoutMs: number): void {
   let closing = false;
-  const closeSilentConnections = trackSilentConnections(app.server);
+  const connections = trackConnections(app.server);
   app.addHook('preClose', async () => {
     closing = true;
-    await setImmediate(); // the bytes already received are read first
-    closeSilentConnections();
+    await connections.readArrived();
+    connections.closeSilent();
     const deadline = setTimeout(() => {
       app.log.warn({ timeoutMs }, 'requests not finished in time, connections cut');
       app.server.closeAllConnections();
@@ -32,14 +35,29 @@ export function registerGracefulClose(app: FastifyInstance, timeoutMs: number): 
   });
 }
 
-/** Returns the function that closes the connections without a single byte received: no request waits on them. */
-function trackSilentConnections(server: Server): () => void {
+function trackConnections(server: Server) {
   const sockets = new Set<Socket>();
+  let accepted = 0;
   server.on('connection', socket => {
+    accepted++;
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
   });
-  return () => {
-    for (const socket of sockets) if (socket.bytesRead === 0) socket.destroy();
+  return {
+    /**
+     * Waits until the requests already sent are read. Node accepts one connection at each turn of the event loop and reads it at
+     * the next one: two turns without a new connection, and nothing is left.
+     */
+    readArrived: async (): Promise<void> => {
+      for (let turn = 0, before = -1; before < accepted && turn < MAX_LATE_CONNECTIONS; turn++) {
+        before = accepted;
+        await setImmediate();
+        await setImmediate();
+      }
+    },
+    /** Closes the connections without a single byte received: no request waits on them. */
+    closeSilent: (): void => {
+      for (const socket of sockets) if (socket.bytesRead === 0) socket.destroy();
+    },
   };
 }
