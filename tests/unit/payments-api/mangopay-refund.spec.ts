@@ -150,6 +150,7 @@ test.describe('A refund whose first answer was lost (unit, scripted Mangopay)', 
       return { provider, sendRefund: new SendRefund({ provider, unitOfWork, payers, clock }) };
     };
     const create = new CreateRefund({
+      enabled: true,
       ...{ unitOfWork, payers, clock, sendRefund: sender().sendRefund, ids: sequentialIds() },
       onUnknownResult: () => undefined,
     });

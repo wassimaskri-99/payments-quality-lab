@@ -11,6 +11,8 @@ import { keyReused, requireKey } from './once-per-key.js';
 import type { SendRefund } from './send-refund.js';
 
 export interface CreateRefundDeps {
+  /** false = closed here: a storage that forgets a refund cannot prevent a second one. */
+  readonly enabled: boolean;
   readonly unitOfWork: UnitOfWork;
   readonly sendRefund: Pick<SendRefund, 'execute'>;
   readonly clock: Clock;
@@ -32,6 +34,7 @@ export class CreateRefund {
   constructor(private readonly deps: CreateRefundDeps) {}
 
   async execute(cmd: CreateRefundCommand, ctx: RequestContext): Promise<CreateRefundResult> {
+    if (!this.deps.enabled) throw new ApplicationError('FORBIDDEN', 'Refunds are closed on this environment');
     const wanted = this.parse(cmd, ctx);
     const { refund, replayed } = await this.deps.unitOfWork.run(stores => reserve(wanted, stores));
     return { refund: toRefundView(replayed ? refund : await this.send(refund, ctx)), replayed };

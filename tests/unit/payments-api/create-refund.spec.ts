@@ -24,7 +24,7 @@ const KEY = '6f1c2a54-0d7e-4c1b-9b8e-1f2a3b4c5d6e';
 const NOW = '2026-12-25T15:00:00.000Z';
 
 /** A pay-in of 25.00 EUR in the real in-memory storage; only Mangopay is a fake. */
-async function setUp(outcome: PayinOutcome | undefined = { status: 'SUCCEEDED' }) {
+async function setUp(outcome: PayinOutcome | undefined = { status: 'SUCCEEDED' }, enabled = true) {
   const { payers, unitOfWork } = inMemoryStores();
   const provider = new FakeRefundProvider();
   const payer = await payers.save(aPayer());
@@ -41,6 +41,7 @@ async function setUp(outcome: PayinOutcome | undefined = { status: 'SUCCEEDED' }
   const unknown: string[] = [];
   const clock = fixedClock(NOW);
   const createRefund = new CreateRefund({
+    enabled,
     unitOfWork,
     sendRefund: new SendRefund({ provider, unitOfWork, payers, clock }),
     clock,
@@ -70,6 +71,13 @@ const codeOf = (work: Promise<unknown>) =>
   );
 
 test.describe('CreateRefund use case (unit, fake provider)', () => {
+  test('refunds closed on this environment: FORBIDDEN, nothing is stored and Mangopay is not asked', async () => {
+    const { provider, refund, details } = await setUp({ status: 'SUCCEEDED' }, false);
+    await expect(refund(1000)).rejects.toMatchObject({ code: 'FORBIDDEN', message: /closed on this environment/ });
+    expect(provider.asked).toEqual([]);
+    expect((await details()).refunds).toEqual([]);
+  });
+
   test('stores the refund, asks Mangopay with our id, and tells the result; the pay-in shows it', async () => {
     const { payer, payin, admin, provider, refund, details } = await setUp();
     const { refund: made, replayed } = await refund(1000);

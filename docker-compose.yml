@@ -28,6 +28,8 @@ services:
       RETURN_URL_ORIGINS: ${RETURN_URL_ORIGINS:-}
       # email=hash,email=hash (npm run password:hash); empty = no admin
       ADMIN_ACCOUNTS: ${ADMIN_ACCOUNTS:-}
+      # 0 = no refund: for PERSISTENCE=memory on an environment that lasts
+      REFUNDS_ENABLED: ${REFUNDS_ENABLED:-1}
       SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-480}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-1}
       HOST: 0.0.0.0

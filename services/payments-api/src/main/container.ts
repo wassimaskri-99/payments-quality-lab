@@ -103,6 +103,7 @@ function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopa
   });
   return {
     createRefund: new CreateRefund({
+      enabled: cfg.refundsEnabled,
       ...deps,
       sendRefund: new SendRefund({ ...deps, provider }),
       ids: randomIds,

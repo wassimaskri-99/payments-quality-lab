@@ -1,6 +1,6 @@
 # ADR 0015 — Refunds: recorded before Mangopay is asked, replayed with one key, debited once
 
-Status: proposed (2026-12-25). Decided by the owner: refunds from the admin space.
+Status: accepted (2026-12-25). Decided by the owner: refunds from the admin space.
 
 **Context.** Mangopay refunds a `SUCCEEDED` pay-in with `POST /v2.01/{ClientId}/payins/{PayInId}/refunds`: `AuthorId`,
 optional `DebitedFunds` (then `Fees` is required), answer with `Id` and `Status` `CREATED | SUCCEEDED | FAILED`
@@ -65,3 +65,7 @@ steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h
 
 **Checked in the official doc.** [`GET /refunds/{RefundId}`](https://docs.mangopay.com/api-reference/refunds/view-refund) and the events
 `PAYIN_REFUND_CREATED | SUCCEEDED | FAILED` ([list](https://docs.mangopay.com/webhooks/event-types)).
+
+**Decided by the owner (2026-12-25).** No refund on a deployed environment before PostgreSQL: `REFUNDS_ENABLED=0` in
+`config/env/*.env` answers `403 FORBIDDEN`. In memory, a restart forgets a refund and the amount it reserves, so it could be made
+twice. A test refuses `REFUNDS_ENABLED=1` with `PERSISTENCE=memory` in these files.

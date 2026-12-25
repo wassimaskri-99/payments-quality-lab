@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { loadConfig } from '@payments-api/main/config';
 
 test.describe('main/config (unit)', () => {
@@ -31,9 +32,30 @@ test.describe('main/config (unit)', () => {
     ['MANGOPAY_BASE_URL', 'not a url'],
     ['LEDGER_URL', 'not a url'],
     ['PROVIDER_MODE', 'prod'],
+    ['REFUNDS_ENABLED', 'yes'],
+    ['REFUNDS_ENABLED', '2'],
   ] as const) {
     test(`refuses ${name}=${value} at start-up`, () => {
       expect(() => loadConfig({ [name]: value })).toThrow(new RegExp(name));
+    });
+  }
+
+  for (const [value, enabled] of [
+    [undefined, true],
+    ['', true], // docker compose passes it empty
+    ['1', true],
+    ['0', false],
+  ] as const) {
+    test(`REFUNDS_ENABLED=${value}: refunds ${enabled ? 'open' : 'closed'}`, () => {
+      expect(loadConfig({ REFUNDS_ENABLED: value }).refundsEnabled).toBe(enabled);
+    });
+  }
+
+  for (const name of ['test', 'preprod', 'prod']) {
+    test(`${name}: no refund while its storage is lost at each restart`, () => {
+      const env = readFileSync(`config/env/${name}.env`, 'utf8');
+      const value = (key: string) => new RegExp(`^${key}=(.*)$`, 'm').exec(env)?.[1];
+      expect(value('PERSISTENCE') === 'postgres' || value('REFUNDS_ENABLED') === '0').toBe(true);
     });
   }
 

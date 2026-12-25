@@ -113,6 +113,7 @@ const SPECIFIC: Readonly<Partial<Record<Attempt, Notices>>> = {
     keyReused: final("Le remboursement n'a pas été envoyé", 'Validez de nouveau le montant.'),
     refused: final('Le remboursement a été refusé', 'Vérifiez le montant, puis validez de nouveau.'),
     notFound: PAYMENT_NOT_FOUND,
+    forbidden: final('Remboursement impossible', 'Les remboursements sont fermés sur cet environnement.'),
   },
   findPayment: nothingThere(PAYMENT_NOT_FOUND),
   receipt: nothingThere(PAYMENT_NOT_FOUND),

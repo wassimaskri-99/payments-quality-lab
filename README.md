@@ -93,6 +93,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
 | `PROVIDER_RETRY_AFTER_MAX_MS` | payments-api | `2000` (0–60000) | Longest wait accepted from the `Retry-After` of a 429 (used instead of the backoff); `0` ignores it. Lengthens the lease below |
 | `ADMIN_ACCOUNTS` | payments-api | none: no admin, and a warning | **Secret**. Comma-separated `email=hash`, each hash made by `npm run password:hash`. The only admins there are: one that is removed, or whose hash changes, loses its sessions at the next start ([ADR 0014](docs/adr/0014-accounts-sessions-authorisation.md)) |
+| `REFUNDS_ENABLED` | payments-api | `1` | `0`: `POST /admin/payins/{id}/refunds` answers `403`. Closed on the three deployed environments while they use `PERSISTENCE=memory` ([ADR 0015](docs/adr/0015-refunds.md)) |
 | `SESSION_TTL_MINUTES` | payments-api | `480` (1–10080) | Life of a session, never prolonged |
 | `SESSION_COOKIE_SECURE` | payments-api | `1` | `0` = the session cookie also goes over `http`: this machine only |
 | `RETURN_URL_ORIGINS` | payments-api | none: any `http(s)` site | Comma-separated origins (`https://shop.example.com,http://localhost:5173`) a payer may be sent back to; another `returnUrl` gets `400` ([ADR 0006](docs/adr/0006-card-web-payin.md)) |

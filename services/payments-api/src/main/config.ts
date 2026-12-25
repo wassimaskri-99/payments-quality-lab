@@ -31,6 +31,8 @@ export interface AppConfig {
   readonly idempotency: IdempotencyConfig;
   readonly outbox: OutboxConfig;
   readonly accounts: AccountsConfig;
+  /** false = POST /admin/payins/{id}/refunds answers 403; the refunds already made still get their result. */
+  readonly refundsEnabled: boolean;
   /** Where ledger-view answers; undefined = the dashboard has nothing to compare with. */
   readonly ledgerUrl: string | undefined;
   /** Pause between two reads at Mangopay of the pay-ins without a result. */
@@ -141,6 +143,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     idempotency: idempotencyConfig(env, provider),
     outbox,
     accounts: accountsConfig(env),
+    refundsEnabled: int(env, 'REFUNDS_ENABLED', 1, 0, 1) === 1,
     ledgerUrl: env['LEDGER_URL'] ? url(env, 'LEDGER_URL', '') : undefined,
     payinReconcileIntervalMs: int(env, 'PAYIN_RECONCILE_INTERVAL_MS', 300_000, 100, 86_400_000),
   };
