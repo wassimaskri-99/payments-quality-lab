@@ -18,9 +18,10 @@ a { color: var(--link); }
 .verdict { display: grid; gap: 0.5rem; padding: 1.5rem; border-radius: 0.75rem; background: var(--card); border: 1px solid var(--line); }
 .verdict.ok { background: var(--ok-soft); border-color: transparent; } .verdict.ok h1 { color: var(--ok-ink); }
 .verdict.ko { background: var(--ko-soft); border-color: transparent; } .verdict.ko h1 { color: var(--ko-ink); }
-.modes { grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+.modes { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
 .card, .failures li, details { background: var(--card); border: 1px solid var(--line); border-radius: 0.75rem; }
 .card { padding: 1rem; display: grid; gap: 0.25rem; align-content: start; }
+.card code { font-size: 0.75rem; }
 .figure { font-size: 2rem; font-weight: 650; line-height: 1.3; } .figure small { font-size: 1rem; font-weight: 400; color: var(--quiet); }
 .badge { white-space: nowrap; font-size: 0.8125rem; padding: 0.125rem 0.5rem; border-radius: 1rem; background: var(--line); }
 .badge.ok { background: var(--ok-soft); color: var(--ok-ink); } .badge.ko { background: var(--ko-soft); color: var(--ko-ink); }

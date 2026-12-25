@@ -227,15 +227,16 @@ npm run test:front   # unit tests, then a browser on the real chain (once: npx p
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a Maven project that covers the whole API from A to Z: 174 scenarios by default (health, correlation, accounts and sessions, payers, validation, unreadable bodies, idempotency, webhook, Kafka down, dashboard, client journey), 14 on refunds (`npm run test:karate:refunds`), 23 `@resilience` scenarios (Mangopay faults through WireMock) and 6 `@kafka` scenarios (webhook -> Kafka -> ledger). Every answer is also compared with the contract: an undeclared status or a missing `X-Request-Id` fails the run. Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](tests/karate/README.md).
+`tests/karate/` is a Maven project that covers the whole API from A to Z: 175 scenarios by default (health, correlation, accounts and sessions, payers, validation, unreadable bodies, idempotency, webhook, Kafka down, dashboard, client journey), 14 on refunds (`npm run test:karate:refunds`), 29 `@resilience` scenarios (Mangopay faults through WireMock), 7 `@kafka` scenarios (webhook -> Kafka -> ledger, a payment and its refund to the cent) and 18 `@outage` scenarios (PostgreSQL cut: 503 everywhere, then everything works again). Every answer is also compared with the contract: an undeclared status or a missing `X-Request-Id` fails the run. Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](tests/karate/README.md).
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); the script starts and stops what it needs
 npm run test:karate                 # API + Prism mock (PERSISTENCE=postgres for a real database)
 npm run test:karate:resilience      # + WireMock fault injection
 npm run test:karate:kafka           # + ledger-worker on a broker (KAFKA_BROKERS, default localhost:9092)
+npm run test:karate:outage          # both services on a PostgreSQL that is cut (Docker, and a broker)
 mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # an API already running (+ -Dpersistence=memory|postgres with TEST_HOOKS=1 TEST_SESSIONS=1)
-open reports/karate/index.html      # dashboard of the four suites, written after each run (npm run karate:dashboard)
+open reports/karate/index.html      # dashboard of the five suites, written after each run (npm run karate:dashboard)
 open tests/karate/target/karate-reports/karate-summary.html
 ```
 

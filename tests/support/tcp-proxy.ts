@@ -15,8 +15,9 @@ export class TcpProxy {
     this.server = createServer(client => this.accept(client));
   }
 
-  async start(): Promise<number> {
-    await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve));
+  /** On a free port, unless one is given. */
+  async start(port = 0): Promise<number> {
+    await new Promise<void>(resolve => this.server.listen(port, '127.0.0.1', resolve));
     return (this.server.address() as AddressInfo).port;
   }
 

@@ -12,6 +12,12 @@ export const MODES = [
   },
   { id: 'refunds', title: 'Remboursements', about: 'Un admin rend l’argent', script: 'test:karate:refunds' },
   { id: 'kafka', title: 'Kafka', about: 'De la notification au registre comptable', script: 'test:karate:kafka' },
+  {
+    id: 'outage',
+    title: 'Base en panne',
+    about: 'PostgreSQL coupé : 503 partout, puis tout repart',
+    script: 'test:karate:outage',
+  },
 ] as const;
 export type Mode = (typeof MODES)[number];
 

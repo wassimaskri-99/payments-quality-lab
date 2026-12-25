@@ -47,7 +47,7 @@ test.describe('Karate dashboard (unit)', () => {
     ]);
     const html = page(all, '../target');
     expect(html).toContain('Tous les scénarios passent');
-    expect(html).toContain('3 suites n’ont pas encore été lancées');
+    expect(html).toContain('4 suites n’ont pas encore été lancées');
     expect(html).toContain('(50 %)');
     expect(html).toContain('href="../target/karate-reports/payments.payins.html"');
   });

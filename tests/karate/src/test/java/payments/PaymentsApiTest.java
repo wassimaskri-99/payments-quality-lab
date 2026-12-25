@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <ul>
  *   <li>-Dtags: Karate tag expressions separated by ";" (AND), "," inside one expression (OR).
- *       Default "~@resilience;~@kafka": what needs no WireMock and no broker. Examples: "@smoke",
+ *       Default "~@resilience;~@kafka;~@outage": what needs no WireMock, no broker and no PostgreSQL to cut. Examples: "@smoke",
  *       "@resilience", "@kafka", "~@ignore" (everything).</li>
  *   <li>-Dpersistence: memory or postgres, how the API stores its data. Selects the scenarios of that mode while
  *       Kafka is down. Also says that the API was started with TEST_HOOKS=1: empty (a deployed environment), the
@@ -41,11 +41,12 @@ class PaymentsApiTest {
     }
 
     private static List<String> tags() {
-        List<String> tags = new ArrayList<>(Arrays.asList(property("tags", "~@resilience;~@kafka").split(";")));
+        List<String> tags = new ArrayList<>(Arrays.asList(property("tags", "~@resilience;~@kafka;~@outage").split(";")));
         String persistence = property("persistence", "");
         // memory and postgres do not give the same answers while Kafka is down
         tags.add(persistence.isEmpty() ? "~@kafka-down" : "~@kafka-down-not-" + persistence);
         if (persistence.isEmpty()) tags.add("~@test-hooks");
+        if (property("databaseSwitchUrl", "").isEmpty()) tags.add("~@outage");
         if (property("mangopayUrl", "").isEmpty()) tags.add("~@remembering-mangopay");
         return tags;
     }
@@ -64,7 +65,7 @@ class PaymentsApiTest {
         ContractConformance conformance = ContractConformance.start(
                 property("contractsDir", "../../contracts"), property("baseUrl", ""), property("ledgerUrl", ""));
         int threads = Integer.parseInt(property("threads", "4"));
-        Results results = Runner.path("classpath:payments", "classpath:resilience", "classpath:events")
+        Results results = Runner.path("classpath:payments", "classpath:resilience", "classpath:events", "classpath:outage")
                 .tags(tags)
                 .hook(new ExclusiveScenarios())
                 .hook(conformance)

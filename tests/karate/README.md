@@ -11,7 +11,7 @@ Trois couches, et chacune ne dépend que de celle du dessous :
 
 | Couche | Où | Contient | Ne contient pas |
 |---|---|---|---|
-| Spécifications | `payments/`, `resilience/`, `events/` | le **quoi** : requête, statut, `match` sur le contrat | de la logique, des boucles, des valeurs en dur réutilisées |
+| Spécifications | `payments/`, `resilience/`, `events/`, `outage/` | le **quoi** : requête, statut, `match` sur le contrat | de la logique, des boucles, des valeurs en dur réutilisées |
 | Étapes réutilisables | `common/*.feature` | créer un compte et ouvrir sa session, créer un payeur, injecter une panne WireMock, lire le journal WireMock | d'assertion métier (sauf le statut attendu de l'étape) |
 | Support | `support/*.java` | le **comment** : données uniques, schémas lus dans le contrat, appels concurrents, masquage des emails, mots de passe et jetons, contrôle de chaque réponse contre le contrat (`ContractConformance`), scénarios qui tournent seuls (`ExclusiveScenarios`) | de connaissance d'un scénario |
 
@@ -42,6 +42,7 @@ npm run test:karate             # défaut : API + mock Prism, tout sauf @resilie
 npm run test:karate:resilience  # API -> WireMock -> Prism
 npm run test:karate:refunds     # API -> mock qui se souvient (mocks/mangopay) : payer, rembourser, tableau de bord
 npm run test:karate:kafka       # + ledger-worker sur un vrai broker (KAFKA_BROKERS, défaut localhost:9092)
+npm run test:karate:outage      # API et worker sur un vrai PostgreSQL que la suite coupe (Docker et un broker)
 
 PERSISTENCE=postgres npm run test:karate   # même suite sur un vrai PostgreSQL (Docker, Testcontainers)
 PQL_PORT_OFFSET=1000 npm run test:karate    # décale tous les ports, comme les lanes Playwright
@@ -59,14 +60,15 @@ mvn -B -f tests/karate/pom.xml test -Dtest=PaymentsApiTest -DbaseUrl=https://tes
 | `mangopayUrl` | vide | le mock qui se souvient, derrière l'API ; vide = les scénarios `@remembering-mangopay` ne sont pas lancés |
 | `prismUrl` | `http://127.0.0.1:4010` | route par défaut de WireMock |
 | `ledgerUrl` | vide | nécessaire à `@kafka` : sans elle ces scénarios **échouent** |
+| `databaseSwitchUrl` | vide | l'interrupteur devant PostgreSQL (`tests/support/database-switch.ts`) ; vide = `@outage` n'est pas lancé |
 | `contractsDir` | `../../contracts` | contrats OpenAPI lus pour les schémas |
 | `providerMaxAttempts` / `providerTimeoutMs` | `3` / `800` | réglages de l'API en `@resilience` |
-| `tags` | `~@resilience;~@kafka` | `;` = ET, `,` = OU |
+| `tags` | `~@resilience;~@kafka;~@outage` | `;` = ET, `,` = OU |
 | `threads` | `4` | exécution parallèle ; un scénario `@exclusive` tourne seul |
-| `reportDir` | `target/karate-reports` | rapport HTML (`-resilience`, `-kafka` et `-refunds` pour ces modes) |
+| `reportDir` | `target/karate-reports` | rapport HTML (`-resilience`, `-kafka`, `-refunds` et `-outage` pour ces modes) |
 | `karate.log` | `WARN` | `DEBUG` affiche les requêtes dans la console |
 
-**Tableau de bord** : `reports/karate/index.html`, réécrit après chaque `scripts/karate.sh`, réussi ou non. Il montre les quatre
+**Tableau de bord** : `reports/karate/index.html`, réécrit après chaque `scripts/karate.sh`, réussi ou non. Il montre les cinq
 suites, ce qu'il faut corriger (étape, message, fichier), les réponses du contrat vues ou jamais vues, et les derniers
 lancements. Une suite commencée sans résultat est rouge : les chiffres d'avant ne passent pas pour ceux d'aujourd'hui.
 Code : `tests/support/karate-dashboard/`.
@@ -100,6 +102,9 @@ les tests ne garde que les en-têtes.
 | `resilience/provider-faults.feature` | resilience | 503 ×2 puis OK, 503 permanent → 502 + `Provider-Attempts`, 400 sans retry, 401 → un seul nouveau token puis rejeu, 429 retenté après le `Retry-After` demandé, 200 inexploitable → 502 jamais 500, lenteur → 504 borné, coupure réseau, échec non mis en cache |
 | `resilience/idempotency-provider.feature` | resilience | côté Mangopay : 1 seul appel pour un replay ou 5 appels simultanés, 0 appel pour 422 / 400, clé acceptée par Mangopay et `X-Request-Id` transmis, payeur créé avant un timeout retrouvé après le 409, double clic pendant un appel lent → 409 + `Retry-After`, autre corps → 422 immédiat |
 | `resilience/card-payin.feature` | resilience | résultat relu chez Mangopay : réussi, échoué avec son code, notification forgée refusée puis la vraie acceptée, résultat définitif |
+| `resilience/routes-that-create.feature` | resilience | `POST /accounts` et `POST /payins` : 502, 504, double clic (409) ; notification trop lente à confirmer (504), acceptée ensuite |
+| `outage/database-down.feature` | outage | PostgreSQL coupé : 503 sur chaque route de l'API et du ledger, rien à moitié fait, la même requête passe après |
+| `events/money.feature` | kafka | 25,00 payés puis 10,00 remboursés : un crédit, un débit, `GET /totals` juste au centime, tableau de bord d'accord |
 | `events/ledger.feature` | kafka | 1 notification = 1 écriture conforme au schéma `Entry`, retry Mangopay sans écriture en plus, ordre et partition par pay-in, Kafka coupé puis rétabli → 1 écriture, ressource inconnue, 400, schéma `Stats` |
 
 Ce qui reste volontairement à Playwright : corps de plus de 1 MiB (la connexion est coupée pendant l'envoi),

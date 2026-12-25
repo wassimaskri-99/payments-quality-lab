@@ -44,6 +44,19 @@ Feature: Accounts — sign up with a password (POST /accounts)
     * def signedIn = call read('classpath:common/sign-in.feature') { email: '#(account.email)', password: '#(account.password)' }
     * match signedIn.responseStatus == 200
 
+  Scenario: the key and the form of somebody do not let anyone guess the password: 429 after 10 tries
+    * def account = data.account()
+    * def key = data.key()
+    * def signUp = function(password){ return karate.call('classpath:common/send-as.feature', { verb: 'post', path: '/accounts', cookie: null, body: karate.merge(account, { password: password }), key: key }) }
+    * match signUp(account.password).responseStatus == 201
+    * def tries = karate.repeat(10, function(){ return signUp(data.password()).responseStatus })
+    * match each tries == 422
+    * def res = signUp(data.password())
+    * match res.responseStatus == 429
+    * match res.response == contract.schema('Error')
+    * match res.response.code == 'TOO_MANY_ATTEMPTS'
+    * match data.headerOf(res, 'Retry-After') == '#regex [1-9][0-9]{0,2}'
+
   Scenario: an e-mail that has an account, in another case: 409 EMAIL_ALREADY_USED
     * def me = call read('classpath:common/session.feature')
     Given path 'accounts'

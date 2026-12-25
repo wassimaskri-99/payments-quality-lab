@@ -1,5 +1,5 @@
 @ignore
-Feature: Reusable steps — fault injection on the Mangopay "create natural user" endpoint (WireMock admin API)
+Feature: Reusable steps — fault injection on the Mangopay "create natural user" endpoint, or on another POST (optional: onPath) (WireMock admin API)
 
   # WireMock proxies everything to Prism (priority 10). A fault is a priority 1 stub on the users endpoint.
   # Same helpers as tests/support/wiremock.ts, so Playwright and Karate inject the same faults.
@@ -16,7 +16,7 @@ Feature: Reusable steps — fault injection on the Mangopay "create natural user
           jsonBody: { Message: message, Type: type, Id: java.util.UUID.randomUUID() + '', Date: java.lang.System.currentTimeMillis() / 1000, errors: null } };
       }
       """
-    * def onUsers = { method: 'POST', urlPathPattern: '#(usersPath)' }
+    * def onUsers = { method: 'POST', urlPathPattern: '#(karate.get("onPath", usersPath))' }
 
   @reset
   Scenario: back to a healthy Mangopay, request log and scenarios cleared

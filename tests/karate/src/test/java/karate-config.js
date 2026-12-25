@@ -17,6 +17,8 @@ function fn() {
     ledgerUrl: prop('ledgerUrl', ''),
     // the mock of Mangopay that remembers its pay-ins and refunds: only needed by @remembering-mangopay
     mangopayUrl: prop('mangopayUrl', ''),
+    // cuts PostgreSQL from the services (tests/support/database-switch.ts): only needed by @outage
+    databaseSwitchUrl: prop('databaseSwitchUrl', ''),
     // how the API stores its data (memory or postgres); empty = unknown, the @kafka-down scenarios are not run
     persistence: prop('persistence', ''),
     // the OpenAPI contracts are the single source of the response schemas (nothing copied by hand)

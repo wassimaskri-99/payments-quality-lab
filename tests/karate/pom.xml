@@ -19,10 +19,11 @@
     <mangopayUrl></mangopayUrl>
     <prismUrl>http://127.0.0.1:4010</prismUrl>
     <ledgerUrl></ledgerUrl>
+    <databaseSwitchUrl></databaseSwitchUrl>
     <contractsDir>../../contracts</contractsDir>
     <providerMaxAttempts>3</providerMaxAttempts>
     <providerTimeoutMs>800</providerTimeoutMs>
-    <tags>~@resilience;~@kafka</tags>
+    <tags>~@resilience;~@kafka;~@outage</tags>
     <threads>4</threads>
     <karate.env>local</karate.env>
     <reportDir>target/karate-reports</reportDir>
@@ -64,6 +65,7 @@
             <mangopayUrl>${mangopayUrl}</mangopayUrl>
             <prismUrl>${prismUrl}</prismUrl>
             <ledgerUrl>${ledgerUrl}</ledgerUrl>
+            <databaseSwitchUrl>${databaseSwitchUrl}</databaseSwitchUrl>
             <contractsDir>${contractsDir}</contractsDir>
             <providerMaxAttempts>${providerMaxAttempts}</providerMaxAttempts>
             <providerTimeoutMs>${providerTimeoutMs}</providerTimeoutMs>

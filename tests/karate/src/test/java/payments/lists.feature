@@ -54,6 +54,9 @@ Feature: Lists — my payments (GET /payins), everybody's for an admin (GET /adm
     * match detail.response == contract.schema('AdminPayin')
     * match detail.response contains { payin: '#(theirs.payin)', payer: '#(theirs.payer.user)', refunds: [] }
     * match list('/admin/payins/pay_000000000000', admin.cookie, {}).responseStatus == 404
+    * def unknown = list('/admin/payins', admin.cookie, { email: 'somebody' })
+    * match unknown.responseStatus == 400
+    * match unknown.response.code == 'VALIDATION_ERROR'
 
   @test-hooks
   Scenario: an admin finds a payer by its id, and nothing by a name: a query string ends in logs

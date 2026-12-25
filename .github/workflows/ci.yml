@@ -61,11 +61,12 @@ jobs:
           echo "--- Karate (same running API) ---"
           mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000 -Dpersistence=memory
       # each mode starts and stops its own services (scripts/karate.sh), in lane 1: the previous step still uses 4010
-      - name: Karate - Mangopay faults (WireMock), refunds, then webhook -> Kafka -> ledger
+      - name: Karate - Mangopay faults (WireMock), refunds, webhook -> Kafka -> ledger, PostgreSQL cut
         run: |
           npm run test:karate:resilience
           npm run test:karate:refunds
           npm run test:karate:kafka
+          npm run test:karate:outage
         env:
           PQL_PORT_OFFSET: '1000'
           KAFKA_BROKERS: localhost:9092
