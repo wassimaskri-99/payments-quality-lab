@@ -1,10 +1,11 @@
 openapi: 3.0.3
 info:
   title: ledger-view
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Read-only HTTP view of ledger-worker (tests and humans). The ledger itself is fed by Kafka
-    (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded.
+    (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded,
+    and by the admin dashboard of payments-api (GET /totals). No personal data, no authentication: internal network only.
     Fields marked `x-planned-in` are part of the contract but not produced yet.
 servers:
   - url: http://127.0.0.1:3100
@@ -63,6 +64,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /totals:
+    get:
+      operationId: ledgerTotals
+      x-planned-in: PQL-27
+      summary: Sums of the ledger since the beginning
+      responses:
+        '200':
+          description: One item per currency with at least one entry
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Total'
+        '503':
+          description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   schemas:
     Error:
@@ -82,6 +103,15 @@ components:
         duplicates: { type: integer, minimum: 0 }
         deadLettered: { type: integer, minimum: 0 }
       example: { processed: 3, duplicates: 1, deadLettered: 0 }
+    Total:
+      type: object
+      additionalProperties: false
+      required: [currency, credits, debits]
+      properties:
+        currency: { type: string, enum: [EUR, USD, GBP] }
+        credits: { type: integer, minimum: 0, description: Integer cents }
+        debits: { type: integer, minimum: 0, description: Integer cents }
+      example: { currency: EUR, credits: 5000, debits: 1000 }
     Entry:
       type: object
       additionalProperties: false
@@ -94,13 +124,18 @@ components:
         partition: { type: integer, minimum: 0 }
         offset: { type: string, pattern: '^[0-9]+$' }
         amount:
-          description: Amount this event credited, in integer cents. Only on the event that made the credit
+          description: Amount this event credited or debited, in integer cents. Only on the event that made the entry
           type: object
           additionalProperties: false
           required: [value, currency]
           properties:
             value: { type: integer, minimum: 1, maximum: 1000000 }
             currency: { type: string, enum: [EUR, USD, GBP] }
+        direction:
+          x-planned-in: PQL-27
+          description: With `amount` - credit = pay-in, debit = refund
+          type: string
+          enum: [credit, debit]
         requestId:
           x-planned-in: PQL-04
           description: x-request-id header of the Kafka message (correlation id)

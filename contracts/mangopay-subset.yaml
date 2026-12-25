@@ -271,6 +271,97 @@ paths:
                     Type: PAYIN
                     Nature: REGULAR
                     CreationDate: 1765980000
+  /v2.01/{ClientId}/payins/{PayInId}/refunds:
+    post:
+      operationId: createPayInRefund
+      summary: Refund a SUCCEEDED pay-in, fully or in part
+      description: >
+        https://docs.mangopay.com/api-reference/refunds/create-refund-payin - DebitedFunds is optional (default: the whole pay-in),
+        required with Fees, and Fees required with it. The total of the refunds cannot exceed the pay-in.
+      parameters:
+        - name: ClientId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: PayInId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, pattern: '^[A-Za-z0-9-]{16,36}$' }
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefund'
+      responses:
+        '200':
+          description: Refund recorded; its Status can still be CREATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedRefund'
+              example:
+                Id: refund_m_01JMOCK0000000000000000001
+                Status: SUCCEEDED
+                ResultCode: '000000'
+                ResultMessage: Success
+                AuthorId: user_m_01JMOCK0000000000000000001
+                DebitedFunds: { Currency: EUR, Amount: 1000 }
+                Fees: { Currency: EUR, Amount: 0 }
+                InitialTransactionId: payin_m_01JMOCK0000000000000000001
+                Nature: REFUND
+                CreationDate: 1766048400
+        '400':
+          description: Refused (pay-in not SUCCEEDED, amount above what is left, too late...)
+        '401':
+          description: Token missing or refused
+        '409':
+          description: Idempotency-Key already used in the last 24 hours
+  /v2.01/{ClientId}/refunds/{RefundId}:
+    get:
+      operationId: viewRefund
+      summary: Read a refund. Path from memory, to check in the official documentation (docs/adr/0015-refunds.md)
+      parameters:
+        - name: ClientId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: RefundId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: The refund
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+              example:
+                Id: refund_m_01JMOCK0000000000000000001
+                Status: SUCCEEDED
+                ResultCode: '000000'
+                ResultMessage: Success
+                AuthorId: user_m_01JMOCK0000000000000000001
+                DebitedFunds: { Currency: EUR, Amount: 1000 }
+                Fees: { Currency: EUR, Amount: 0 }
+                InitialTransactionId: payin_m_01JMOCK0000000000000000001
+                Nature: REFUND
+                CreationDate: 1766048400
+        '404':
+          description: Unknown refund
   /v2.01/{ClientId}/responses/{IdempotencyKey}:
     get:
       operationId: viewApiResponse
@@ -357,6 +448,52 @@ components:
         PaymentType: { type: string, enum: [CARD] }
         Type: { type: string, enum: [PAYIN] }
         Nature: { type: string, enum: [REGULAR] }
+        CreationDate: { type: integer }
+        ExecutionDate: { type: integer, nullable: true }
+        Tag: { type: string }
+    CreateRefund:
+      type: object
+      required: [AuthorId]
+      properties:
+        AuthorId: { type: string, description: The author of the pay-in }
+        DebitedFunds: { $ref: '#/components/schemas/Money' }
+        Fees:
+          type: object
+          description: Fees given back to the payer, so a negative amount (0 = none, to check)
+          required: [Currency, Amount]
+          properties:
+            Currency: { type: string, enum: [EUR, USD, GBP] }
+            Amount: { type: integer, maximum: 0 }
+        Tag: { type: string, maxLength: 255 }
+    # its own schema: the mock answers random values, and a test that wants another Status says so with WireMock
+    CreatedRefund:
+      type: object
+      required: [Id, Status]
+      properties:
+        Id: { type: string, pattern: '^refund_m_[0-9A-Z]{26}$' }
+        Status: { type: string, enum: [SUCCEEDED] }
+        ResultCode: { type: string, enum: ['000000'] }
+        ResultMessage: { type: string }
+        InitialTransactionId: { type: string }
+        CreationDate: { type: integer }
+    Refund:
+      type: object
+      required: [Id, Status, AuthorId, DebitedFunds, InitialTransactionId, Nature, CreationDate]
+      properties:
+        Id: { type: string }
+        Status: { type: string, enum: [CREATED, SUCCEEDED, FAILED] }
+        ResultCode: { type: string, nullable: true }
+        ResultMessage: { type: string, nullable: true }
+        AuthorId: { type: string }
+        DebitedFunds: { $ref: '#/components/schemas/Money' }
+        Fees:
+          type: object
+          properties:
+            Currency: { type: string, enum: [EUR, USD, GBP] }
+            Amount: { type: integer, maximum: 0 }
+        InitialTransactionId: { type: string, description: Id of the pay-in }
+        Nature: { type: string, enum: [REFUND] }
+        RefundReason: { type: object, nullable: true }
         CreationDate: { type: integer }
         ExecutionDate: { type: integer, nullable: true }
         Tag: { type: string }
