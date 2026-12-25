@@ -55,6 +55,33 @@ async function setUp() {
   return { unitOfWork, provider, publisher, clock, answers, read, reconcilerOf, pass, stored, statusOf };
 }
 
+test.describe('The result of a pay-in, read by an instance whose clock is late (unit)', () => {
+  for (const [what, settle] of [
+    [
+      'a notification',
+      ({ unitOfWork, provider, clock }, payin) =>
+        new ReceiveProviderNotification({
+          ...{ unitOfWork, provider, clock, refundNotifications: noRefundNotifications },
+          onUnknownSuccess: () => undefined,
+        }).execute(
+          { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: payin.providerPayinId, unixDate: NOW.getTime() / 1000 },
+          CREATION,
+        ),
+    ],
+    ['our own reading', (deps, payin) => new SettlePayin(deps).execute(payin, CREATION)],
+  ] satisfies [string, (on: Awaited<ReturnType<typeof setUp>>, payin: Payin) => Promise<unknown>][]) {
+    test(`${what}: the pay-in does not end before it started`, async () => {
+      const on = await setUp();
+      const [payin] = (await on.stored(-MINUTE)) as [Payin]; // by an instance one minute ahead
+      on.answers.set(payin.providerPayinId, SUCCEEDED);
+      await settle(on, payin);
+      const after = await on.unitOfWork.run(({ payins }) => payins.findById(payin.id));
+      expect(after).toEqual({ ...payin, status: 'SUCCEEDED', updatedAt: payin.createdAt });
+      expect(on.publisher.sent).toHaveLength(1);
+    });
+  }
+});
+
 test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
   test('a result never notified: status, date and one event, as if it had been', async () => {
     const { unitOfWork, publisher, answers, pass, stored } = await setUp();

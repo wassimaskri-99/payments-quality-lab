@@ -3,6 +3,7 @@ import type { APIRequestContext } from '@playwright/test';
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
 import { adminSettings, appSettings, refusal, sql } from '@support/database';
+import { hookUrl } from '@support/events';
 import { insert, type Row } from '@support/insert';
 import { newKey } from '@support/keys';
 import { newPaidPayin, refund } from '@support/payins';
@@ -95,10 +96,12 @@ test.describe('Reconciliation of refunds (persistence)', () => {
     expect(made.status).toBe('CREATED');
     return { payin, owner, made: made as { id: string; amount: { value: number; currency: string } } };
   };
+  /** Milliseconds, as the dates of the API: with the microseconds of PostgreSQL, the date read is before the date stored. */
   const age = (database: string, id: string, interval: string) =>
     sql(
       adminSettings(database),
-      'UPDATE app.refunds SET created_at = now() - $2::interval, updated_at = now() - $2::interval WHERE id = $1',
+      `UPDATE app.refunds SET (created_at, updated_at) = (SELECT at, at FROM date_trunc('milliseconds', now() - $2::interval) AS at)
+       WHERE id = $1`,
       [id, interval],
     );
   const rowOf = async (database: string, id: string) =>
@@ -168,6 +171,21 @@ test.describe('Reconciliation of refunds (persistence)', () => {
     expect(await events(freshDatabase, Id)).toEqual([{ event_type: 'PAYIN_REFUND_FAILED' }]);
     await resetWireMock();
     expect((await refund(request, payin.id, 2500, headers)).status()).toBe(201); // its amount is free again
+  });
+
+  test('asked on an instance one minute ahead, notified to this one: accepted, not ended before it was asked', async ({
+    freshDatabase,
+  }) => {
+    const { payin } = await newPaidPayin(request);
+    const { headers } = await asAdmin(request);
+    const Id = `refund_m_${randomUUID()}`;
+    await faults.alwaysAnswers(JSON.stringify({ Id, Status: 'CREATED' }), refundsPath(payin.providerPayinId));
+    const made = await (await refund(request, payin.id, 1000, headers)).json();
+    await refundIs(made, payin, { Status: 'SUCCEEDED' });
+    await age(freshDatabase, made.id, '-1 minute');
+    const url = hookUrl({ EventType: 'PAYIN_REFUND_SUCCEEDED', RessourceId: Id, Date: 1_766_000_090 });
+    expect((await request.get(url)).status()).toBe(200);
+    expect((await rowOf(freshDatabase, made.id)).status).toBe('SUCCEEDED');
   });
 });
 

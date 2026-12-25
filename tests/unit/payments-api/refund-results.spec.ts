@@ -39,10 +39,11 @@ async function setUp() {
   const provider = new FakeRefundProvider();
   const admin = anAdmin();
   const sendRefund = new SendRefund({ provider, unitOfWork, payers, clock });
+  const settleRefund = new SettleRefund({ unitOfWork, provider, sendRefund, clock });
   const reconciler = () =>
     new ReconcileRefunds({
       unitOfWork,
-      settleRefund: new SettleRefund({ unitOfWork, provider, sendRefund, clock }),
+      settleRefund,
       clock,
       newRequestId: () => WEBHOOK.requestId,
     });
@@ -71,12 +72,17 @@ async function setUp() {
   };
   const read = ({ id }: Refund) => unitOfWork.run(async ({ refunds }) => (await refunds.findById(id))!);
   return {
-    ...{ publisher, unitOfWork, payin, provider, unknown, stored, read, reconciler, sendRefund },
+    ...{ publisher, unitOfWork, payin, provider, unknown, stored, read, reconciler, sendRefund, settleRefund },
     advance: (by: number) => void (ms += by),
     pass: () => reconcile.execute(new AbortController().signal),
     notify: (eventType: string, resourceId = 'refund_m_1', unixDate = START / 1000) =>
       receive.execute({ eventType, resourceId, unixDate }, WEBHOOK),
   };
+}
+interface Late extends Pick<Awaited<ReturnType<typeof setUp>>, 'sendRefund' | 'settleRefund'> {
+  readonly notify: (eventType: string) => Promise<unknown>;
+  readonly known: Refund;
+  readonly lost: Refund;
 }
 const codeOf = (work: Promise<unknown>) =>
   work.then(
@@ -162,6 +168,30 @@ test.describe('Notification about a refund (unit)', () => {
       expect(await notify('PAYIN_REFUND_SUCCEEDED')).toBe('published');
     });
   }
+
+  for (const [what, end] of [
+    ['a notification', ({ notify }) => notify('PAYIN_REFUND_SUCCEEDED')],
+    ['the reconciliation', ({ settleRefund, known }) => settleRefund.execute(known, WEBHOOK)],
+    ['the answer to the request', ({ sendRefund, lost }) => sendRefund.execute(lost, WEBHOOK)],
+  ] satisfies [string, (on: Late) => Promise<unknown>][]) {
+    test(`${what}, read by an instance whose clock is late: the refund does not end before it was asked`, async () => {
+      const on = await setUp();
+      const [known, lost] = [await on.stored('refund_m_known'), await on.stored()];
+      on.advance(-MINUTE);
+      await end({ ...on, notify: type => on.notify(type, 'refund_m_known'), known, lost });
+      const ended = (await Promise.all([on.read(known), on.read(lost)])).filter(({ status }) => status !== 'CREATED');
+      expect(ended).toMatchObject([{ status: 'SUCCEEDED', updatedAt: new Date(START) }]);
+    });
+  }
+
+  test('refused, on an instance whose clock is late: the refund does not end before it was asked', async () => {
+    const { provider, stored, sendRefund, read, advance } = await setUp();
+    const refund = await stored();
+    advance(-MINUTE);
+    provider.refuseWith = new ProviderFailure('REJECTED', 'refused', 1, 400);
+    await sendRefund.execute(refund, context());
+    expect(await read(refund)).toMatchObject({ status: 'FAILED', updatedAt: new Date(START) });
+  });
 
   test('Mangopay unreachable for the confirmation: not accepted', async () => {
     const { provider, stored, notify } = await setUp();

@@ -2,6 +2,7 @@ import type { AccountId, LoginEmail } from '../account/value-objects.js';
 import type { Payin } from '../payin/payin.js';
 import type { Money, PayinId } from '../payin/value-objects.js';
 import { DomainError } from '../shared/domain-error.js';
+import { notBefore } from '../shared/not-before.js';
 
 declare const brand: unique symbol;
 export type RefundId = string & { readonly [brand]: 'RefundId' };
@@ -84,13 +85,13 @@ export function acknowledgeRefund(refund: Refund, { providerRefundId, result }: 
   if (result?.status === 'FAILED' && result.failureCode !== undefined && !FAILURE_CODE.test(result.failureCode)) {
     throw new DomainError('refund-failure-code', 'A failure code has 6 digits');
   }
-  return { ...refund, providerRefundId, ...result, updatedAt: at };
+  return { ...refund, providerRefundId, ...result, updatedAt: notBefore(refund.createdAt, at) };
 }
 
 /** Mangopay has refused the request itself: no money moves, now or later. */
 export function refuseRefund(refund: Refund, at: Date): Refund {
   checkRunning(refund);
-  return { ...refund, status: 'FAILED', updatedAt: at };
+  return { ...refund, status: 'FAILED', updatedAt: notBefore(refund.createdAt, at) };
 }
 
 function checkRunning({ status }: Refund): void {

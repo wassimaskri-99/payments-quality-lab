@@ -1,5 +1,6 @@
 import { type Payin, settlePayin } from '../../domain/payin/payin.js';
 import { readResultEvent } from '../../domain/payment-event/payment-event.js';
+import { notBefore } from '../../domain/shared/not-before.js';
 import type { RequestContext } from '../dto/request-context.js';
 import type { PayinProvider } from '../ports/payment-provider.js';
 import type { Clock } from '../ports/system.js';
@@ -24,7 +25,7 @@ export class SettlePayin {
     const { provider, clock, unitOfWork } = this.deps;
     const outcome = await fromProvider(provider.readPayinOutcome(payin.providerPayinId, payin.amount, ctx));
     if (!outcome) return false;
-    const ended = settlePayin(payin, outcome, clock.now());
+    const ended = settlePayin(payin, outcome, notBefore(payin.createdAt, clock.now()));
     return unitOfWork.run(async ({ payins, outbox }) => {
       if (!(await payins.changeStatus(ended, 'CREATED', ctx))) return false;
       const requestId = (await payins.creationRequestId(ended.id)) ?? ctx.requestId;

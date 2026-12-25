@@ -7,6 +7,7 @@ import {
   paymentEventFrom,
   withPayin,
 } from '../../domain/payment-event/payment-event.js';
+import { notBefore } from '../../domain/shared/not-before.js';
 import type { NotificationOutcome, ProviderNotificationCommand } from '../dto/notification.dto.js';
 import type { RequestContext } from '../dto/request-context.js';
 import type { PayinProvider } from '../ports/payment-provider.js';
@@ -90,7 +91,7 @@ async function settled(
     if (announcedResult(event)) throw unconfirmed();
     return stored;
   }
-  const ended = settlePayin(stored, outcome, event.receivedAt);
+  const ended = settlePayin(stored, outcome, notBefore(stored.createdAt, event.receivedAt));
   if (await payins.changeStatus(ended, 'CREATED', ctx)) return ended;
   return (await payins.findById(id)) ?? stored;
 }
