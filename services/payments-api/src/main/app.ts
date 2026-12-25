@@ -33,6 +33,8 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     logger: cfg.logging && loggerOptions(logDestination),
     genReqId: req => requestIdFrom(req.headers['x-request-id'], randomUUID),
     requestIdLogLabel: 'requestId',
+    // stopping: a request on a connection already open is served like any other (interface/http/graceful-close.ts)
+    return503OnClosing: false,
     frameworkErrors: answerUnroutable,
     clientErrorHandler: (error, socket) => {
       const requestId = randomUUID();

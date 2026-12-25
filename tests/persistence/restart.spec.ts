@@ -5,6 +5,7 @@ import { newKey } from '@support/keys';
 import { newPayin } from '@support/payins';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
+import { unfinishedRequest } from '@support/unfinished-request';
 import { faults, payinIs, resetWireMock, userCalls, WIREMOCK } from '@support/wiremock';
 
 const payer = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' };
@@ -78,6 +79,51 @@ test.describe('API process and stored data (persistence)', () => {
     const db = adminSettings(freshDatabase);
     expect(await sql(db, 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 1 }]);
     expect(await sql(db, 'SELECT status FROM app.idempotency_keys')).toEqual([{ status: 'completed' }]);
+  });
+
+  test('a request completed on an open connection during the stop reads PostgreSQL, then the process exits 0', async ({
+    freshDatabase,
+  }) => {
+    const { id } = (await (await create(newKey())).json()) as { id: string };
+    const calls = (await userCalls()).length;
+    await faults.slow(900);
+    const running = create(newKey()); // keeps the API stopping for a while
+    const late = await unfinishedRequest(api.url, `/users/${id}`);
+    await expect.poll(async () => (await userCalls()).length).toBe(calls + 1);
+    const stopped = api.stop('SIGTERM');
+    await expect
+      .poll(() =>
+        fetch(api.url).then(
+          () => 'open',
+          () => 'refused',
+        ),
+      )
+      .toBe('refused');
+
+    const answer = await late.complete();
+    expect([answer.status, (JSON.parse(answer.body) as { id: string }).id]).toEqual([200, id]);
+    expect(answer.headers).toMatch(/^x-request-id: [0-9a-f-]{36}$/im);
+    expect(answer.headers).toMatch(/^connection: close$/im);
+    expect((await running).status).toBe(201);
+    expect(await stopped).toBe(0);
+    expect(await sql(adminSettings(freshDatabase), 'SELECT count(*)::int AS n FROM app.payers')).toEqual([{ n: 2 }]);
+  });
+
+  test('a request completed after every other one during the stop still finds the storage open', async () => {
+    const { id } = (await (await create(newKey())).json()) as { id: string };
+    const late = await unfinishedRequest(api.url, `/users/${id}`);
+    const stopped = api.stop('SIGTERM');
+    await expect
+      .poll(() =>
+        fetch(api.url).then(
+          () => 'open',
+          () => 'refused',
+        ),
+      )
+      .toBe('refused');
+    await new Promise(resolve => setTimeout(resolve, 300)); // time for a storage closed too early to be closed
+    expect((await late.complete()).status).toBe(200);
+    expect(await stopped).toBe(0);
   });
 
   test('SIGTERM with open connections: exit code 0 and no connection left', async ({ freshDatabase }) => {
