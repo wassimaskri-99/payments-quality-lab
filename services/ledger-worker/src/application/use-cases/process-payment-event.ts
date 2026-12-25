@@ -1,6 +1,7 @@
 import { entryFor, type PaymentEventFact } from '../../domain/ledger.js';
 import { EventRefused, type LedgerRepository, type RecordOutcome } from '../ports/ledger-repository.js';
 import type { DeadLetterPublisher, EventValidator, IncomingMessage } from '../ports/ports.js';
+import { checkMessage } from './check-message.js';
 
 export type ProcessOutcome =
   { readonly action: RecordOutcome } | { readonly action: 'dead-lettered'; readonly reason: string };
@@ -30,7 +31,7 @@ export class ProcessPaymentEvent {
   }
 
   async execute(message: IncomingMessage): Promise<ProcessOutcome> {
-    const checked = this.check(message);
+    const checked = checkMessage(message, this.validator);
     if (!checked.ok) return this.deadLetter(message, checked.reason);
     try {
       return await this.record(checked.event, message);
@@ -58,19 +59,5 @@ export class ProcessPaymentEvent {
 
   private count(name: keyof ProcessingStats): void {
     this.counters = { ...this.counters, [name]: this.counters[name] + 1 };
-  }
-
-  private check(message: IncomingMessage): ReturnType<EventValidator['validate']> {
-    let json: unknown;
-    try {
-      json = JSON.parse(message.value ?? '');
-    } catch {
-      return { ok: false, reason: 'invalid JSON' };
-    }
-    const result = this.validator.validate(json);
-    if (result.ok && message.key !== result.event.resourceId) {
-      return { ok: false, reason: 'message key must equal resourceId' };
-    }
-    return result;
   }
 }

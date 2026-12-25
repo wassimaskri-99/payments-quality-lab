@@ -1,6 +1,12 @@
 // main/: the only place of ledger-worker that reads process.env. Everything is validated once, at start-up.
+export interface KafkaConfig {
+  readonly brokers: readonly string[];
+  readonly topic: string;
+  readonly group: string;
+}
+
 export interface WorkerConfig {
-  readonly kafka: { readonly brokers: readonly string[]; readonly topic: string; readonly group: string };
+  readonly kafka: KafkaConfig;
   readonly port: number;
   readonly host: string;
   /** undefined = PERSISTENCE=memory */
@@ -68,14 +74,19 @@ function prefix(env: Env): string {
   return value;
 }
 
-export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
+/** What the replay of the rejected messages needs too: it has no database. */
+export function loadKafkaConfig(env: Env = process.env): KafkaConfig {
   const p = prefix(env);
   return {
-    kafka: {
-      brokers: brokers(env),
-      topic: p + (env['KAFKA_TOPIC'] ?? 'payments.events'),
-      group: p + (env['KAFKA_GROUP'] ?? 'ledger-worker'),
-    },
+    brokers: brokers(env),
+    topic: p + (env['KAFKA_TOPIC'] ?? 'payments.events'),
+    group: p + (env['KAFKA_GROUP'] ?? 'ledger-worker'),
+  };
+}
+
+export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
+  return {
+    kafka: loadKafkaConfig(env),
     port: int(env, 'WORKER_PORT', 3100, 1, 65_535),
     host: env['WORKER_HOST'] ?? '127.0.0.1',
     database: database(env),
