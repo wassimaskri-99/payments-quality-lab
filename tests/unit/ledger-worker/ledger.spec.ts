@@ -128,6 +128,19 @@ test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
     expect(useCase.stats).toEqual({ processed: 0, duplicates: 0, deadLettered: 1 });
   });
 
+  test('DLQ not reachable: the error goes up so that Kafka gives the message again, and it is not counted as put aside', async () => {
+    const { ledger, dlq, useCase } = setup();
+    const send = dlq.send.bind(dlq);
+    dlq.send = () => Promise.reject(new Error('broker down'));
+    const poison = message('{"not": "json"');
+    await expect(useCase.execute(poison)).rejects.toThrow('broker down');
+    expect(useCase.stats).toEqual({ processed: 0, duplicates: 0, deadLettered: 0 });
+    dlq.send = send;
+    expect(await useCase.execute(poison)).toEqual({ action: 'dead-lettered', reason: 'invalid JSON' });
+    expect(dlq.sent).toEqual([{ message: poison, reason: 'invalid JSON' }]);
+    expect(await ledger.list()).toEqual([]);
+  });
+
   test('storage down: the error goes up so that Kafka gives the message again, nothing in the DLQ', async () => {
     const { ledger, dlq, useCase } = setup();
     ledger.record = () => Promise.reject(new Error('storage down'));
