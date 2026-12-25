@@ -1,3 +1,4 @@
+import type { Status } from '../domain/payment';
 import { FakeAttempts, FakeGateway, FakeIntentions, FakeOwner } from './fake-gateway';
 import { ListMyPayments, ReadReceipt } from './my-payments';
 import { PaymentsFailure } from './payments-gateway';
@@ -122,13 +123,16 @@ describe('the payments of the person', () => {
     return gateway;
   }
 
-  it('are listed page after page', async () => {
-    const list = new ListMyPayments(await withPayments());
-    const amounts = async (after?: string) => {
-      const page = await list.execute(after);
+  it('are listed page after page, all of them or those with one status', async () => {
+    const gateway = await withPayments();
+    const list = new ListMyPayments(gateway);
+    const amounts = async (after?: string, status?: Status) => {
+      const page = await list.execute(status, after);
       return page.kind === 'done' ? page.value.items.map(({ amountInCents }) => amountInCents) : [];
     };
     expect([await amounts(), await amounts('2')]).toEqual([[300, 200], [100]]);
+    gateway.settle('pay_000000000001', { status: 'SUCCEEDED' });
+    expect([await amounts(undefined, 'SUCCEEDED'), await amounts(undefined, 'FAILED')]).toEqual([[100], []]);
   });
 
   it('have a receipt once they have succeeded, not before', async () => {

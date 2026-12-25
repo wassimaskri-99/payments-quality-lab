@@ -6,11 +6,12 @@ import type { Payer } from '../domain/payer';
 import { CurrentSession } from './current-session';
 import { FailureNotice } from './failure-notice';
 import { loaded } from './loaded';
+import { PasswordForm } from './password-form';
 
 @Component({
   selector: 'app-profile-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, FailureNotice],
+  imports: [DatePipe, FailureNotice, PasswordForm],
   template: `
     <h1>Mon profil</h1>
     @let result = profile.result();
@@ -36,6 +37,7 @@ import { loaded } from './loaded';
           <dd>{{ payer.createdAt | date: 'd MMMM y' : '' : 'fr' }}</dd>
         </div>
       </dl>
+      <app-password-form [email]="payer.email" />
     } @else if (result?.kind === 'failed') {
       <app-failure-notice
         attempt="load"

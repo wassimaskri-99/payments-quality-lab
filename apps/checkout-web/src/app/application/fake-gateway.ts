@@ -1,6 +1,7 @@
+import type { PasswordChange } from '../domain/password-change';
 import type { Payer } from '../domain/payer';
 import type { AccountDraft } from '../domain/payer-draft';
-import type { Payment } from '../domain/payment';
+import type { Payment, Status } from '../domain/payment';
 import type { Session } from '../domain/session';
 import type { AccountsGateway, Credentials } from './accounts-gateway';
 import type { PaymentAttempt, PaymentAttempts } from './payment-attempts';
@@ -103,6 +104,15 @@ export class FakeGateway extends FakeAnswers implements PaymentsGateway, Account
     return this.answer(() => (this.signedIn = undefined));
   }
 
+  changePassword({ current, next }: PasswordChange): Promise<void> {
+    return this.answer(() => {
+      const { email } = this.signedIn ?? {};
+      if (email === undefined) throw new PaymentsFailure('signedOut');
+      if (this.passwords.get(email) !== current) throw new PaymentsFailure('wrongCredentials');
+      this.passwords.set(email, next);
+    });
+  }
+
   readSession(): Promise<Session | undefined> {
     return this.answer(() => this.signedIn);
   }
@@ -137,8 +147,9 @@ export class FakeGateway extends FakeAnswers implements PaymentsGateway, Account
     return this.answer(() => this.paymentEntry(paymentId)[1]);
   }
 
-  listPayments(after?: string): Promise<Page<Payment>> {
-    return this.answer(() => pageOf([...this.payments.values()].reverse(), after));
+  listPayments(status: Status | undefined, after?: string): Promise<Page<Payment>> {
+    const wanted = (payment: Payment) => status === undefined || payment.status === status;
+    return this.answer(() => pageOf([...this.payments.values()].reverse().filter(wanted), after));
   }
 
   /** Mangopay has notified the result. */

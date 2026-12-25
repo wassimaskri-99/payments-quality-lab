@@ -1,5 +1,5 @@
 import { PaymentsFailure } from '../application/payments-gateway';
-import { type Attempt, failureNotice } from './messages';
+import { type Attempt, failureNotice, passwordMessage } from './messages';
 
 const noticeOf = (attempt: Attempt, kind: PaymentsFailure['kind'], retryAfterSeconds?: number) =>
   failureNotice(new PaymentsFailure(kind, { retryAfterSeconds }), attempt);
@@ -23,9 +23,17 @@ describe('failureNotice', () => {
     ['signUp', 'Rien ne sera créé en double.'],
     ['pay', 'Vous ne serez pas débité deux fois.'],
     ['refund', 'Le remboursement ne sera pas fait deux fois.'],
+    ['changePassword', 'le nouveau est déjà en place'],
   ] as const)('%s without an answer: can be tried again, and says what will not happen', (attempt, promise) => {
     for (const kind of ['unreachable', 'unavailable', 'busy'] as const)
       expect(noticeOf(attempt, kind)).toMatchObject({ canRetry: true, text: expect.stringContaining(promise) });
+  });
+
+  it('each problem of a password is told in its field', () => {
+    expect(passwordMessage('current', undefined)).toBeUndefined();
+    expect(passwordMessage('current', 'invalid')).toBe("Ce n'est pas votre mot de passe actuel.");
+    for (const problem of ['missing', 'tooShort', 'tooLong', 'same'] as const)
+      expect(passwordMessage('next', problem)).toBeTruthy();
   });
 
   it('a read promises nothing about duplicates', () => {

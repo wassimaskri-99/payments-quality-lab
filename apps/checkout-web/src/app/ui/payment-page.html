@@ -61,4 +61,5 @@
 </div>
 } @else if (result?.kind === 'failed') {
 <app-failure-notice attempt="findPayment" [failure]="result.failure" [busy]="loading()" (retry)="followAgain()" />
+<a routerLink="/espace">Voir mes paiements</a>
 }

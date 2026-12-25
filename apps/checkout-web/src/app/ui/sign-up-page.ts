@@ -19,7 +19,7 @@ interface Field {
   readonly hint?: string;
 }
 const PASSWORD_HINT =
-  'Au moins 12 caractères, par exemple une phrase. Retenez-le bien : il ne peut pas encore être changé.';
+  'Au moins 12 caractères, par exemple une phrase. Retenez-le bien : perdu, il ne peut pas être retrouvé.';
 const FIELDS: readonly Field[] = [
   { name: 'firstName', label: 'Prénom', type: 'text', autocomplete: 'given-name' },
   { name: 'lastName', label: 'Nom', type: 'text', autocomplete: 'family-name' },

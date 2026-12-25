@@ -37,7 +37,7 @@ function emailProblem(value: string): FieldProblem | undefined {
 }
 
 /** Counted as the API does: characters after NFKC, so that "é" is one, however the keyboard makes it. */
-function passwordProblem(value: string): FieldProblem | undefined {
+export function passwordProblem(value: string): FieldProblem | undefined {
   if (value === '') return 'missing';
   const { length } = [...value.normalize('NFKC')];
   if (length < MIN_PASSWORD) return 'tooShort';

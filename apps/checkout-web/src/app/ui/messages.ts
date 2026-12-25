@@ -1,5 +1,6 @@
 import type { FailureKind, PaymentsFailure } from '../application/payments-gateway';
 import type { AmountProblem } from '../domain/amount';
+import type { PasswordChangeProblem, PasswordField } from '../domain/password-change';
 import type { AccountField, FieldProblem } from '../domain/payer-draft';
 import type { Status } from '../domain/payment';
 
@@ -29,6 +30,16 @@ const FIELD: Readonly<Record<AccountField, Readonly<Partial<Record<FieldProblem,
 
 export const fieldMessage = (field: AccountField, problem: FieldProblem | undefined): string | undefined =>
   problem && FIELD[field][problem];
+
+const PASSWORD_CHANGE: Readonly<
+  Record<PasswordField, Readonly<Partial<Record<PasswordChangeProblem, string | undefined>>>>
+> = {
+  current: { missing: 'Indiquez votre mot de passe actuel.', invalid: "Ce n'est pas votre mot de passe actuel." },
+  next: { ...FIELD.password, missing: 'Choisissez un nouveau mot de passe.', same: "C'est déjà votre mot de passe." },
+};
+
+export const passwordMessage = (field: PasswordField, problem: PasswordChangeProblem | undefined): string | undefined =>
+  problem && PASSWORD_CHANGE[field][problem];
 
 export interface Notice {
   readonly title: string;
@@ -72,12 +83,22 @@ export const REFUND_STATUS: Readonly<Record<Status, string>> = {
   FAILED: 'Refusé',
 };
 
-/** What was tried. Those of NO_DUPLICATE can be sent again without doing it twice. */
+/** What was tried. Those of NO_DUPLICATE say what a second try does. */
 export type Attempt =
-  'signUp' | 'signIn' | 'signOut' | 'pay' | 'refund' | 'findPayment' | 'receipt' | 'findPayer' | 'load';
+  | 'signUp'
+  | 'changePassword'
+  | 'signIn'
+  | 'signOut'
+  | 'pay'
+  | 'refund'
+  | 'findPayment'
+  | 'receipt'
+  | 'findPayer'
+  | 'load';
 const NO_DUPLICATE: Readonly<Partial<Record<Attempt, string>>> = {
   signUp: ' Rien ne sera créé en double.',
   pay: ' Vous ne serez pas débité deux fois.',
+  changePassword: ' Si le mot de passe actuel est alors refusé, le nouveau est déjà en place.',
   refund: ' Le remboursement ne sera pas fait deux fois.',
 };
 

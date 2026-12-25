@@ -118,10 +118,30 @@ describe('HttpPaymentsGateway', () => {
     const amount = { value: 2500, currency: 'EUR' };
     const payin = { id: 'pay_1', amount, status: 'SUCCEEDED', refundedAmount: { value: 1000, currency: 'EUR' } };
     const fetch = answerWith(200, { items: [payin], nextCursor: 'b3Bh' });
-    expect(await gateway.listPayments()).toMatchObject({ items: [{ refundedInCents: 1000 }], next: 'b3Bh' });
+    expect(await gateway.listPayments(undefined)).toMatchObject({ items: [{ refundedInCents: 1000 }], next: 'b3Bh' });
     answerWith(200, { items: [] });
-    expect(await gateway.listPayments('b3Bh')).toEqual({ items: [], next: undefined });
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/payins', '/api/payins?cursor=b3Bh']);
+    expect(await gateway.listPayments('FAILED', 'b3Bh')).toEqual({ items: [], next: undefined });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/payins', '/api/payins?status=FAILED&cursor=b3Bh']);
+  });
+
+  it('sends both passwords once, in the body only, and a session that is over is told', async () => {
+    const over = vi.fn();
+    const signedIn = new HttpAccountsGateway(new PaymentsClient('/api'), new ApiCalls(over));
+    const change = { current: 'a sentence is easier', next: 'another sentence to remember' };
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    await signedIn.changePassword(change);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect([url, init?.method, init?.body]).toEqual([
+      '/api/account/password',
+      'PUT',
+      JSON.stringify({ currentPassword: change.current, newPassword: change.next }),
+    ]);
+    answerWith(401, { code: 'INVALID_CREDENTIALS', message: 'x' });
+    await expect(signedIn.changePassword(change)).rejects.toMatchObject({ kind: 'wrongCredentials' });
+    expect(over).not.toHaveBeenCalled();
+    answerWith(401, { code: 'UNAUTHENTICATED', message: 'x' });
+    await expect(signedIn.changePassword(change)).rejects.toMatchObject({ kind: 'signedOut' });
+    expect(over).toHaveBeenCalledOnce();
   });
 
   it('a session that is over is told once, whatever the call; another error is not', async () => {

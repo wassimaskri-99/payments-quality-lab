@@ -3,7 +3,7 @@ import type { PaymentOrder, PaymentsGateway } from '../application/payments-gate
 import type { Page } from '../domain/page';
 
 import type { Payer } from '../domain/payer';
-import type { Payment } from '../domain/payment';
+import type { Payment, Status } from '../domain/payment';
 import { ApiCalls, toPage, toPayer, toPayment } from './api-calls';
 
 /** Adapter: payments-api through checkout-client, whose calls are verified against the API by Pact. */
@@ -26,7 +26,8 @@ export class HttpPaymentsGateway implements PaymentsGateway {
     return this.calls.run(this.client.getPayin(paymentId), toPayment);
   }
 
-  listPayments(after?: string): Promise<Page<Payment>> {
-    return this.calls.run(this.client.listPayins(after === undefined ? {} : { cursor: after }), toPage(toPayment));
+  listPayments(status: Status | undefined, after?: string): Promise<Page<Payment>> {
+    const query = { ...(status && { status }), ...(after !== undefined && { cursor: after }) };
+    return this.calls.run(this.client.listPayins(query), toPage(toPayment));
   }
 }

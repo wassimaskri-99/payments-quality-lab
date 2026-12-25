@@ -1,6 +1,7 @@
 import type { PaymentsClient, Session as ApiSession } from '@checkout-client/client';
 import type { AccountsGateway, Credentials } from '../application/accounts-gateway';
 import { PaymentsFailure } from '../application/payments-gateway';
+import type { PasswordChange } from '../domain/password-change';
 import type { Payer } from '../domain/payer';
 import type { AccountDraft } from '../domain/payer-draft';
 import type { Session } from '../domain/session';
@@ -11,7 +12,11 @@ export class HttpAccountsGateway implements AccountsGateway {
   /** Its own calls: here, "no session" is an answer and not an accident. */
   private readonly calls = new ApiCalls();
 
-  constructor(private readonly client: PaymentsClient) {}
+  constructor(
+    private readonly client: PaymentsClient,
+    /** For what a person does once signed in. */
+    private readonly signedInCalls = new ApiCalls(),
+  ) {}
 
   createAccount(draft: AccountDraft, idempotencyKey: string): Promise<Payer> {
     return this.calls.run(this.client.createAccount(draft, idempotencyKey), toPayer);
@@ -23,6 +28,11 @@ export class HttpAccountsGateway implements AccountsGateway {
 
   signOut(): Promise<void> {
     return this.calls.run(this.client.signOut(), () => undefined);
+  }
+
+  changePassword({ current, next }: PasswordChange): Promise<void> {
+    const input = { currentPassword: current, newPassword: next };
+    return this.signedInCalls.run(this.client.changePassword(input), () => undefined);
   }
 
   async readSession(): Promise<Session | undefined> {

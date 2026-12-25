@@ -27,6 +27,31 @@ test('the newest first, each with its currency and its status, and a way to its 
   await expect(checkout.heading('Paiement réussi')).toBeVisible();
 });
 
+test('one status at a time, in the address, with the keyboard kept in its place', async ({ page, checkout }) => {
+  await aPayment(page, { cents: 1000, choice: 'pay' });
+  await aPayment(page, { cents: 2000, choice: 'decline' });
+  await checkout.menu('Mes paiements').click();
+  const choices = page.getByRole('navigation', { name: 'Statut des paiements' });
+  const lines = page.getByRole('main').getByRole('listitem');
+  await expect(lines).toHaveCount(2);
+  await expect(choices.getByRole('link', { name: 'Tous' })).toHaveAttribute('aria-current', 'true');
+  await choices.getByRole('link', { name: 'Échoués' }).press('Enter');
+  await expect(lines).toHaveText([/20,00\s€.*Échoué/s]);
+  await expect(page).toHaveURL(/\/espace\?statut=FAILED$/);
+  await expect(choices.getByRole('link', { name: 'Échoués' })).toBeFocused();
+  await expect(checkout.menu('Mes paiements')).toHaveAttribute('aria-current', 'page');
+  await checkout.expectAccessible();
+  await checkout.expectNoSidewaysScroll();
+  await page.reload();
+  await expect(lines).toHaveCount(1);
+  await choices.getByRole('link', { name: 'En attente' }).click();
+  await expect(page.getByText('Aucun paiement avec ce statut.')).toBeVisible();
+  await page.goBack();
+  await expect(lines).toHaveText([/20,00/]);
+  await page.goto('/espace?statut=nimporte');
+  await expect(lines).toHaveCount(2);
+});
+
 test('more than a page: "Afficher la suite" with the keyboard goes to the first new line', async ({
   page,
   checkout,

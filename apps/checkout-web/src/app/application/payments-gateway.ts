@@ -1,5 +1,5 @@
 import type { Payer } from '../domain/payer';
-import type { Payment } from '../domain/payment';
+import type { Payment, Status } from '../domain/payment';
 import type { Page } from '../domain/page';
 
 /**
@@ -61,6 +61,6 @@ export interface PaymentsGateway {
   find(payerId: string): Promise<Payer>;
   startPayment(order: PaymentOrder, idempotencyKey: string): Promise<Payment>;
   findPayment(paymentId: string): Promise<Payment>;
-  /** The payments of the person who is signed in. */
-  listPayments(after?: string): Promise<Page<Payment>>;
+  /** The payments of the person who is signed in; `status` undefined = all of them. */
+  listPayments(status: Status | undefined, after?: string): Promise<Page<Payment>>;
 }

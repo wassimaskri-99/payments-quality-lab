@@ -1,6 +1,7 @@
 <h1>Reçu de paiement</h1>
 @let result = receipt.result(); @if (result?.kind === 'failed') {
 <app-failure-notice attempt="receipt" [failure]="result.failure" [busy]="receipt.loading()" (retry)="receipt.retry()" />
+<a routerLink="/espace">Voir mes paiements</a>
 } @else if (!result) {
 <p role="status">Chargement de votre reçu…</p>
 } @else if (result.value) { @let payment = result.value.payment; @let payer = result.value.payer;

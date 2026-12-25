@@ -4,6 +4,7 @@ import { type ApplicationConfig, inject, Injector, provideBrowserGlobalErrorList
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { PaymentsClient } from '@checkout-client/client';
 import { ListPayers, ReadDashboard, ReadPaymentRecord, SearchPayments } from './application/admin-reads';
+import { ChangePassword } from './application/change-password';
 import { FindPayer } from './application/find-payer';
 import { FollowPayment } from './application/follow-payment';
 import { ListMyPayments, ReadReceipt } from './application/my-payments';
@@ -49,6 +50,7 @@ export const appConfig: ApplicationConfig = {
     { provide: SignIn, useFactory: () => new SignIn(accounts, memory) },
     { provide: SignOut, useFactory: () => new SignOut(accounts, memory) },
     { provide: ReadSession, useFactory: () => new ReadSession(accounts, memory) },
+    { provide: ChangePassword, useFactory: () => new ChangePassword(new HttpAccountsGateway(client, apiCalls())) },
     // one for the whole visit: going back and submitting the same details again finds the same account
     { provide: SignUp, useFactory: () => new SignUp(accounts, newKey) },
     { provide: FindPayer, useFactory: () => new FindPayer(payments()) },

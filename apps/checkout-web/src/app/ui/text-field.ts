@@ -34,7 +34,7 @@ import { type FormControl, ReactiveFormsModule } from '@angular/forms';
         <button
           type="button"
           class="secondary"
-          [attr.aria-label]="(revealed() ? 'Masquer' : 'Afficher') + ' le mot de passe'"
+          [attr.aria-label]="(revealed() ? 'Masquer' : 'Afficher') + ' le ' + label().toLowerCase()"
           (click)="revealed.set(!revealed())"
         >
           {{ revealed() ? 'Masquer' : 'Afficher' }}
