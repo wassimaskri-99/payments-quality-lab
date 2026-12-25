@@ -210,3 +210,29 @@ for (const [path, title] of [
     await expect(alert).not.toContainText('e-mail');
   });
 }
+
+test('retried with the keyboard and failed again: the focus is not lost', async ({ page, checkout }) => {
+  await page.route('**/api/payins', route => route.abort());
+  await amount(page).fill('25');
+  await payButton(page).click();
+  const retry = page.getByRole('button', { name: 'Réessayer' });
+  await retry.focus();
+  const refused = page.waitForEvent('requestfailed');
+  await page.keyboard.press('Enter');
+  await refused;
+  await expect(retry).toBeEnabled();
+  await expect(retry).toBeFocused();
+  expect(checkout.calls.filter(call => call === 'POST /api/payins')).toHaveLength(2);
+});
+
+test('retried with the keyboard, and there is nothing left to retry: the focus goes to the message', async ({
+  page,
+}) => {
+  await page.route('**/api/users/*', route => route.abort());
+  await page.goto('/payeurs/usr_000000000000');
+  await page.getByRole('button', { name: 'Réessayer' }).focus();
+  await page.unroute('**/api/users/*');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Dossier introuvable');
+  await expect(page.getByRole('alert')).toBeFocused();
+});

@@ -23,5 +23,5 @@
     <p class="hint" id="amount-hint">Exemple : 25,00. La carte est demandée ensuite, sur la page de Mangopay.</p>
     }
   </div>
-  <button type="submit" [disabled]="sending()">{{ sending() ? 'Ouverture du paiement…' : 'Payer' }}</button>
+  <button type="submit" [attr.aria-disabled]="sending()">{{ sending() ? 'Ouverture du paiement…' : 'Payer' }}</button>
 </form>

@@ -25,5 +25,5 @@
     }
   </div>
   }
-  <button type="submit" [disabled]="sending()">{{ sending() ? 'Enregistrement…' : 'Continuer' }}</button>
+  <button type="submit" [attr.aria-disabled]="sending()">{{ sending() ? 'Enregistrement…' : 'Continuer' }}</button>
 </form>

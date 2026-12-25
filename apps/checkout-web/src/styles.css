@@ -128,7 +128,8 @@ button.secondary {
   color: var(--accent);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   cursor: progress;
   opacity: 0.75;
 }
