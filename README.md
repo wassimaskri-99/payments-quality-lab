@@ -208,7 +208,7 @@ read -rs P && printf %s "$P" | npm run -s password:hash; unset P   # the hash of
 
 ## Postman / Newman
 
-`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 39 requests, 55 assertions, + 5 requests and 5 assertions while Kafka is down when `persistence` is set (44 and 60 in all) (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
+`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 41 requests, 57 assertions, + 13 requests and 17 assertions (Kafka down, admin) when `persistence` is set (54 and 74 in all) (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
 - **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). With the Kafka outage: start the API with `TEST_HOOKS=1`, add `-- --env-var persistence=memory` (or `postgres`, like the API). The CI runs both modes on every push.
@@ -226,7 +226,7 @@ npm run test:front   # unit tests, then a browser on the real chain (once: npx p
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a Maven project that covers the whole API from A to Z: 96 scenarios by default (health, correlation, payers, validation, unreadable bodies, idempotency, webhook, Kafka down, client journey), 14 `@resilience` scenarios (Mangopay faults through WireMock) and 6 `@kafka` scenarios (webhook -> Kafka -> ledger). Every answer is also compared with the contract: an undeclared status or a missing `X-Request-Id` fails the run. Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](tests/karate/README.md).
+`tests/karate/` is a Maven project that covers the whole API from A to Z: 174 scenarios by default (health, correlation, accounts and sessions, payers, validation, unreadable bodies, idempotency, webhook, Kafka down, dashboard, client journey), 14 on refunds (`npm run test:karate:refunds`), 23 `@resilience` scenarios (Mangopay faults through WireMock) and 6 `@kafka` scenarios (webhook -> Kafka -> ledger). Every answer is also compared with the contract: an undeclared status or a missing `X-Request-Id` fails the run. Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](tests/karate/README.md).
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); the script starts and stops what it needs
