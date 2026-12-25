@@ -1,3 +1,4 @@
+import type { AccountId } from '../../domain/account/value-objects.js';
 import type { PayerId } from '../../domain/payer/value-objects.js';
 import type { PayinId } from '../../domain/payin/value-objects.js';
 
@@ -8,4 +9,5 @@ export interface Clock {
 export interface IdGenerator {
   newPayerId(): PayerId;
   newPayinId(): PayinId;
+  newAccountId(): AccountId;
 }

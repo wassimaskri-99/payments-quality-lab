@@ -7,7 +7,7 @@ diagramme, ainsi que les colonnes « Pourquoi », ne sont pas comparés.
 
 | Base | Service | Rôle DDL (migrations, sauvegardes) | Rôle d'exécution (DML) | Tables |
 |---|---|---|---|---|
-| `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `idempotency_keys`, `payins`, `payin_status_history`, `webhook_receipts`, `outbox` |
+| `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `accounts`, `idempotency_keys`, `payins`, `payin_status_history`, `webhook_receipts`, `outbox` |
 | `ledger` | ledger-worker | `ledger_migrator` | `ledger_app` | `processed_events`, `ledger_entries` |
 
 ## Diagramme (base payments)
@@ -20,6 +20,14 @@ erDiagram
     text first_name
     text last_name
     text email
+    timestamptz created_at
+  }
+  accounts {
+    text id PK
+    text email UK
+    text password_hash
+    text role
+    text payer_id FK,UK
     timestamptz created_at
   }
   idempotency_keys {
@@ -69,6 +77,7 @@ erDiagram
     timestamptz published_at
     integer attempts
   }
+  payers ||--o| accounts : "signs in with"
   payers ||--o{ payins : pays
   payins ||--|{ payin_status_history : has
 ```
@@ -102,6 +111,7 @@ erDiagram
 
 - `idempotency_keys` n'a **pas** de clé étrangère vers `payers` : la clé existe avant le payeur (réservation pendant
   l'appel Mangopay), elle disparaît avant lui (TTL), et elle servira aussi aux pay-ins.
+- `accounts.payer_id` → `payers` : vraie FK. Un payeur créé par `POST /users` n'a pas de compte ; un admin n'a pas de payeur.
 - `payins.payer_id` → `payers` et `payin_status_history.payin_id` → `payins` : vraies FK (`ON DELETE RESTRICT`), dans la
   même base.
 - `webhook_receipts` et `outbox` n'ont pas de FK vers `payins` : Mangopay peut notifier une ressource inconnue de l'API.
@@ -119,6 +129,12 @@ erDiagram
 | `payers` | `last_name` | `text` | non | Donnée personnelle |
 | `payers` | `email` | `text` | non | Donnée personnelle |
 | `payers` | `created_at` | `timestamp with time zone` | non | Date de création, en UTC |
+| `accounts` | `id` | `text` | non | Id public de l'API, `acc_…` |
+| `accounts` | `email` | `text` | non | Donnée personnelle, en minuscules : une personne, un compte |
+| `accounts` | `password_hash` | `text` | non | `scrypt:N:r:p:sel:empreinte` ; jamais le mot de passe |
+| `accounts` | `role` | `text` | non | `user` ou `admin` |
+| `accounts` | `payer_id` | `text` | oui | Le payeur d'un `user` ; vide pour un `admin` |
+| `accounts` | `created_at` | `timestamp with time zone` | non | Date de création, en UTC |
 | `idempotency_keys` | `key` | `text` | non | En-tête `Idempotency-Key` du client |
 | `idempotency_keys` | `request_fingerprint` | `text` | non | SHA-256 du corps : même clé avec un autre corps = 422 |
 | `idempotency_keys` | `status` | `text` | non | `in_progress` (réservée) ou `completed` (réponse stockée) |
@@ -175,6 +191,15 @@ erDiagram
 
 | Table | Nom | Définition (PostgreSQL) | Pourquoi |
 |---|---|---|---|
+| `accounts` | `chk_accounts_email` | `CHECK ((((char_length(email) >= 3) AND (char_length(email) <= 254)) AND (email !~ '[A-Z]'::text)))` | Bornes du domaine, et jamais deux casses pour un e-mail |
+| `accounts` | `chk_accounts_id` | `CHECK ((id ~ '^acc_[a-z0-9]{12}$'::text))` | Regex exacte du domaine (`AccountId`) |
+| `accounts` | `chk_accounts_password_hash` | `CHECK ((password_hash ~ '^scrypt:[0-9]+:[0-9]+:[0-9]+:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$'::text))` | Un mot de passe en clair ou une empreinte rapide ne peut pas être écrit |
+| `accounts` | `chk_accounts_role` | `CHECK ((role = ANY (ARRAY['user'::text, 'admin'::text])))` | Les deux rôles du contrat |
+| `accounts` | `chk_accounts_role_payer_id` | `CHECK (((role = 'user'::text) = (payer_id IS NOT NULL)))` | Un `user` a toujours un payeur, un `admin` jamais |
+| `accounts` | `fk_accounts_payer_id` | `FOREIGN KEY (payer_id) REFERENCES app.payers(id) ON DELETE RESTRICT` | Pas de compte sans son payeur |
+| `accounts` | `pk_accounts` | `PRIMARY KEY (id)` | Lecture par id |
+| `accounts` | `uq_accounts_email` | `UNIQUE (email)` | Connexion par e-mail ; de deux inscriptions simultanées, une seule est écrite |
+| `accounts` | `uq_accounts_payer_id` | `UNIQUE (payer_id)` | Un payeur a un compte au plus |
 | `idempotency_keys` | `chk_idempotency_keys_expires_at` | `CHECK ((expires_at > created_at))` | Une clé a toujours une durée de vie |
 | `idempotency_keys` | `chk_idempotency_keys_key` | `CHECK ((key ~ '^[A-Za-z0-9_-]{16,64}$'::text))` | Même format que le contrat |
 | `idempotency_keys` | `chk_idempotency_keys_request_fingerprint` | `CHECK ((request_fingerprint ~ '^[a-f0-9]{64}$'::text))` | Un SHA-256, jamais le corps en clair |
@@ -249,6 +274,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | Table | Droits | Pourquoi |
 |---|---|---|
 | `payers` | `SELECT`, `INSERT` | Un payeur n'est ni modifié ni supprimé par l'API (anonymisation : ticket RGPD à venir) |
+| `accounts` | `SELECT`, `INSERT` | Inscrire, retrouver ; jamais supprimer |
 | `idempotency_keys` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Réserver, terminer, libérer, purger |
 | `payins` | `SELECT`, `INSERT`, `UPDATE` | Créer, changer de statut ; jamais supprimer |
 | `payin_status_history` | `SELECT`, `INSERT` | **Ajout seul** : `UPDATE` et `DELETE` refusés par la base |

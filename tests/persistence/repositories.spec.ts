@@ -1,3 +1,4 @@
+import { PostgresAccountRepository } from '@payments-api/infrastructure/persistence/postgres/postgres-account-repository';
 import { PostgresDatabase } from '@payments-api/infrastructure/persistence/postgres/postgres-database';
 import { PostgresIdempotencyRecords } from '@payments-api/infrastructure/persistence/postgres/postgres-idempotency-records';
 import { PostgresPendingEvents } from '@payments-api/infrastructure/persistence/postgres/postgres-outbox';
@@ -6,6 +7,7 @@ import { PostgresUnitOfWork } from '@payments-api/infrastructure/persistence/pos
 import type { PaymentEvent } from '@payments-api/domain/payment-event/payment-event';
 import { adminSettings, poolSettings, sql } from '@support/database';
 import { test } from '@support/persistence-test';
+import { accountRepositorySuite } from '@support/suites/account-repository.suite';
 import { idempotencyStoreSuite } from '@support/suites/idempotency-store.suite';
 import { payerRepositorySuite } from '@support/suites/payer-repository.suite';
 import { unitOfWorkSuite } from '@support/suites/unit-of-work.suite';
@@ -36,3 +38,8 @@ unitOfWorkSuite(test, 'PostgreSQL', () => {
     purgeEvents: before => pendingEvents.purge(before),
   };
 });
+accountRepositorySuite(test, 'PostgreSQL', () => ({
+  unitOfWork: new PostgresUnitOfWork(db),
+  payers: new PostgresPayerRepository(db),
+  accounts: new PostgresAccountRepository(db),
+}));

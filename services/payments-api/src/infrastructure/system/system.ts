@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Clock, IdGenerator } from '../../application/ports/system.js';
+import { AccountId } from '../../domain/account/value-objects.js';
 import { PayerId } from '../../domain/payer/value-objects.js';
 import { PayinId } from '../../domain/payin/value-objects.js';
 
@@ -10,4 +11,5 @@ export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTi
 export const randomIds: IdGenerator = {
   newPayerId: () => PayerId.parse(`usr_${randomBytes(6).toString('hex')}`),
   newPayinId: () => PayinId.parse(`pay_${randomBytes(6).toString('hex')}`),
+  newAccountId: () => AccountId.parse(`acc_${randomBytes(6).toString('hex')}`),
 };

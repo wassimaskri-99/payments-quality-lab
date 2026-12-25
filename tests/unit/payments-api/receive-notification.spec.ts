@@ -1,22 +1,13 @@
 import { test, expect } from '@playwright/test';
 import type { PaymentEventPublisher } from '@payments-api/application/ports/event-publisher';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
-import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
-import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
-import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
-import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
-import { FakePayinProvider, FakePublisher, context, fixedClock } from './fakes';
+import { FakePayinProvider, FakePublisher, context, fixedClock, inMemoryStores } from './fakes';
 
 const cmd = { eventType: 'PAYIN_NORMAL_SUCCEEDED', resourceId: 'payin_1', unixDate: 1765980000 };
 
 /** The real storage of PERSISTENCE=memory, in front of a fake event bus. */
 function setup(publisher: PaymentEventPublisher = new FakePublisher(), unknownSuccesses: string[] = []) {
-  const unitOfWork = new InMemoryUnitOfWork({
-    receipts: new InMemoryReceipts(),
-    outbox: new DirectOutbox(publisher),
-    payins: new Map(),
-    payers: new InMemoryPayerRepository(),
-  });
+  const { unitOfWork } = inMemoryStores(publisher);
   return new ReceiveProviderNotification({
     unitOfWork,
     provider: new FakePayinProvider(),

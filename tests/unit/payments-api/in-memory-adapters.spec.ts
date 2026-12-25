@@ -1,17 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { InMemoryIdempotencyRecords } from '@payments-api/infrastructure/idempotency/in-memory-idempotency-records';
-import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
 import { Journal } from '@payments-api/infrastructure/persistence/in-memory/journal';
 import { KeyedLocks } from '@payments-api/infrastructure/persistence/in-memory/keyed-locks';
-import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
 import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
-import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
 import { newResourceId } from '@support/events';
 import { aContext, anEvent } from '@support/payment-events';
+import { type AccountStorage, accountRepositorySuite } from '@support/suites/account-repository.suite';
 import { idempotencyStoreSuite } from '@support/suites/idempotency-store.suite';
 import { payerRepositorySuite } from '@support/suites/payer-repository.suite';
 import { unitOfWorkSuite, type EventStorage } from '@support/suites/unit-of-work.suite';
-import { FakePublisher } from './fakes';
+import { FakePublisher, inMemoryStores } from './fakes';
 
 // The same suites run against PostgreSQL in tests/persistence.
 const records = new InMemoryIdempotencyRecords();
@@ -20,24 +18,18 @@ idempotencyStoreSuite(test, 'memory', () => records);
 const payers = new InMemoryPayerRepository();
 payerRepositorySuite(test, 'memory', () => payers);
 
-const inMemory = (publisher: FakePublisher) => {
-  const receipts = new InMemoryReceipts();
-  const outbox = new DirectOutbox(publisher);
-  return { receipts, unitOfWork: new InMemoryUnitOfWork({ receipts, outbox, payins: new Map(), payers }) };
-};
-
-let storage: EventStorage;
+let storage: EventStorage & AccountStorage;
 test.beforeEach(() => {
   const publisher = new FakePublisher();
-  const { receipts, unitOfWork } = inMemory(publisher);
+  const { receipts, ...stores } = inMemoryStores(publisher);
   storage = {
-    unitOfWork,
-    payers,
+    ...stores,
     purgeEvents: before => receipts.purge(before),
     published: () => Promise.resolve(publisher.sent.splice(0)),
   };
 });
 unitOfWorkSuite(test, 'memory', () => storage);
+accountRepositorySuite(test, 'memory', () => storage);
 
 test.describe('In-memory unit of work while Kafka is slow (unit)', () => {
   /** A publisher that answers only when the test says so. */
@@ -51,7 +43,7 @@ test.describe('In-memory unit of work while Kafka is slow (unit)', () => {
 
   test('a slow publication holds back its own resource only', async () => {
     const publisher = new SlowPublisher();
-    const { unitOfWork } = inMemory(publisher);
+    const { unitOfWork } = inMemoryStores(publisher);
     const rid = newResourceId();
     const [first, next, other] = [anEvent(rid, 0), anEvent(rid, 1), anEvent()];
     const [firstAdded, nextAdded, otherAdded] = [first, next, other].map(event =>

@@ -5,15 +5,11 @@ import { ReconcilePayins } from '@payments-api/application/use-cases/reconcile-p
 import { SettlePayin } from '@payments-api/application/use-cases/settle-payin';
 import type { Payin, PayinOutcome } from '@payments-api/domain/payin/payin';
 import { readResultEvent } from '@payments-api/domain/payment-event/payment-event';
-import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
-import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
-import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
-import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
 import { eventSchemaErrors } from '@support/events';
 import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import { aPayin } from '@support/payment-events';
 import { aPayer } from '@support/suites/payer-repository.suite';
-import { context, failure, FakePublisher, fixedClock } from './fakes';
+import { context, failure, FakePublisher, fixedClock, inMemoryStores } from './fakes';
 
 const NOW = new Date('2026-12-17T15:00:00.000Z');
 const PASS = '33333333-3333-4333-8333-333333333333';
@@ -25,14 +21,8 @@ const SUCCEEDED: PayinOutcome = { status: 'SUCCEEDED' };
 /** The real in-memory storage; `answers` = what Mangopay says of each pay-in (nothing = still running). */
 async function setUp() {
   const publisher = new FakePublisher();
-  const payers = new InMemoryPayerRepository();
+  const { payers, unitOfWork } = inMemoryStores(publisher);
   const payer = await payers.save(aPayer());
-  const unitOfWork = new InMemoryUnitOfWork({
-    receipts: new InMemoryReceipts(),
-    outbox: new DirectOutbox(publisher),
-    payins: new Map(),
-    payers,
-  });
   const answers = new Map<string, PayinOutcome | ProviderFailure>();
   const read: string[] = [];
   const provider = {

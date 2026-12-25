@@ -8,10 +8,6 @@ import { SettlePayin } from '@payments-api/application/use-cases/settle-payin';
 import type { Payin } from '@payments-api/domain/payin/payin';
 import { ReturnOrigin } from '@payments-api/domain/payin/value-objects';
 import { payinResponseCodec } from '@payments-api/infrastructure/idempotency/payin-response.codec';
-import { DirectOutbox } from '@payments-api/infrastructure/messaging/direct-outbox';
-import { InMemoryPayerRepository } from '@payments-api/infrastructure/persistence/in-memory-payer-repository';
-import { InMemoryReceipts } from '@payments-api/infrastructure/persistence/in-memory/in-memory-receipts';
-import { InMemoryUnitOfWork } from '@payments-api/infrastructure/persistence/in-memory/in-memory-unit-of-work';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import {
   FakePayinProvider,
@@ -20,6 +16,7 @@ import {
   failure,
   fixedClock,
   inMemoryIdempotencyFor,
+  inMemoryStores,
   sequentialIds,
 } from './fakes';
 
@@ -31,14 +28,8 @@ const WEBHOOK = context('22222222-2222-4222-8222-222222222222');
 async function setUp(limits: Pick<CreatePayinDeps, 'returnOrigins'> = { returnOrigins: undefined }) {
   const provider = new FakePayinProvider();
   const publisher = new FakePublisher();
-  const payers = new InMemoryPayerRepository();
+  const { payers, unitOfWork } = inMemoryStores(publisher);
   const payer = await payers.save(aPayer());
-  const unitOfWork = new InMemoryUnitOfWork({
-    receipts: new InMemoryReceipts(),
-    outbox: new DirectOutbox(publisher),
-    payins: new Map(),
-    payers,
-  });
   const idempotency = inMemoryIdempotencyFor<Payin>(payinResponseCodec);
   const settlePayin = new SettlePayin({ unitOfWork, provider, clock: fixedClock('2026-12-17T15:00:00.500Z') });
   const notCaughtUp: unknown[] = [];
