@@ -181,7 +181,7 @@ test.describe('Outbox and ledger with Kafka and PostgreSQL', () => {
       { event_id: `evt_${'a'.repeat(24)}`, payin_id: payin.payinId },
     ]);
     expect(await worker.stop()).toBe(0);
-    const lines = worker.output.split('\n').filter(l => l.includes('already credited'));
+    const lines = worker.output.split('\n').filter(l => l.includes('already-credited by another event'));
     expect(lines.map(l => JSON.parse(l))).toEqual([
       expect.objectContaining({ level: 'warn', partition: 0, offset: '1' }),
     ]);
