@@ -1,4 +1,4 @@
-import { ApiProcess } from '@support/api-process';
+import { ApiProcess } from '@support/service-process';
 import { adminSettings, appSettings, sql } from '@support/database';
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';

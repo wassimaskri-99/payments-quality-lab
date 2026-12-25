@@ -1,0 +1,84 @@
+@ignore
+Feature: Reusable steps — fault injection on the Mangopay "create natural user" endpoint (WireMock admin API)
+
+  # WireMock proxies everything to Prism (priority 10). A fault is a priority 1 stub on the users endpoint.
+  # Same helpers as tests/support/wiremock.ts, so Playwright and Karate inject the same faults.
+  Background:
+    * url wiremockUrl
+    * def usersPath = '/v2.01/[^/]+/users/natural'
+    # body of an error as documented by Mangopay (docs.mangopay.com/api-reference/overview/rate-limiting)
+    * def failure =
+      """
+      function(status) {
+        var type = status == 429 ? 'rate_limit' : status >= 500 ? 'internal_server_error' : 'param_error';
+        var message = status == 429 ? 'Rate limit exceeded. Please contact support for more assistance' : 'Simulated error';
+        return { status: status, headers: { 'Content-Type': 'application/json' },
+          jsonBody: { Message: message, Type: type, Id: java.util.UUID.randomUUID() + '', Date: java.lang.System.currentTimeMillis() / 1000, errors: null } };
+      }
+      """
+    * def onUsers = { method: 'POST', urlPathPattern: '#(usersPath)' }
+
+  @reset
+  Scenario: back to a healthy Mangopay, request log and scenarios cleared
+    Given path '__admin', 'mappings', 'reset'
+    And request {}
+    When method post
+    Then status 200
+    Given path '__admin', 'requests'
+    When method delete
+    Then status 200
+    Given path '__admin', 'scenarios', 'reset'
+    And request {}
+    When method post
+    Then status 200
+    # mappings/reset also drops the proxy-all route: put "pass through to Prism" back
+    Given path '__admin', 'mappings'
+    And request { priority: 10, request: { urlPattern: '.*' }, response: { proxyBaseUrl: '#(prismUrl)' } }
+    When method post
+    Then status 201
+
+  @post
+  Scenario: add one stub (argument: mapping)
+    Given path '__admin', 'mappings'
+    And request mapping
+    When method post
+    Then status 201
+
+  @always
+  Scenario: every call answers with an HTTP status (argument: status)
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: '#(failure(status))' } }
+
+  @failThenRecover
+  Scenario: the first n calls fail with a status, then calls reach Prism (arguments: n, status)
+    * def build =
+      """
+      function() {
+        var out = [];
+        for (var i = 0; i < n; i++) {
+          out.push({ priority: 1, scenarioName: 'flaky-provider', requiredScenarioState: i == 0 ? 'Started' : 'failed-' + i,
+            newScenarioState: 'failed-' + (i + 1), request: onUsers, response: failure(status) });
+        }
+        out.push({ priority: 1, scenarioName: 'flaky-provider', requiredScenarioState: 'failed-' + n, request: onUsers,
+          response: { proxyBaseUrl: prismUrl } });
+        return out;
+      }
+      """
+    * karate.forEach(build(), function(m){ karate.call('classpath:common/wiremock.feature@post', { mapping: m }) })
+
+  @slow
+  Scenario: every call answers after a delay (argument: ms)
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { proxyBaseUrl: '#(prismUrl)', fixedDelayMilliseconds: '#(ms)' } } }
+
+  @connectionReset
+  Scenario: the connection is dropped without any HTTP answer
+    * call read('classpath:common/wiremock.feature@post') { mapping: { priority: 1, request: '#(onUsers)', response: { fault: 'CONNECTION_RESET_BY_PEER' } } }
+
+  @userCalls
+  Scenario: calls that reached Mangopay, returned as `calls` (headers only) and their distinct Idempotency-Keys as `keys`
+    Given path '__admin', 'requests', 'find'
+    And request onUsers
+    When method post
+    Then status 200
+    # the bodies carry the payer's email: only the headers are kept, so a failure message shows no personal data
+    * def calls = karate.map(response.requests, function(r){ return { headers: r.headers } })
+    * def keys = karate.distinct(karate.map(calls, function(c){ return c.headers['Idempotency-Key'] }))

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { appSettings, refusal, sql } from '@support/database';
+import { insert, type Row } from '@support/insert';
 import { expect, test } from '@support/persistence-test';
 
 // The database refuses what the domain forbids, even if a bug let it through. Each CHECK / UNIQUE / PK has its
@@ -7,15 +8,6 @@ import { expect, test } from '@support/persistence-test';
 const CHECK = '23514';
 const UNIQUE = '23505';
 const NOT_NULL = '23502';
-type Row = Record<string, unknown>;
-
-const insert = (table: string, row: Row) => ({
-  statement: `INSERT INTO app.${table} (${Object.keys(row).join(', ')})
-              VALUES (${Object.keys(row)
-                .map((_, i) => `$${i + 1}`)
-                .join(', ')})`,
-  values: Object.values(row),
-});
 
 const payer = (changes: Row = {}): Row => {
   const unique = randomBytes(6).toString('hex');

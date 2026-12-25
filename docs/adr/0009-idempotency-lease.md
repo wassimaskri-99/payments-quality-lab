@@ -1,6 +1,6 @@
 # ADR 0009 — Idempotency keys are reserved with a lease, in the database
 
-Status: accepted (2026-12-18). Completes [ADR 0002](0002-idempotency-key.md). Number 0008 is kept for the webhook outbox (W0d-2).
+Status: accepted (2026-12-18). Completes [ADR 0002](0002-idempotency-key.md).
 
 **Context.** The first store kept promises in the memory of one process: keys were lost at each restart, two
 instances could both call Mangopay, and nothing limited its size. A process can also die between the Mangopay call

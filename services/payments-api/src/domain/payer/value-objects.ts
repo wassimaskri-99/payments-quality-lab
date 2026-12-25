@@ -1,4 +1,5 @@
 import { DomainError } from '../shared/domain-error.js';
+import { isStorable } from '../shared/storable-text.js';
 
 // Value objects: a value that exists is a valid value. Built only through the factories below.
 declare const brand: unique symbol;
@@ -11,9 +12,6 @@ export type Email = Brand<string, 'Email'>;
 const PAYER_ID = /^usr_[a-z0-9]{12}$/;
 // pragmatic RFC 5322 subset: local@domain.tld, max 254 chars
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/** PostgreSQL stores neither U+0000 nor half of a surrogate pair: refuse them before any side effect. */
-const isStorable = (raw: string): boolean => !raw.includes('\0') && !/\p{Surrogate}/u.test(raw);
 
 export const PayerId = {
   parse(raw: string): PayerId {
