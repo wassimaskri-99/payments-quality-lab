@@ -42,8 +42,9 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   of the role). The log line holds our ids only.
 - **Dashboard and ledger.** The API never reads the database of the ledger. `ledger-view` gets `GET /totals` (credits and debits per
   currency), read over HTTP (`LEDGER_URL`, 2 s, one try). Not set or down: the dashboard answers all the same, with `LEDGER_UNAVAILABLE`.
-  `LEDGER_GAP` waits for 5 minutes without any result, so it stays silent as long as payments follow each other faster than that: the
-  `gap` of each currency is always shown.
+  `LEDGER_GAP`: a gap that what was settled in the last 5 minutes cannot explain (above the pay-ins, or below minus the refunds), so
+  steady traffic hides a permanent gap only while it is smaller than that; it is told at the first quiet moment. Exact would need the
+  dates of our results in `GET /totals`. The `gap` of each currency is always shown.
 
 **Alternatives rejected.** *Ask first, store after*, as for pay-ins: a crash would leave a refund nobody knows. *Client key towards
 Mangopay*: two admins, two keys, two refunds, and nothing to replay after a restart. *Status `REFUNDED` on the pay-in*: breaks "final",

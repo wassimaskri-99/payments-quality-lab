@@ -1,5 +1,5 @@
 import type { DashboardFigures, Figures, FiguresQuery } from '../../../application/ports/dashboard-figures.js';
-import type { Waiting } from '../../../domain/dashboard/alerts.js';
+import type { RecentMoves, Waiting } from '../../../domain/dashboard/alerts.js';
 import type { PostgresDatabase } from './postgres-database.js';
 import { OLDEST_REFUND } from './postgres-refund-repository.js';
 
@@ -20,20 +20,23 @@ const LATE_REFUNDS = `
          count(*) FILTER (WHERE created_at < ${OLDEST_REFUND})::int AS abandoned
   FROM app.refunds AS refund WHERE status = 'CREATED' AND created_at <= $3`;
 const SETTLED = `
-  SELECT currency, sum(cents)::float8 AS value, max(updated_at) AS last FROM (
+  SELECT currency, sum(cents)::float8 AS value,
+         coalesce(sum(cents) FILTER (WHERE cents > 0 AND updated_at > $1), 0)::float8 AS received,
+         coalesce(-sum(cents) FILTER (WHERE cents < 0 AND updated_at > $1), 0)::float8 AS given
+  FROM (
     SELECT currency, amount_cents AS cents, updated_at FROM app.payins WHERE status = 'SUCCEEDED'
     UNION ALL
     SELECT currency, -amount_cents, updated_at FROM app.refunds WHERE status = 'SUCCEEDED'
   ) AS moved GROUP BY currency ORDER BY currency`;
 
-type SettledRow = Figures['settled'][number] & { readonly last: Date };
+type SettledRow = Omit<Figures['settled'][number], 'recent'> & RecentMoves;
 const NONE: Waiting = { count: 0, abandoned: 0 };
 
 export class PostgresDashboardFigures implements DashboardFigures {
   constructor(private readonly db: PostgresDatabase) {}
 
   /** All of it seen at the same moment. */
-  read({ from, to, latePayins, lateRefunds }: FiguresQuery): Promise<Figures> {
+  read({ from, to, latePayins, lateRefunds, settledAfter }: FiguresQuery): Promise<Figures> {
     return this.db.transaction(async tx => {
       await tx.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
       const payins = await tx.query<Figures['payins'][number]>(PAYINS, [from, to]);
@@ -41,12 +44,14 @@ export class PostgresDashboardFigures implements DashboardFigures {
       const [payinsWithoutResult = NONE] = await tx.query<Waiting>(LATE_PAYINS, [latePayins.from, latePayins.to]);
       const limits = [lateRefunds.askedFrom, lateRefunds.readFrom, lateRefunds.to];
       const [refundsWithoutResult = NONE] = await tx.query<Waiting>(LATE_REFUNDS, limits);
-      const settled = await tx.query<SettledRow>(SETTLED);
-      const ends = settled.map(({ last }) => last.getTime());
+      const settled = await tx.query<SettledRow>(SETTLED, [settledAfter]);
       return {
         ...{ payins, refunds, payinsWithoutResult, refundsWithoutResult },
-        settled: settled.map(({ currency, value }) => ({ currency, value })),
-        lastSettledAt: ends.length > 0 ? new Date(Math.max(...ends)) : undefined,
+        settled: settled.map(({ currency, value, received, given }) => ({
+          currency,
+          value,
+          recent: { received, given },
+        })),
       };
     });
   }

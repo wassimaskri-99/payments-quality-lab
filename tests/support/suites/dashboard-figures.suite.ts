@@ -21,6 +21,7 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
     to: at(10),
     latePayins: { from: at(0), to: at(5) },
     lateRefunds: { readFrom: at(0), askedFrom: at(3), to: at(5) },
+    settledAfter: at(1),
   };
   const setUp = async () => {
     const [payer, admin] = [await storage().payers.save(aPayer()), anAdmin()];
@@ -64,7 +65,6 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
         payinsWithoutResult: { count: 0, abandoned: 0 },
         refundsWithoutResult: { count: 0, abandoned: 0 },
         settled: [],
-        lastSettledAt: undefined,
       });
     });
 
@@ -81,7 +81,7 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
       await giveBack(first, 1, 500, 'refused');
       await giveBack(old, 9, 40, 'SUCCEEDED');
       await giveBack(old, 10, 5, 'SUCCEEDED');
-      const { payins, refunds, settled, lastSettledAt } = await storage().figures.read(query);
+      const { payins, refunds, settled } = await storage().figures.read(query);
       expect(payins).toHaveLength(3);
       expect(payins).toEqual(
         expect.arrayContaining([
@@ -92,10 +92,10 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
       );
       expect(refunds).toEqual([{ currency: 'EUR', count: 2, value: 1040 }]);
       expect(settled).toEqual([
-        { currency: 'EUR', value: 15_000 - 1345 },
-        { currency: 'GBP', value: 1 },
+        // recent: settled after 1, excluded, whatever the date of creation, and without what has failed
+        { currency: 'EUR', value: 15_000 - 1345, recent: { received: 2500, given: 45 } },
+        { currency: 'GBP', value: 1, recent: { received: 1, given: 0 } },
       ]);
-      expect(lastSettledAt).toEqual(at(11));
     });
 
     test('without a result: late, not yet late, or abandoned; a refund that Mangopay does not know is abandoned sooner', async () => {

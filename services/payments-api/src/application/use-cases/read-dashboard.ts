@@ -1,5 +1,6 @@
-import { alertsFor } from '../../domain/dashboard/alerts.js';
+import { alertsFor, type Comparison, LEDGER_DELAY_MS } from '../../domain/dashboard/alerts.js';
 import type { PayinStatus } from '../../domain/payin/payin.js';
+import type { Currency } from '../../domain/payin/value-objects.js';
 import { ApplicationError } from '../application-error.js';
 import type { CurrencyTotals, DashboardQuery, DashboardView, LedgerComparison } from '../dto/dashboard.dto.js';
 import type { RequestContext } from '../dto/request-context.js';
@@ -32,12 +33,13 @@ export class ReadDashboard {
     const now = this.deps.clock.now();
     const { from, to } = periodOf(query, now);
     const recorded = await this.readLedger(ctx);
-    const limits = { latePayins: latePayins(now), lateRefunds: lateRefunds(now) };
+    const settledAfter = new Date(now.getTime() - LEDGER_DELAY_MS);
+    const limits = { latePayins: latePayins(now), lateRefunds: lateRefunds(now), settledAfter };
     const figures = await this.deps.figures.read({ from, to, ...limits });
-    const { payinsWithoutResult, refundsWithoutResult, lastSettledAt } = figures;
+    const { payinsWithoutResult, refundsWithoutResult } = figures;
     const [succeeded, failed] = [countOf(figures, 'SUCCEEDED'), countOf(figures, 'FAILED')];
     const ledger = recorded && compare(figures, recorded);
-    const gaps = ledger?.map(({ gap }) => gap);
+    const comparisons = ledger?.map(({ currency, gap }) => ({ gap, recent: recentOf(figures, currency) }));
     const waiting = { payinsWithoutResult, refundsWithoutResult };
     return {
       from: from.toISOString(),
@@ -46,7 +48,7 @@ export class ReadDashboard {
       ...(succeeded + failed > 0 ? { failureRate: toFourDecimals(failed / (succeeded + failed)) } : {}),
       ...waiting,
       ...(ledger ? { ledger } : {}),
-      alerts: alertsFor({ now, succeeded, failed, ...waiting, gaps, lastSettledAt }),
+      alerts: alertsFor({ succeeded, failed, ...waiting, comparisons }),
     };
   }
 
@@ -92,6 +94,9 @@ function totalsOf({ payins, refunds }: Figures): readonly CurrencyTotals[] {
     };
   });
 }
+
+const recentOf = ({ settled }: Figures, currency: Currency): Comparison['recent'] =>
+  settled.find(s => s.currency === currency)?.recent ?? { received: 0, given: 0 };
 
 function compare({ settled }: Figures, recorded: readonly LedgerTotals[]): readonly LedgerComparison[] {
   return currenciesOf(settled, recorded).map(currency => {

@@ -16,14 +16,14 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
+  const quietGap = (gap: number) => ({ gap, recent: { received: 0, given: 0 } });
+  const busyGap = (gap: number) => ({ gap, recent: { received: 2500, given: 1000 } });
   const quiet: Situation = {
-    now: new Date(NOW),
     succeeded: 9,
     failed: 1,
     payinsWithoutResult: { count: 0, abandoned: 0 },
     refundsWithoutResult: { count: 0, abandoned: 0 },
-    gaps: [0, 0],
-    lastSettledAt: before(5 * MINUTE),
+    comparisons: [quietGap(0), quietGap(0)],
   };
   for (const [what, change, expected] of [
     ['nothing to say: 10 % exactly', {}, []],
@@ -34,12 +34,15 @@ test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
     ['a pay-in given up', { payinsWithoutResult: { count: 0, abandoned: 1 } }, ['PAYINS_WITHOUT_RESULT']],
     ['a refund late', { refundsWithoutResult: { count: 1, abandoned: 0 } }, ['REFUNDS_WITHOUT_RESULT']],
     ['a refund given up', { refundsWithoutResult: { count: 0, abandoned: 1 } }, ['REFUNDS_WITHOUT_RESULT']],
-    ['a cent missing, 5 minutes after the last result', { gaps: [0, 1] }, ['LEDGER_GAP']],
-    ['a cent too many', { gaps: [-1] }, ['LEDGER_GAP']],
-    ['opposite gaps of two currencies', { gaps: [-1, 1] }, ['LEDGER_GAP']],
-    ['a gap less than 5 minutes after a result', { gaps: [1], lastSettledAt: before(5 * MINUTE - 1) }, []],
-    ['a gap, and nothing ever settled', { gaps: [1], lastSettledAt: undefined }, ['LEDGER_GAP']],
-    ['no ledger', { gaps: undefined }, ['LEDGER_UNAVAILABLE']],
+    ['a cent missing, nothing recent', { comparisons: [quietGap(0), quietGap(1)] }, ['LEDGER_GAP']],
+    ['a cent too many, nothing recent', { comparisons: [quietGap(-1)] }, ['LEDGER_GAP']],
+    ['opposite gaps of two currencies', { comparisons: [quietGap(-1), quietGap(1)] }, ['LEDGER_GAP']],
+    ['all that was just received is not recorded yet', { comparisons: [busyGap(2500)] }, []],
+    ['a cent more is missing, whatever the traffic', { comparisons: [busyGap(2501)] }, ['LEDGER_GAP']],
+    ['all that was just given back is not recorded yet', { comparisons: [busyGap(-1000)] }, []],
+    ['a cent more than that too many', { comparisons: [busyGap(-1001)] }, ['LEDGER_GAP']],
+    ['traffic in another currency', { comparisons: [busyGap(0), quietGap(1)] }, ['LEDGER_GAP']],
+    ['no ledger', { comparisons: undefined }, ['LEDGER_UNAVAILABLE']],
   ] as const) {
     test(`${what}: ${expected.join(', ') || 'none'}`, () => {
       expect(alertsFor({ ...quiet, ...change })).toEqual(expected);
@@ -53,7 +56,7 @@ test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
       failed: 10,
       payinsWithoutResult: waiting,
       refundsWithoutResult: waiting,
-      gaps: undefined,
+      comparisons: undefined,
     };
     expect(alertsFor(worst)).toEqual([
       'FAILURE_RATE_HIGH',
@@ -71,7 +74,6 @@ test.describe('ReadDashboard use case (unit)', () => {
     payinsWithoutResult: { count: 0, abandoned: 0 },
     refundsWithoutResult: { count: 0, abandoned: 0 },
     settled: [],
-    lastSettledAt: undefined,
   };
   function setUp(figures: Partial<Figures> = {}, ledger?: LedgerReader['totals']) {
     const asked: Parameters<DashboardFigures['read']>[0][] = [];
@@ -106,6 +108,7 @@ test.describe('ReadDashboard use case (unit)', () => {
         to: new Date(NOW),
         latePayins: { from: before(7 * DAY), to: before(20 * MINUTE) },
         lateRefunds: { readFrom: before(7 * DAY), askedFrom: before(23 * 60 * MINUTE), to: before(5 * MINUTE) },
+        settledAfter: before(5 * MINUTE),
       },
     ]);
   });
@@ -169,8 +172,8 @@ test.describe('ReadDashboard use case (unit)', () => {
 
   test('comparison with the ledger, currency by currency; the ledger is read first', async () => {
     const settled = [
-      { currency: 'EUR', value: 4000 },
-      { currency: 'USD', value: 100 },
+      { currency: 'EUR', value: 4000, recent: { received: 0, given: 0 } },
+      { currency: 'USD', value: 100, recent: { received: 99, given: 0 } },
     ] as const;
     const { order, problems, read } = setUp({ settled }, () =>
       Promise.resolve([
@@ -188,6 +191,19 @@ test.describe('ReadDashboard use case (unit)', () => {
     // a result stored in between is then seen as recent: no false alert
     expect(order).toEqual(['ledger', 'figures']);
     expect(problems).toEqual([]);
+  });
+
+  test('steady traffic: silent while the gap can be what was just settled, told as soon as it cannot', async () => {
+    const recent = { received: 2500, given: 0 };
+    const gapOf = (credits: number, currency: 'EUR' | 'GBP' = 'EUR') =>
+      setUp({ settled: [{ currency: 'EUR', value: 10_000, recent }] }, () =>
+        Promise.resolve([{ currency, credits, debits: 0 }]),
+      )
+        .read()
+        .then(({ alerts }) => alerts);
+    expect(await gapOf(7500)).toEqual([]);
+    expect(await gapOf(7499)).toEqual(['LEDGER_GAP']);
+    expect(await gapOf(1, 'GBP')).toEqual(['LEDGER_GAP']); // nothing of ours in this currency
   });
 
   test('ledger not configured or not answering: everything else is there, with LEDGER_UNAVAILABLE', async () => {

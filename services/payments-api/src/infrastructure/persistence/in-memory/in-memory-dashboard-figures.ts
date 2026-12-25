@@ -14,13 +14,13 @@ export class InMemoryDashboardFigures implements DashboardFigures {
     private readonly refunds: Pick<InMemoryRefunds, 'all'>,
   ) {}
 
-  read({ from, to, latePayins, lateRefunds }: FiguresQuery): Promise<Figures> {
+  read({ from, to, latePayins, lateRefunds, settledAfter }: FiguresQuery): Promise<Figures> {
     const payins = [...this.payins.values()].map(({ payin }) => payin);
     const refunds = this.refunds.all();
     const inPeriod = ({ createdAt }: Payin | Refund) => createdAt >= from && createdAt < to;
     const given = refunds.filter(({ status }) => status === 'SUCCEEDED');
     const received = payins.filter(({ status }) => status === 'SUCCEEDED');
-    const ends = [...given, ...received].map(({ updatedAt }) => updatedAt.getTime());
+    const isRecent = ({ updatedAt }: Payin | Refund) => updatedAt > settledAfter;
     const running = { payins: payins.filter(isRunning), refunds: refunds.filter(isRunning) };
     return Promise.resolve({
       payins: STATUSES.flatMap(status =>
@@ -29,8 +29,15 @@ export class InMemoryDashboardFigures implements DashboardFigures {
       refunds: byCurrency(given.filter(inPeriod)),
       payinsWithoutResult: waiting(running.payins, latePayins.to, () => latePayins.from),
       refundsWithoutResult: waiting(running.refunds, lateRefunds.to, r => oldestLookedAt(r, lateRefunds)),
-      settled: difference(byCurrency(received), byCurrency(given)),
-      lastSettledAt: ends.length > 0 ? new Date(Math.max(...ends)) : undefined,
+      // a refund always has a pay-in in its currency
+      settled: byCurrency(received).map(({ currency, value }) => ({
+        currency,
+        value: value - centsOf(given, currency),
+        recent: {
+          received: centsOf(received.filter(isRecent), currency),
+          given: centsOf(given.filter(isRecent), currency),
+        },
+      })),
     });
   }
 }
@@ -51,9 +58,5 @@ function byCurrency(items: readonly { readonly amount: Money }[]): readonly (Tot
   });
 }
 
-/** A refund always has a pay-in in its currency. */
-const difference = (received: ReturnType<typeof byCurrency>, given: ReturnType<typeof byCurrency>) =>
-  received.map(({ currency, value }) => ({
-    currency,
-    value: value - (given.find(g => g.currency === currency)?.value ?? 0),
-  }));
+const centsOf = (items: readonly { readonly amount: Money }[], currency: Currency): number =>
+  byCurrency(items).find(total => total.currency === currency)?.value ?? 0;

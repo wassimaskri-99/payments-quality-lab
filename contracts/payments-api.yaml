@@ -1290,8 +1290,8 @@ components:
           type: array
           description: >
             FAILURE_RATE_HIGH: above 10 % with at least 10 finished pay-ins. PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT: a count or
-            an abandoned above 0. LEDGER_GAP: a gap that is not 0, and nothing settled in the last 5 minutes (else the ledger may be a
-            little late). LEDGER_UNAVAILABLE: no comparison possible
+            an abandoned above 0. LEDGER_GAP: in one currency, a gap larger than what was settled in the last 5 minutes, which the ledger
+            may not have recorded yet: above the pay-ins, or below minus the refunds. LEDGER_UNAVAILABLE: no comparison possible
           items:
             type: string
             enum: [FAILURE_RATE_HIGH, PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT, LEDGER_GAP, LEDGER_UNAVAILABLE]
