@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { expect, type test as baseTest } from '@playwright/test';
 import type { LedgerRepository, ProcessedEvent } from '@ledger-worker/application/ports/ledger-repository';
-import type { LedgerEntry } from '@ledger-worker/domain/ledger';
+import { type AccountBalance, type LedgerEntry, type Posting, postingsOf } from '@ledger-worker/domain/ledger';
 import { newResourceId } from '../events';
 
 export const aProcessedEvent = (changes: Partial<ProcessedEvent> = {}): ProcessedEvent => ({
@@ -28,12 +28,16 @@ export const aDebit = (eventId: string): LedgerEntry => ({
   direction: 'debit',
 });
 
+const byAccount = (postings: readonly Posting[]) => [...postings].sort((a, b) => a.account.localeCompare(b.account));
+
 // One suite for the port LedgerRepository, against memory (unit) and PostgreSQL (persistence).
 export function ledgerRepositorySuite(
   test: typeof baseTest,
   adapter: string,
   ledger: () => LedgerRepository,
   entriesOf: (eventId: string) => Promise<LedgerEntry[]>,
+  /** The postings stored for the entry of this event, by account. */
+  storedPostings: (eventId: string) => Promise<readonly Posting[]>,
 ) {
   test.describe(`LedgerRepository contract — ${adapter}`, () => {
     test('an event without an amount is stored, without a ledger entry', async () => {
@@ -87,6 +91,71 @@ export function ledgerRepositorySuite(
       expect(await gbp()).toEqual({ currency: 'GBP', credits: before.credits + 2500, debits: before.debits + 1000 });
       const currencies = (await ledger().totals()).map(t => t.currency);
       expect(currencies).toEqual([...new Set(currencies)].sort());
+    });
+
+    for (const [what, entryOf] of [
+      ['a credit', aCredit],
+      ['a debit', aDebit],
+    ] as const) {
+      test(`${what} is stored with its two postings, once, also when Kafka gives the event again`, async () => {
+        const event = aProcessedEvent();
+        const entry = entryOf(event.eventId);
+        await ledger().record(event, entry);
+        expect(await storedPostings(event.eventId)).toEqual(byAccount(postingsOf(entry)));
+        expect(await ledger().record(event, entry)).toBe('duplicate');
+        expect(await storedPostings(event.eventId)).toHaveLength(2);
+      });
+    }
+
+    test('an event without an entry, or whose entry was already made, has no posting', async () => {
+      const [nothing, first, second] = [aProcessedEvent(), aProcessedEvent(), aProcessedEvent()];
+      const credit = aCredit(first.eventId);
+      await ledger().record(nothing, undefined);
+      await ledger().record(first, credit);
+      await ledger().record(second, { ...credit, eventId: second.eventId });
+      expect(await storedPostings(nothing.eventId)).toEqual([]);
+      expect(await storedPostings(second.eventId)).toEqual([]);
+    });
+
+    test('balances: 20 events at once move both accounts by the same amount, and debits stay equal to credits', async () => {
+      const gbp = async () => (await ledger().balances()).filter(b => b.currency === 'GBP');
+      const balanceOf = (balances: readonly AccountBalance[], account: string) =>
+        balances.find(b => b.account === account) ?? { debits: 0, credits: 0, balance: 0 };
+      const before = await gbp();
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) => {
+          const event = aProcessedEvent();
+          const entry = i % 2 === 0 ? aCredit(event.eventId) : aDebit(event.eventId);
+          return ledger().record(event, { ...entry, currency: 'GBP' });
+        }),
+      );
+      const [clearing, payable] = [balanceOf(before, 'mangopay_clearing'), balanceOf(before, 'beneficiary_payable')];
+      expect(await gbp()).toEqual([
+        {
+          account: 'beneficiary_payable',
+          type: 'liability',
+          currency: 'GBP',
+          debits: payable.debits + 10_000,
+          credits: payable.credits + 25_000,
+          balance: payable.balance + 15_000,
+        },
+        {
+          account: 'mangopay_clearing',
+          type: 'asset',
+          currency: 'GBP',
+          debits: clearing.debits + 25_000,
+          credits: clearing.credits + 10_000,
+          balance: clearing.balance + 15_000,
+        },
+      ]);
+    });
+
+    test('balances: the credits and debits of the beneficiary are those of GET /totals', async () => {
+      const event = aProcessedEvent();
+      await ledger().record(event, { ...aCredit(event.eventId), currency: 'USD' });
+      const payable = (await ledger().balances()).filter(b => b.account === 'beneficiary_payable');
+      const sums = payable.map(({ currency, credits, debits }) => ({ currency, credits, debits }));
+      expect(sums).toEqual(await ledger().totals());
     });
 
     test('an event with a credit is stored with its entry', async () => {

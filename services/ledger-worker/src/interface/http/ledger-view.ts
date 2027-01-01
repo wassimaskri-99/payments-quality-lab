@@ -3,7 +3,7 @@ import type { LedgerRepository } from '../../application/ports/ledger-repository
 import type { ProcessingStats } from '../../application/use-cases/process-payment-event.js';
 
 export interface LedgerViewDeps {
-  readonly ledger: Pick<LedgerRepository, 'list' | 'totals'>;
+  readonly ledger: Pick<LedgerRepository, 'list' | 'totals' | 'balances'>;
   readonly stats: () => ProcessingStats;
 }
 
@@ -31,6 +31,8 @@ async function answer(target: string, { ledger, stats }: LedgerViewDeps): Promis
       return { status: 200, body: await ledger.list(resourceId) };
     case '/totals':
       return { status: 200, body: await ledger.totals() };
+    case '/balances':
+      return { status: 200, body: await ledger.balances() };
     default:
       return { status: 404, body: { code: 'NOT_FOUND', message: 'unknown route' } };
   }
@@ -41,7 +43,7 @@ const UNAVAILABLE: Answer = {
   body: { code: 'STORAGE_UNAVAILABLE', message: 'Storage unavailable, retry later' },
 };
 
-/** Read-only HTTP view for tests and humans: GET /health, /stats, /entries?resourceId=..., /totals */
+/** Read-only HTTP view for tests and humans: GET /health, /stats, /entries?resourceId=..., /totals, /balances */
 export function startLedgerView(deps: LedgerViewDeps, port: number, host: string): Server {
   return createServer((req, res) => {
     void answer(req.url ?? '/', deps)

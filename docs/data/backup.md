@@ -56,6 +56,11 @@ Les événements déjà enregistrés sont ignorés (clé primaire `event_id`). C
 sont perdus. Après une restauration de `payments`, les événements encore en attente dans la sauvegarde sont publiés une
 seconde fois : le worker les ignore aussi.
 
+## Migration du ledger en partie double
+
+Arrêter `ledger-worker` avant `1767225600000_add-double-entry`, puis démarrer la nouvelle version : l'ancienne n'écrit pas les écritures, ses
+messages iraient dans `payments.events.dlq` ([ADR 0017](../adr/0017-double-entry-ledger.md)).
+
 ## Migration en échec
 
 `npm run db:migrate` sauvegarde d'abord, puis applique toutes les migrations en attente dans une transaction, pour `payments` puis pour `ledger`.
@@ -67,4 +72,4 @@ seconde fois : le worker les ignore aussi.
 ## Preuve
 
 `npm run db:restore-drill` (job CI `restore-drill`) : données créées par l'API → sauvegarde → fichier abîmé refusé →
-restauration dans un conteneur neuf → mêmes nombres de lignes, contraintes, index et droits → smoke vert.
+restauration dans un conteneur neuf → mêmes nombres de lignes, contraintes, index, triggers, fonctions et droits → écriture déséquilibrée refusée par la base restaurée → smoke vert.

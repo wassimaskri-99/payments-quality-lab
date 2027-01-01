@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { DeadLetterPublisher, IncomingMessage } from '@ledger-worker/application/ports/ports';
 import { ProcessPaymentEvent } from '@ledger-worker/application/use-cases/process-payment-event';
 import { EventRefused } from '@ledger-worker/application/ports/ledger-repository';
-import { entryFor, type PaymentEventFact } from '@ledger-worker/domain/ledger';
+import { balanceOf, entryFor, type LedgerEntry, type PaymentEventFact, postingsOf } from '@ledger-worker/domain/ledger';
 import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-validator';
 import { InMemoryLedgerRepository } from '@ledger-worker/infrastructure/persistence/in-memory-ledger-repository';
 
@@ -237,6 +237,39 @@ test.describe('entryFor (unit): which events move money', () => {
   ] as const) {
     test(`${what}: no entry`, () => {
       expect(entryFor(fact(type, status))).toBeUndefined();
+    });
+  }
+});
+
+test.describe('Double entry (unit)', () => {
+  const base = { eventId: event.eventId, payinId: 'pay_0123456789ab', amountCents: 2500, currency: 'EUR' };
+  const credit: LedgerEntry = { ...base, direction: 'credit' };
+  const debit: LedgerEntry = { ...base, refundId: 'ref_0123456789ab', direction: 'debit' };
+  const money = { amountCents: 2500, currency: 'EUR' };
+
+  test('a pay-in: Mangopay holds the money (debit), and it is owed to the beneficiary (credit)', () => {
+    expect(postingsOf(credit)).toEqual([
+      { account: 'mangopay_clearing', direction: 'debit', ...money },
+      { account: 'beneficiary_payable', direction: 'credit', ...money },
+    ]);
+  });
+
+  test('a refund: the exact opposite', () => {
+    expect(postingsOf(debit)).toEqual([
+      { account: 'mangopay_clearing', direction: 'credit', ...money },
+      { account: 'beneficiary_payable', direction: 'debit', ...money },
+    ]);
+  });
+
+  for (const [account, debits, credits, type, balance] of [
+    ['mangopay_clearing', 2500, 1000, 'asset', 1500],
+    ['beneficiary_payable', 1000, 2500, 'liability', 1500],
+    ['mangopay_clearing', 0, 1000, 'asset', -1000], // the refund came before its pay-in
+    ['beneficiary_payable', 1000, 0, 'liability', -1000],
+  ] as const) {
+    test(`balance of ${account}, ${debits} debited and ${credits} credited: ${balance}`, () => {
+      const sums = { account, currency: 'EUR', debits, credits };
+      expect(balanceOf(sums)).toEqual({ ...sums, type, balance });
     });
   }
 });
