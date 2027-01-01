@@ -292,7 +292,8 @@ test.describe('Metrics of the worker (unit)', () => {
 
   test('each event once, by its outcome; the delay only for what is really recorded', async () => {
     const { metrics, useCase } = setup();
-    for (const value of [paid, paid, other(1), refunded(2), refunded(3), { ...other(4), payin: undefined }]) {
+    const moneyless = { ...other(4), payin: undefined };
+    for (const value of [paid, paid, other(1), refunded(2), refunded(3), moneyless, moneyless]) {
       await useCase.execute(message(value));
     }
     const outcome = (name: string) => ['ledger_entries_total', { outcome: name }];
@@ -306,6 +307,7 @@ test.describe('Metrics of the worker (unit)', () => {
       delay,
       outcome('already_debited'),
       outcome('no_entry'),
+      outcome('duplicate'),
     ]);
   });
 
