@@ -20,6 +20,7 @@ import { ListPayins } from '../application/use-cases/list-payins.js';
 import { ReceiveProviderNotification } from '../application/use-cases/receive-provider-notification.js';
 import { ReconcilePayins } from '../application/use-cases/reconcile-payins.js';
 import { RelayOutbox } from '../application/use-cases/relay-outbox.js';
+import { WatchDashboard } from '../application/use-cases/watch-dashboard.js';
 import { OpenSession } from '../application/use-cases/open-session.js';
 import { ReadDashboard } from '../application/use-cases/read-dashboard.js';
 import { ReadSession } from '../application/use-cases/read-session.js';
@@ -36,11 +37,13 @@ import { MangopayPayinGateway } from '../infrastructure/mangopay/mangopay-payin-
 import { MangopayRefundGateway } from '../infrastructure/mangopay/mangopay-refund-gateway.js';
 import { MangopayGateway } from '../infrastructure/mangopay/mangopay-gateway.js';
 import { createEventPublisher } from '../infrastructure/messaging/publishers.js';
+import { MeteredUnitOfWork } from '../infrastructure/metrics/metered-unit-of-work.js';
 import { noopMetrics } from '../infrastructure/metrics/noop-metrics.js';
+import { PrometheusMetrics } from '../infrastructure/metrics/prometheus-metrics.js';
 import { ScryptPasswordHasher } from '../infrastructure/security/scrypt-password-hasher.js';
 import type { PaymentEventPublisher } from '../application/ports/event-publisher.js';
+import type { Metrics } from '../application/ports/metrics.js';
 import type { PaymentProvider } from '../application/ports/payment-provider.js';
-import type { UnitOfWork } from '../application/ports/unit-of-work.js';
 import { randomIds, randomToken, sleep, systemClock } from '../infrastructure/system/system.js';
 import type { Alerts } from './alerts.js';
 import type { AppConfig } from './config.js';
@@ -48,17 +51,48 @@ import { hasEventBus } from './event-bus.js';
 import { createStorage, type Storage } from './storage.js';
 import { untilDone } from './until-done.js';
 
+/** Who hears of what happens: the logs and Prometheus. */
+interface Told {
+  readonly alerts: Alerts;
+  readonly metrics: Metrics;
+}
+
 /** One table of keys for every operation: a key used for a payer is refused for a pay-in. */
 const idempotencyFor = <T>(codec: Codec<T>, { idempotencyRecords }: Storage, { idempotency }: AppConfig) =>
   new LeasedIdempotencyStore<T>({ records: idempotencyRecords, codec, clock: systemClock, sleep, policy: idempotency });
 
 /** For a result that nobody waits for: one attempt, because the reconciliation comes back later by itself. */
-const onceClient = ({ provider }: AppConfig) =>
-  new MangopayClient({ ...provider, maxAttempts: 1 }, { clock: systemClock, sleep });
+const onceClient = ({ provider }: AppConfig, metrics: Metrics) =>
+  new MangopayClient({ ...provider, maxAttempts: 1 }, { clock: systemClock, sleep, metrics });
 
-function buildSettlePayin(cfg: AppConfig, unitOfWork: UnitOfWork): SettlePayin {
-  const gateway = new MangopayPayinGateway(onceClient(cfg), cfg.provider.walletId);
-  return new SettlePayin({ unitOfWork, provider: gateway, clock: systemClock });
+interface PayinsDeps extends Told {
+  readonly mangopay: MangopayClient;
+  readonly onceMangopay: MangopayClient;
+  readonly refundNotifications: ReceiveRefundNotification;
+}
+
+/** Pay-ins: started by a payer, told by Mangopay, or found again later (docs/adr/0006, 0013). */
+function buildPayins(cfg: AppConfig, storage: Storage, deps: PayinsDeps) {
+  const { mangopay, onceMangopay, refundNotifications, alerts, metrics } = deps;
+  const { unitOfWork, payers } = storage;
+  const clock = systemClock;
+  const provider = new MangopayPayinGateway(mangopay, cfg.provider.walletId);
+  const once = new MangopayPayinGateway(onceMangopay, cfg.provider.walletId);
+  const settlePayin = new SettlePayin({ unitOfWork, provider: once, clock });
+  return {
+    createPayin: new CreatePayin({
+      ...{ payers, unitOfWork, provider, clock, ids: randomIds },
+      idempotency: idempotencyFor(payinResponseCodec, storage, cfg),
+      returnOrigins: cfg.returnOrigins,
+      catchUpPayin: new CatchUpPayin({ unitOfWork, settlePayin, onFailure: alerts.onCatchUpFailure }),
+    }),
+    receiveNotification: new ReceiveProviderNotification({
+      ...{ unitOfWork, provider, clock, refundNotifications },
+      onUnknownSuccess: alerts.onUnknownSuccess,
+      onSuccessAfterFailure: alerts.onSuccessAfterFailure,
+    }),
+    reconcilePayins: new ReconcilePayins({ unitOfWork, settlePayin, metrics, clock, newRequestId: randomUUID }),
+  };
 }
 
 interface AccountsDeps {
@@ -93,14 +127,19 @@ function buildAccounts(cfg: AppConfig, storage: Storage, { provider, alerts }: A
 
 interface RefundsDeps {
   readonly mangopay: MangopayClient;
+  readonly onceMangopay: MangopayClient;
   readonly alerts: Alerts;
 }
 
 /** Refunds: asked by an admin, told by Mangopay, or found again later (docs/adr/0015-refunds.md). */
-function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopay, alerts }: RefundsDeps) {
+function buildRefunds(
+  cfg: AppConfig,
+  { unitOfWork, payers }: Storage,
+  { mangopay, onceMangopay, alerts }: RefundsDeps,
+) {
   const deps = { unitOfWork, payers, clock: systemClock };
   const provider = new MangopayRefundGateway(mangopay);
-  const once = new MangopayRefundGateway(onceClient(cfg));
+  const once = new MangopayRefundGateway(onceMangopay);
   const settleRefund = new SettleRefund({
     ...deps,
     provider: once,
@@ -133,13 +172,17 @@ function buildRefunds(cfg: AppConfig, { unitOfWork, payers }: Storage, { mangopa
 /** Longer, and the admin would wait for a number that is only a comparison. */
 const LEDGER_TIMEOUT_MS = 2000;
 
-const buildDashboard = ({ ledgerUrl: url }: AppConfig, { figures }: Storage, { onLedgerProblem }: Alerts) =>
-  new ReadDashboard({
-    figures,
-    ledger: url === undefined ? undefined : new HttpLedgerReader({ url, timeoutMs: LEDGER_TIMEOUT_MS }),
-    clock: systemClock,
-    onLedgerProblem,
-  });
+/** Read by an admin, and for the metrics (docs/adr/0018-metrics-and-slo.md). */
+function buildDashboard({ ledgerUrl: url }: AppConfig, { figures }: Storage, { alerts, metrics }: Told) {
+  const clock = systemClock;
+  const { onLedgerProblem } = alerts;
+  const ledger = url === undefined ? undefined : new HttpLedgerReader({ url, timeoutMs: LEDGER_TIMEOUT_MS });
+  const readDashboard = new ReadDashboard({ figures, ledger, clock, onLedgerProblem });
+  return {
+    readDashboard,
+    watchDashboard: new WatchDashboard({ dashboard: readDashboard, metrics, clock, newRequestId: randomUUID }),
+  };
+}
 
 /** What a user or an admin reads, without any change. */
 const buildReads = ({ unitOfWork, payers }: Storage) => ({
@@ -152,49 +195,49 @@ const buildReads = ({ unitOfWork, payers }: Storage) => ({
 });
 
 /** undefined = no relay: nothing waits (memory), or nothing to publish to. */
-const buildRelay = (cfg: AppConfig, { pendingEvents }: Storage, publisher: PaymentEventPublisher) =>
+const buildRelay = (
+  cfg: AppConfig,
+  { pendingEvents }: Storage,
+  { publisher, metrics }: { readonly publisher: PaymentEventPublisher; readonly metrics: Metrics },
+) =>
   pendingEvents && hasEventBus(cfg)
-    ? new RelayOutbox({ pendingEvents, publisher, metrics: noopMetrics, batchSize: cfg.outbox.batchSize })
+    ? new RelayOutbox({ pendingEvents, publisher, metrics, batchSize: cfg.outbox.batchSize })
     : undefined;
+
+/** What changes of the pay-ins and the refunds is counted where it is stored. */
+function buildStorage(cfg: AppConfig, publisher: PaymentEventPublisher, { alerts, metrics }: Told): Storage {
+  const storage = createStorage(cfg.database, publisher, alerts.onStorageProblem);
+  return { ...storage, unitOfWork: new MeteredUnitOfWork(storage.unitOfWork, metrics) };
+}
 
 /** Composition root: picks the adapters for each port and builds the use cases. */
 export function buildContainer(cfg: AppConfig, alerts: Alerts) {
   const publisher = createEventPublisher(cfg.kafka);
-  const storage = createStorage(cfg.database, publisher, alerts.onStorageProblem);
-  const { payers, unitOfWork } = storage;
+  const prometheus = cfg.metricsPort === undefined ? undefined : new PrometheusMetrics();
+  const metrics = prometheus ?? noopMetrics;
+  const told = { alerts, metrics };
+  const storage = buildStorage(cfg, publisher, told);
+  const { payers } = storage;
   const idempotency = idempotencyFor(payerResponseCodec, storage, cfg);
-  const mangopay = new MangopayClient(cfg.provider, { clock: systemClock, sleep });
-  const payinProvider = new MangopayPayinGateway(mangopay, cfg.provider.walletId);
-  const settlePayin = buildSettlePayin(cfg, unitOfWork);
-  const refunds = buildRefunds(cfg, storage, { mangopay, alerts });
-  const { refundNotifications } = refunds;
-  const payerProvider = new MangopayGateway(mangopay);
-  const shared = { payers, clock: systemClock, ids: randomIds };
+  const mangopay = new MangopayClient(cfg.provider, { clock: systemClock, sleep, metrics });
+  const clients = { mangopay, onceMangopay: onceClient(cfg, metrics) };
+  const provider = new MangopayGateway(mangopay);
+  const refunds = buildRefunds(cfg, storage, { ...clients, alerts });
   return {
     payers,
     storage,
     idempotency,
     publisher,
-    createPayer: new CreatePayer({ ...shared, provider: payerProvider, idempotency }),
-    ...buildAccounts(cfg, storage, { provider: payerProvider, alerts }),
-    createPayin: new CreatePayin({
-      ...shared,
-      unitOfWork,
-      provider: payinProvider,
-      idempotency: idempotencyFor(payinResponseCodec, storage, cfg),
-      returnOrigins: cfg.returnOrigins,
-      catchUpPayin: new CatchUpPayin({ unitOfWork, settlePayin, onFailure: alerts.onCatchUpFailure }),
-    }),
-    ...buildReads(storage),
-    readDashboard: buildDashboard(cfg, storage, alerts),
+    metrics,
+    /** undefined = METRICS_PORT is not set: nobody reads the metrics. */
+    prometheus,
+    createPayer: new CreatePayer({ payers, clock: systemClock, ids: randomIds, provider, idempotency }),
+    ...buildAccounts(cfg, storage, { provider, alerts }),
     ...refunds,
-    receiveNotification: new ReceiveProviderNotification({
-      ...{ unitOfWork, provider: payinProvider, clock: systemClock, refundNotifications },
-      onUnknownSuccess: alerts.onUnknownSuccess,
-      onSuccessAfterFailure: alerts.onSuccessAfterFailure,
-    }),
-    reconcilePayins: new ReconcilePayins({ unitOfWork, settlePayin, clock: systemClock, newRequestId: randomUUID }),
-    relayOutbox: buildRelay(cfg, storage, publisher),
+    ...buildPayins(cfg, storage, { ...clients, ...told, refundNotifications: refunds.refundNotifications }),
+    ...buildReads(storage),
+    ...buildDashboard(cfg, storage, told),
+    relayOutbox: buildRelay(cfg, storage, { publisher, metrics }),
   };
 }
 

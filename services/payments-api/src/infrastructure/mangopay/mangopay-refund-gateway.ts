@@ -29,7 +29,7 @@ export class MangopayRefundGateway implements RefundProvider {
     const path = `/payins/${encodeURIComponent(request.providerPayinId)}/refunds`;
     const body = toCreateRefundDto(request);
     const idempotencyKey = providerIdempotencyKey(path, request.refundId, keyedContent(body));
-    const answer = this.client.send({ method: 'POST', path, body, idempotencyKey, ctx });
+    const answer = this.client.send({ operation: 'create_refund', method: 'POST', path, body, idempotencyKey, ctx });
     return fromCreatedRefundDto(await answer.catch(asUnknownUnlessRefused));
   }
 
@@ -43,7 +43,8 @@ export class MangopayRefundGateway implements RefundProvider {
   }
 
   private view(providerRefundId: string, ctx: RequestContext) {
-    return this.client.send({ method: 'GET', path: `/refunds/${encodeURIComponent(providerRefundId)}`, ctx });
+    const path = `/refunds/${encodeURIComponent(providerRefundId)}`;
+    return this.client.send({ operation: 'get_refund', method: 'GET', path, ctx });
   }
 }
 

@@ -86,7 +86,7 @@ const REPEATED: readonly (readonly [who: string, does: 'reads' | 'sends', type: 
   [
     'ledger-worker',
     'reads',
-    `Omit<import('./services/ledger-worker/src/domain/ledger').PaymentEventFact, 'occurredAt'>`,
+    `Omit<import('./services/ledger-worker/src/domain/ledger').PaymentEventFact, 'occurredAt' | 'receivedAt'>`,
     'Events.PaymentEvent',
   ],
 ];

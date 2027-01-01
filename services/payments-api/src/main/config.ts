@@ -37,6 +37,17 @@ export interface AppConfig {
   readonly ledgerUrl: string | undefined;
   /** Pause between two reads at Mangopay of the pay-ins without a result. */
   readonly payinReconcileIntervalMs: number;
+  /** undefined = no metrics. */
+  readonly metricsPort: number | undefined;
+}
+
+/** Port of GET /metrics, inside only. */
+function metricsPort(env: Env, port: number): number | undefined {
+  if (!env['METRICS_PORT']) return undefined;
+  const metrics = int(env, 'METRICS_PORT', 0, 1, 65_535);
+  if (metrics === port)
+    throw new Error(`METRICS_PORT must not be PORT (${port}): the metrics are never on the public port`);
+  return metrics;
 }
 
 export interface ProviderConfig {
@@ -129,8 +140,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
   const provider = providerConfig(env);
   const kafka = kafkaConfig(env);
   const outbox = outboxConfig(env);
+  const port = int(env, 'PORT', 3000, 1, 65_535);
   return {
-    port: int(env, 'PORT', 3000, 1, 65_535),
+    port,
     host: env['HOST'] ?? '127.0.0.1',
     logging: env['LOG'] !== 'off',
     shutdownRequestsTimeoutMs: int(env, 'SHUTDOWN_REQUESTS_TIMEOUT_MS', 80_000, 100, 600_000),
@@ -146,5 +158,6 @@ export function loadConfig(env: Env = process.env): AppConfig {
     refundsEnabled: int(env, 'REFUNDS_ENABLED', 1, 0, 1) === 1,
     ledgerUrl: env['LEDGER_URL'] ? url(env, 'LEDGER_URL', '') : undefined,
     payinReconcileIntervalMs: int(env, 'PAYIN_RECONCILE_INTERVAL_MS', 300_000, 100, 86_400_000),
+    metricsPort: metricsPort(env, port),
   };
 }

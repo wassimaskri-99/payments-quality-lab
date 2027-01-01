@@ -4,6 +4,8 @@ export interface PaymentEventFact {
   readonly type: string;
   readonly resourceId: string;
   readonly occurredAt: Date;
+  /** When payments-api learned it, by a notification or by its own reading. Only measured: never a reason to refuse. */
+  readonly receivedAt: Date;
   /** Only on the events of a pay-in known by payments-api. */
   readonly payin?: {
     readonly payinId: string;

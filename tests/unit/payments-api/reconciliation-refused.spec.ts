@@ -5,6 +5,7 @@ import { ReconcilePayins } from '@payments-api/application/use-cases/reconcile-p
 import { ReconcileRefunds } from '@payments-api/application/use-cases/reconcile-refunds';
 import type { Reconciliation, ReconciliationDeps } from '@payments-api/application/use-cases/reconciliation';
 import { SettlePayin } from '@payments-api/application/use-cases/settle-payin';
+import { noopMetrics } from '@payments-api/infrastructure/metrics/noop-metrics';
 import { MangopayClient } from '@payments-api/infrastructure/mangopay/mangopay-client';
 import { MangopayPayinGateway } from '@payments-api/infrastructure/mangopay/mangopay-payin-gateway';
 import { aContext, aPayin } from '@support/payment-events';
@@ -42,7 +43,7 @@ async function latePayins(count: number, execute: Settle): Promise<Late> {
   const { unitOfWork } = stores;
   return {
     ids: payins.map(p => p.id),
-    reconcile: new ReconcilePayins({ ...deps, unitOfWork, settlePayin: { execute } }),
+    reconcile: new ReconcilePayins({ ...deps, metrics: noopMetrics, unitOfWork, settlePayin: { execute } }),
   };
 }
 
@@ -129,11 +130,11 @@ test('our access to Mangopay refused, 120 late pay-ins: 3 are read in a pass, 6 
   const config = { baseUrl: mangopay.url, clientId: 'c', apiKey: 'k', timeoutMs: 1000, maxAttempts: 1 };
   const client = new MangopayClient(
     { ...config, backoffMs: 0, retryAfterMaxMs: 0 },
-    { clock, sleep: () => Promise.resolve() },
+    { clock, sleep: () => Promise.resolve(), metrics: noopMetrics },
   );
   const provider = new MangopayPayinGateway(client, 'wallet_1');
   const settlePayin = new SettlePayin({ unitOfWork, provider, clock });
-  const { failures } = await new ReconcilePayins({ ...deps, unitOfWork, settlePayin }).execute(
+  const { failures } = await new ReconcilePayins({ ...deps, metrics: noopMetrics, unitOfWork, settlePayin }).execute(
     new AbortController().signal,
   );
   await mangopay.stop();

@@ -55,6 +55,7 @@ const PLANTED: readonly Planted[] = [
   { rule: 'domain-depends-on-nothing', from: 'services/a-third-service/src/domain/library.ts', to: 'pg' },
   { rule: 'http-framework-at-the-edge', from: `${API}/infrastructure/fastify.ts`, to: 'fastify' },
   { rule: 'kafka-only-in-infrastructure', from: `${WORKER}/interface/kafka.ts`, to: 'kafkajs' },
+  { rule: 'metrics-library-only-in-infrastructure', from: `${API}/interface/prom.ts`, to: 'prom-client' },
   { rule: 'pg-only-in-the-postgres-adapter', from: `${API}/infrastructure/messaging/pg.ts`, to: 'pg' },
   { rule: 'services-are-independent', from: `${WORKER}/infrastructure/other-service.ts`, to: `${API}/domain/a.ts` },
   { rule: 'services-ship-what-they-import', from: `${WORKER}/infrastructure/dev-dependency.ts`, to: 'typescript' },

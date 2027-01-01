@@ -9,6 +9,8 @@ export interface WorkerConfig {
   readonly kafka: KafkaConfig;
   readonly port: number;
   readonly host: string;
+  /** Port of GET /metrics, inside only; undefined = not exposed. */
+  readonly metricsPort: number | undefined;
   /** undefined = PERSISTENCE=memory */
   readonly database: LedgerDatabaseConfig | undefined;
 }
@@ -84,10 +86,19 @@ export function loadKafkaConfig(env: Env = process.env): KafkaConfig {
   };
 }
 
+function metricsPort(env: Env, port: number): number | undefined {
+  if (!env['METRICS_PORT']) return undefined;
+  const metrics = int(env, 'METRICS_PORT', 0, 1, 65_535);
+  if (metrics === port) throw new Error(`METRICS_PORT must not be WORKER_PORT (${port})`);
+  return metrics;
+}
+
 export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
+  const port = int(env, 'WORKER_PORT', 3100, 1, 65_535);
   return {
     kafka: loadKafkaConfig(env),
-    port: int(env, 'WORKER_PORT', 3100, 1, 65_535),
+    port,
+    metricsPort: metricsPort(env, port),
     host: env['WORKER_HOST'] ?? '127.0.0.1',
     database: database(env),
   };

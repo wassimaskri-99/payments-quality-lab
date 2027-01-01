@@ -6,8 +6,10 @@ import { failureReason } from '../infrastructure/messaging/failure-reason.js';
 import { registerAccess } from '../interface/http/access.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
+import { listenForMetrics } from '../interface/http/metrics-listener.js';
 import { registerNoStore } from '../interface/http/no-store.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
+import { registerRequestMetrics } from '../interface/http/request-metrics.js';
 import { accountsRoutes } from '../interface/http/routes/accounts.routes.js';
 import { adminRoutes } from '../interface/http/routes/admin.routes.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
@@ -74,6 +76,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
 
   registerCorrelation(app);
   registerNoStore(app);
+  registerRequestMetrics(app, c.metrics);
   registerGracefulClose(app, cfg.shutdownRequestsTimeoutMs);
   registerErrorPresenter(app);
   registerUnknownRoute(app);
@@ -86,12 +89,21 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
       app.log.warn({ reason: failureReason(error) }, 'admins not stored yet, next try when somebody signs in');
     }),
   );
+  exposeMetrics(app, c, cfg);
   app.addHook('preClose', async () => background.beginStop());
   app.addHook('onClose', async () => {
     await background.stop();
     await Promise.all([c.publisher.close(), c.storage.close()]);
   });
   return app;
+}
+
+/** Before the API answers: a port already taken stops the start. */
+function exposeMetrics(app: FastifyInstance, { prometheus }: Container, { metricsPort: port, host }: AppConfig): void {
+  if (!prometheus || port === undefined) return;
+  let stop: (() => void) | undefined;
+  app.addHook('onReady', async () => void (stop = await listenForMetrics(prometheus, { port, host })));
+  app.addHook('onClose', async () => stop?.());
 }
 
 function registerRoutes(app: FastifyInstance, c: Container, cfg: AppConfig): void {

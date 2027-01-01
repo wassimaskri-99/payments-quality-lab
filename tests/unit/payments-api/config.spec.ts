@@ -14,6 +14,13 @@ test.describe('main/config (unit)', () => {
     expect(cfg.testHooks).toBe(false);
   });
 
+  test('METRICS_PORT: no metrics by default, and never on the public port', () => {
+    expect(loadConfig({}).metricsPort).toBeUndefined();
+    expect(loadConfig({ METRICS_PORT: '' }).metricsPort).toBeUndefined(); // docker compose passes it empty
+    expect(loadConfig({ METRICS_PORT: '9464' }).metricsPort).toBe(9464);
+    expect(() => loadConfig({ METRICS_PORT: '3000' })).toThrow('METRICS_PORT must not be PORT (3000)');
+  });
+
   test('sandbox without keys fails fast', () => {
     expect(() => loadConfig({ PROVIDER_MODE: 'sandbox' })).toThrow(/MANGOPAY_CLIENT_ID and MANGOPAY_API_KEY/);
   });
@@ -31,6 +38,8 @@ test.describe('main/config (unit)', () => {
     ['PROVIDER_RETRY_AFTER_MAX_MS', '60001'],
     ['MANGOPAY_BASE_URL', 'not a url'],
     ['LEDGER_URL', 'not a url'],
+    ['METRICS_PORT', '0'],
+    ['METRICS_PORT', '65536'],
     ['PROVIDER_MODE', 'prod'],
     ['REFUNDS_ENABLED', 'yes'],
     ['REFUNDS_ENABLED', '2'],

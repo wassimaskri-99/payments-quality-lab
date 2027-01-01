@@ -1,10 +1,15 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { DeadLetterPublisher, IncomingMessage } from '@ledger-worker/application/ports/ports';
 import { ProcessPaymentEvent } from '@ledger-worker/application/use-cases/process-payment-event';
 import { EventRefused } from '@ledger-worker/application/ports/ledger-repository';
 import { balanceOf, entryFor, type LedgerEntry, type PaymentEventFact, postingsOf } from '@ledger-worker/domain/ledger';
 import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-validator';
+import { clock, RecordingMetrics } from './fakes';
+import { listenForMetrics } from '@ledger-worker/interface/http/metrics-listener';
+import { PrometheusMetrics } from '@ledger-worker/infrastructure/prometheus-metrics';
 import { InMemoryLedgerRepository } from '@ledger-worker/infrastructure/persistence/in-memory-ledger-repository';
 
 const schema = JSON.parse(readFileSync('contracts/events/payment-event.schema.json', 'utf8')) as object;
@@ -34,7 +39,10 @@ class FakeDeadLetters implements DeadLetterPublisher {
 function setup() {
   const ledger = new InMemoryLedgerRepository();
   const dlq = new FakeDeadLetters();
-  return { ledger, dlq, useCase: new ProcessPaymentEvent(ledger, new AjvEventValidator(schema), dlq) };
+  const metrics = new RecordingMetrics();
+  const validator = new AjvEventValidator(schema);
+  const useCase = new ProcessPaymentEvent({ ledger, validator, deadLetters: dlq, metrics, clock });
+  return { ledger, dlq, metrics, useCase };
 }
 
 test.describe('ledger-worker ProcessPaymentEvent (unit)', () => {
@@ -216,6 +224,7 @@ test.describe('entryFor (unit): which events move money', () => {
     type,
     resourceId: 'payin_1',
     occurredAt: new Date(event.occurredAt),
+    receivedAt: new Date(event.receivedAt),
     ...(status ? { payin: { payinId: 'pay_0123456789ab', status, amount: { value: 1, currency: 'GBP' } } } : {}),
   });
 
@@ -272,4 +281,82 @@ test.describe('Double entry (unit)', () => {
       expect(balanceOf(sums)).toEqual({ ...sums, type, balance });
     });
   }
+});
+
+test.describe('Metrics of the worker (unit)', () => {
+  const payin = { payinId: 'pay_0123456789ab', status: 'SUCCEEDED', amount: { value: 2500, currency: 'EUR' } };
+  const paid = { ...event, payin };
+  const other = (n: number) => ({ ...paid, eventId: `evt_${String(n).padStart(24, '0')}` });
+  const refund = { refundId: 'ref_0123456789ab', status: 'SUCCEEDED', amount: payin.amount };
+  const refunded = (n: number) => ({ ...other(n), type: 'PAYIN_REFUND_SUCCEEDED', refund });
+
+  test('each event once, by its outcome; the delay only for what is really recorded', async () => {
+    const { metrics, useCase } = setup();
+    for (const value of [paid, paid, other(1), refunded(2), refunded(3), { ...other(4), payin: undefined }]) {
+      await useCase.execute(message(value));
+    }
+    const outcome = (name: string) => ['ledger_entries_total', { outcome: name }];
+    const delay = ['ledger_delay_seconds', {}, 2.5];
+    expect(metrics.recorded).toEqual([
+      outcome('recorded'),
+      delay,
+      outcome('duplicate'),
+      outcome('already_credited'),
+      outcome('recorded'),
+      delay,
+      outcome('already_debited'),
+      outcome('no_entry'),
+    ]);
+  });
+
+  test('received "later" than now, by another clock: 0, never negative', async () => {
+    const { metrics, useCase } = setup();
+    await useCase.execute(message({ ...paid, receivedAt: '2025-12-17T14:00:04.000Z' }));
+    expect(metrics.recorded.at(-1)).toEqual(['ledger_delay_seconds', {}, 0]);
+  });
+
+  test('a date of reception that cannot be read: no delay, and the money is recorded', async () => {
+    const { ledger, metrics, useCase } = setup();
+    expect(await useCase.execute(message({ ...paid, receivedAt: '2016-12-31T23:59:60Z' }))).toEqual({
+      action: 'recorded',
+    });
+    expect(ledger.entries).toHaveLength(1);
+    expect(metrics.recorded).toEqual([['ledger_entries_total', { outcome: 'recorded' }]]);
+  });
+
+  test('a rejected message, by its reason', async () => {
+    const { ledger, metrics, useCase } = setup();
+    await useCase.execute(message('{'));
+    await useCase.execute(message({ ...paid, amount: 1 }));
+    await useCase.execute(message(paid, 'payin_2'));
+    ledger.record = () => Promise.reject(new EventRefused('SQLSTATE 23514'));
+    await useCase.execute(message(paid));
+    expect(metrics.recorded).toEqual(
+      ['invalid_json', 'schema_violation', 'key_mismatch', 'storage_refused'].map(reason => [
+        'dlq_messages_total',
+        { reason },
+      ]),
+    );
+  });
+
+  test('exposed from the start, at 0', async () => {
+    const text = await new PrometheusMetrics().render();
+    expect(text).toContain('dlq_messages_total{reason="storage_refused"} 0');
+    expect(text).toContain('ledger_entries_total{outcome="recorded"} 0');
+    expect(text).toContain('ledger_delay_seconds_bucket{le="60"} 0');
+  });
+  test('GET /metrics on a port of its own, nothing else there; a port already taken is an error', async () => {
+    const metrics = new PrometheusMetrics();
+    const taken = createServer().listen(0, '127.0.0.1');
+    await new Promise(resolve => taken.once('listening', resolve));
+    const { port } = taken.address() as AddressInfo;
+    await expect(listenForMetrics(metrics, { port, host: '127.0.0.1' })).rejects.toThrow('EADDRINUSE');
+    await new Promise(resolve => taken.close(resolve));
+    const stop = await listenForMetrics(metrics, { port, host: '127.0.0.1' });
+    const res = await fetch(`http://127.0.0.1:${port}/metrics`);
+    expect([res.status, res.headers.get('content-type')]).toEqual([200, metrics.contentType]);
+    expect(await res.text()).toBe(await metrics.render());
+    expect((await fetch(`http://127.0.0.1:${port}/totals`)).status).toBe(404);
+    stop();
+  });
 });

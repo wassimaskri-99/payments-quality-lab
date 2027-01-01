@@ -62,6 +62,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
 | `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
 | `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
+| `METRICS_PORT` | both | none | Port of `GET /metrics` for Prometheus, on the same host address, different from the public port. Not set: no metrics. **Never publish it** ([ADR 0018](adr/0018-metrics-and-slo.md)) |
 | `LEDGER_URL` | payments-api | none | Address of ledger-view, for `GET /admin/dashboard` (one try of 2 s). Not set or down: the dashboard answers without the comparison, with the alert `LEDGER_UNAVAILABLE` |
 | `PERSISTENCE` | both | `memory` | `memory` (lost at each restart; Kafka down → webhook `503`) or `postgres` (durable outbox; Kafka down → webhook `200`) |
 | `DB_HOST` / `DB_PORT` | both | `127.0.0.1` / `5432` | PostgreSQL server |

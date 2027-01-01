@@ -8,6 +8,7 @@ import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-valid
 import { KafkaDeadLetterPublisher } from '@ledger-worker/infrastructure/kafka/kafka-dead-letter-publisher';
 import { KafkaDeadLetterQueue } from '@ledger-worker/infrastructure/kafka/kafka-dead-letter-queue';
 import { KafkaRuntime } from '@ledger-worker/infrastructure/kafka/kafka-runtime';
+import { clock, RecordingMetrics } from './fakes';
 import { InMemoryLedgerRepository } from '@ledger-worker/infrastructure/persistence/in-memory-ledger-repository';
 import { runDlqReplay } from '@ledger-worker/interface/cli/dlq-replay.command';
 import { newResourceId } from '@support/events';
@@ -56,7 +57,7 @@ function setup() {
   const startWorker = async (ledger: LedgerRepository) => {
     const runtime = new KafkaRuntime(settings, () => undefined, kafka.clients);
     const deadLetters = new KafkaDeadLetterPublisher(runtime.producer, TOPIC);
-    const useCase = new ProcessPaymentEvent(ledger, validator, deadLetters);
+    const useCase = new ProcessPaymentEvent({ ledger, validator, deadLetters, metrics: new RecordingMetrics(), clock });
     await runtime.start(message => useCase.execute(message));
     await kafka.allRead();
     return useCase;

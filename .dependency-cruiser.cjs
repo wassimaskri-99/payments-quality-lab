@@ -91,6 +91,13 @@ module.exports = {
       to: { path: 'node_modules/kafkajs' },
     },
     {
+      name: 'metrics-library-only-in-infrastructure',
+      comment: 'use cases and controllers count through the port Metrics (docs/adr/0018-metrics-and-slo.md)',
+      severity: 'error',
+      from: { path: SVC, pathNot: layer('infrastructure') },
+      to: { path: 'node_modules/prom-client' },
+    },
+    {
       name: 'pg-only-in-the-postgres-adapter',
       comment: 'SQL and pg types stay in infrastructure/persistence/postgres',
       severity: 'error',
