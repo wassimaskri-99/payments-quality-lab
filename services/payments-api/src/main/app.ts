@@ -3,11 +3,13 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
 import { requestLine } from '../infrastructure/logging/request-line.js';
 import { failureReason } from '../infrastructure/messaging/failure-reason.js';
+import { systemClock } from '../infrastructure/system/system.js';
 import { registerAccess } from '../interface/http/access.js';
 import { answerHeaders, registerAnswerHeaders } from '../interface/http/answer-headers.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
+import { registerRateLimits } from '../interface/http/rate-limits.js';
 import { accountsRoutes } from '../interface/http/routes/accounts.routes.js';
 import { adminRoutes } from '../interface/http/routes/admin.routes.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
@@ -81,6 +83,7 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   registerErrorPresenter(app);
   registerUnknownRoute(app);
   registerAccess(app, c.readSession);
+  registerRateLimits(app, { perMinute: cfg.http.limitsPerMinute, clock: systemClock });
   registerRoutes(app, c, cfg);
 
   // the database can be down or not migrated yet: the API starts, and what needs the admins tries again (storage 503)

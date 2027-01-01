@@ -4,11 +4,13 @@ import { loadConfig } from '@payments-api/main/config';
 const PROXY = '10.0.0.0/8';
 
 test.describe('main/config, HTTP (unit)', () => {
-  test('defaults: no proxy trusted, no HTTPS', () => {
-    const expected = { trustedProxies: [], behindHttps: false };
-    expect(loadConfig({}).http).toMatchObject(expected);
+  test('defaults: no proxy trusted, no HTTPS, limits active', () => {
+    const limitsPerMinute = { creations: 30, passwords: 20, webhook: 600 };
+    const expected = { trustedProxies: [], behindHttps: false, limitsPerMinute };
+    expect(loadConfig({}).http).toEqual(expected);
     // docker compose passes them empty
-    expect(loadConfig({ TRUSTED_PROXIES: '', BEHIND_HTTPS: '' }).http).toMatchObject(expected);
+    const empty = { TRUSTED_PROXIES: '', BEHIND_HTTPS: '', RATE_LIMIT_CREATIONS_PER_MINUTE: '' };
+    expect(loadConfig(empty).http).toEqual(expected);
   });
 
   test('TRUSTED_PROXIES: addresses and networks, trimmed', () => {
@@ -40,4 +42,17 @@ test.describe('main/config, HTTP (unit)', () => {
     expect(() => loadConfig({ BEHIND_HTTPS: '1' })).toThrow(/BEHIND_HTTPS=1 needs TRUSTED_PROXIES/);
     expect(() => loadConfig({ BEHIND_HTTPS: 'yes' })).toThrow(/BEHIND_HTTPS/);
   });
+
+  for (const [variable, limit] of [
+    ['RATE_LIMIT_CREATIONS_PER_MINUTE', 'creations'],
+    ['RATE_LIMIT_PASSWORDS_PER_MINUTE', 'passwords'],
+    ['RATE_LIMIT_WEBHOOK_PER_MINUTE', 'webhook'],
+  ] as const) {
+    test(`${variable}: 1 to 1000000, never 0`, () => {
+      for (const value of ['1', '1000000'])
+        expect(loadConfig({ [variable]: value }).http.limitsPerMinute[limit]).toBe(Number(value));
+      for (const value of ['0', '1000001', '-1', '1.5', 'off'])
+        expect(() => loadConfig({ [variable]: value })).toThrow(new RegExp(variable));
+    });
+  }
 });
