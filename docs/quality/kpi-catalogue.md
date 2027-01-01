@@ -35,7 +35,7 @@ par alerte dans [docs/runbooks/](../runbooks/README.md).
 | `outbox_published_total` | counter | aucun | événements publiés | Suivi ; alerte si 0 sur 5 min alors que `outbox_pending` > 0. Compte aussi les rares doubles envois après un crash | payments-api |
 | `reconciliation_gap` | gauge | `currency` ∈ EUR, USD, GBP | centimes | = 0 (pay-ins SUCCEEDED − remboursements SUCCEEDED côté API − solde du ledger), lu chaque minute ; un événement en route le rend ≠ 0 un instant : les alertes sont `LEDGER_GAP`, qui en tient compte, et `LedgerGapLasting` s'il ne revient jamais à 0 (SLO 4) | payments-api |
 | `dashboard_alerts` | gauge | `alert` ∈ FAILURE_RATE_HIGH, PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT, NOTIFICATIONS_MISSING, LEDGER_GAP, LEDGER_UNAVAILABLE | 1 = levée, 0 = non | 0. Les alertes du tableau de bord admin sur 24 h, sans attendre qu'un admin l'ouvre | payments-api |
-| `dashboard_read_timestamp_seconds` | gauge | aucun | date Unix de la dernière lecture | Moins de 5 min : sinon les deux métriques précédentes sont périmées | payments-api |
+| `dashboard_read_timestamp_seconds` | gauge | aucun | date Unix de la dernière lecture | Moins de 5 min, pour chaque instance : sinon les deux métriques précédentes sont périmées | payments-api |
 
 ## Ajouts de PQL-55, et pourquoi
 

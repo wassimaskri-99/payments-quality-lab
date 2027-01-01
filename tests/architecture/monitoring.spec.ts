@@ -129,6 +129,10 @@ test.describe('infra/monitoring/alerts.yml', () => {
     expect(exprOf('LedgerGapLasting')).toMatch(/max_over_time\(reconciliation_gap\[30m\]\)\) < 0/);
   });
 
+  test('an instance that no longer reads is told, even when another one still does', () => {
+    expect(exprOf('DashboardNotRead')).not.toMatch(/\b(max|min|avg|sum)\b/);
+  });
+
   test('a recorded ratio is used by an alert', () => {
     const used = alerts.map(({ expr }) => expr).join('\n');
     expect(recorded.filter(name => !used.includes(name))).toEqual([]);

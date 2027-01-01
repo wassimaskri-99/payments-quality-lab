@@ -154,13 +154,14 @@ groups:
         annotations:
           summary: 'The ledger and the payments have not agreed once in 30 minutes, in {{ $labels.currency }} (SLO 4)'
           runbook: docs/runbooks/LedgerGapLasting.md
+      # each instance apart: one that still reads must not hide another one, whose old values stay in the other rules
       - alert: DashboardNotRead
         expr: |
-          time() - max(dashboard_read_timestamp_seconds) > 300
+          time() - dashboard_read_timestamp_seconds > 300
         for: 5m
         labels: { severity: ticket }
         annotations:
-          summary: The alerts of the dashboard and the gap with the ledger are out of date
+          summary: 'The alerts of the dashboard and the gap with the ledger are out of date on {{ $labels.instance }}'
           runbook: docs/runbooks/DashboardNotRead.md
       - alert: TargetDown
         expr: |

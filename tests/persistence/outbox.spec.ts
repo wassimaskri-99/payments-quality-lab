@@ -12,7 +12,7 @@ import { adminSettings, appSettings, poolSettings, sql } from '@support/database
 import { hookUrl, newResourceId } from '@support/events';
 import { aContext, anEvent, aPayin } from '@support/payment-events';
 import { expect, test } from '@support/persistence-test';
-import { LANE } from '@support/ports';
+import { freePort, LANE } from '@support/ports';
 import { ApiProcess } from '@support/service-process';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import { TcpProxy } from '@support/tcp-proxy';
@@ -265,6 +265,31 @@ test('Kafka refuses the event of a resource that is an email: the log finds the 
   await app.close();
   expect(JSON.parse(told()[0]!)).toMatchObject({ eventId: expect.stringMatching(/^evt_/), attempts: 1 });
   expect(lines.join('')).not.toContain(email);
+});
+
+test('no KAFKA_BROKERS: no relay, and the metrics still say how many events wait, and for how long', async ({
+  freshDatabase,
+}) => {
+  const db = new PostgresDatabase(poolSettings(freshDatabase), () => undefined);
+  await new PostgresUnitOfWork(db).run(({ outbox }) => outbox.add(anEvent(), aContext()));
+  await sql(adminSettings(freshDatabase), "UPDATE app.outbox SET created_at = now() - interval '2 minutes'");
+  await db.close();
+  const { user, password } = appSettings(freshDatabase);
+  const metricsPort = await freePort();
+  const app = buildApp(
+    loadConfig({
+      ...{ PERSISTENCE: 'postgres', DB_PORT: String(LANE.postgres), DB_NAME: freshDatabase, DB_USER: user },
+      ...{ DB_PASSWORD: password, LOG: 'off', METRICS_PORT: String(metricsPort) },
+    }),
+  );
+  await app.ready();
+  const waiting = async () => {
+    const text = await (await fetch(`http://127.0.0.1:${metricsPort}/metrics`)).text();
+    const valueOf = (name: string) => Number(new RegExp(`^${name} (\\S+)$`, 'm').exec(text)?.[1]);
+    return { pending: valueOf('outbox_pending'), old: valueOf('outbox_oldest_age_seconds') > 100 };
+  };
+  await expect.poll(waiting).toEqual({ pending: 1, old: true });
+  await app.close();
 });
 
 test('no KAFKA_BROKERS: the API works and says that the events wait; they are tried once a broker is given', async ({

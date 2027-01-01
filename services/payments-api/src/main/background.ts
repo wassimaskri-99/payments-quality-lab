@@ -75,18 +75,21 @@ function startPurges(c: Container, cfg: AppConfig, log: FastifyBaseLogger): read
   ];
 }
 
-/** The alerts of the dashboard and the gap with the ledger, for Prometheus; nothing without METRICS_PORT. */
-const startWatch = ({ prometheus, watchDashboard }: Container, log: FastifyBaseLogger): readonly RunningLoop[] =>
-  prometheus
-    ? [
-        startPassLoop({
-          intervalMs: WATCH_INTERVAL_MS,
-          pass: () => watchDashboard.execute(),
-          onError: error =>
-            log.warn({ reason: failureReason(error) }, 'dashboard not read for the metrics, next try soon'),
-        }),
-      ]
-    : [];
+/** What Prometheus is told without any request: the dashboard, and the outbox, also when no relay does it. Nothing without METRICS_PORT. */
+function startWatch(c: Container, log: FastifyBaseLogger): readonly RunningLoop[] {
+  if (!c.prometheus) return [];
+  const watch = (what: string, pass: () => Promise<void>) =>
+    startPassLoop({
+      intervalMs: WATCH_INTERVAL_MS,
+      pass,
+      onError: error => log.warn({ reason: failureReason(error) }, `${what} not read for the metrics, next try soon`),
+    });
+  const { watchDashboard, watchOutbox } = c;
+  return [
+    watch('dashboard', () => watchDashboard.execute()),
+    ...(watchOutbox ? [watch('outbox', () => watchOutbox.execute())] : []),
+  ];
+}
 
 /** Work that no request asks for: relay of the outbox, reconciliation of pay-ins and refunds, metrics of the dashboard, purges. */
 export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBaseLogger): BackgroundWork {

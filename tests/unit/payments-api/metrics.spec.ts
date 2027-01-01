@@ -12,6 +12,7 @@ import { registerRequestMetrics } from '@payments-api/interface/http/request-met
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
 import { aContext, anEvent, aPayin } from '@support/payment-events';
+import { freePort } from '@support/ports';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import { aRefund } from '@support/suites/refund-repository.suite';
 import { anAdmin } from '@support/suites/session-storage.suite';
@@ -229,14 +230,6 @@ test.describe('A caller that leaves before the answer (unit, real sockets)', () 
 });
 
 test.describe('GET /metrics (unit, real app and real HTTP)', () => {
-  /** A port that nobody uses now. */
-  async function freePort(): Promise<number> {
-    const server = createServer().listen(0, '127.0.0.1');
-    await new Promise(resolve => server.once('listening', resolve));
-    const { port } = server.address() as AddressInfo;
-    await new Promise(resolve => server.close(resolve));
-    return port;
-  }
   const appOn = (port: number | undefined) =>
     buildApp(loadConfig({ LOG: 'off', TEST_HOOKS: '1', ...(port ? { METRICS_PORT: String(port) } : {}) }));
 
