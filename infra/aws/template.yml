@@ -607,7 +607,7 @@ Resources:
                   - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
               - Effect: Allow
                 Action: cloudformation:DescribeStacks
-                Resource: !Ref AWS::StackId
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
               - Effect: Allow # these have no finer resource, and change nothing
                 Action:
                   - ec2:DescribeInstances

@@ -1,0 +1,112 @@
+# The services on the instance, started by deploy.sh. Beside docker-compose.yml, not on top of it: no build, no published port
+# but the one of the gateway, memory counted (docs/adr/0019-aws-demo.md), and PostgreSQL is RDS.
+# Every variable comes from deploy.sh: an empty one stops everything.
+name: pql
+
+x-service: &service
+  restart: unless-stopped # also after the start of the instance, every morning
+  security_opt: ['no-new-privileges:true']
+  cap_drop: [ALL]
+
+x-database: &database
+  PERSISTENCE: postgres
+  DB_HOST: ${DB_HOST:?}
+  # read by the driver itself: TLS, with the name of the server checked against the certificates of RDS
+  PGSSLMODE: verify-full
+  NODE_EXTRA_CA_CERTS: /certificates/rds-ca.pem
+
+services:
+  gateway:
+    <<: *service
+    image: ${REGISTRY:?}/mangopay-mock:${VERSION:?}
+    command: ['node', 'gateway.mjs']
+    ports: ['8080:8080'] # closed by the security group, except to CloudFront
+    mem_limit: 96m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=48
+
+  payments-api:
+    <<: *service
+    image: ${REGISTRY:?}/payments-api:${VERSION:?}
+    mem_limit: 320m # two hashes of passwords at once take 32 MB outside of the heap
+    environment:
+      <<: *database
+      DB_PASSWORD: ${PAYMENTS_APP_PASSWORD:?}
+      NODE_OPTIONS: --max-old-space-size=192
+      PROVIDER_MODE: mock
+      MANGOPAY_BASE_URL: http://mangopay-mock:4030
+      RETURN_URL_ORIGINS: ${PUBLIC_URL:?}
+      ADMIN_ACCOUNTS: ${ADMIN_ACCOUNTS:?}
+      REFUNDS_ENABLED: 1
+      SESSION_COOKIE_SECURE: 1
+      TEST_HOOKS: 0
+      TEST_SESSIONS: 0
+      KAFKA_BROKERS: redpanda:29092
+      LEDGER_URL: http://ledger-worker:3100
+      # the address of the caller is the last one of X-Forwarded-For, written by CloudFront: only the network of these
+      # containers is believed (PQL-53)
+      TRUSTED_PROXIES: 172.30.0.0/24
+      BEHIND_HTTPS: 1
+    volumes: ['./rds-ca.pem:/certificates/rds-ca.pem:ro']
+    stop_grace_period: 120s # as in docker-compose.yml
+
+  ledger-worker:
+    <<: *service
+    image: ${REGISTRY:?}/ledger-worker:${VERSION:?}
+    mem_limit: 160m
+    environment:
+      <<: *database
+      DB_PASSWORD: ${LEDGER_APP_PASSWORD:?}
+      NODE_OPTIONS: --max-old-space-size=96
+      KAFKA_BROKERS: redpanda:29092
+    volumes: ['./rds-ca.pem:/certificates/rds-ca.pem:ro']
+    stop_grace_period: 15s
+    depends_on: { redpanda: { condition: service_healthy } }
+
+  mangopay-mock:
+    <<: *service
+    image: ${REGISTRY:?}/mangopay-mock:${VERSION:?}
+    mem_limit: 128m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      MANGOPAY_MOCK_HOST: 0.0.0.0
+      MANGOPAY_MOCK_UPSTREAM: http://prism:4010
+      MANGOPAY_MOCK_PUBLIC_URL: ${PUBLIC_URL:?}
+      MANGOPAY_MOCK_STATE_FILE: /state/mangopay.json
+      # by the public address, as the real Mangopay would
+      HOOK_URL: ${PUBLIC_URL:?}/api/hooks/mangopay
+    volumes: ['mangopay-state:/state']
+
+  prism:
+    <<: *service
+    image: stoplight/prism:5.14.2
+    command: mock -h 0.0.0.0 -p 4010 -d /contracts/mangopay-subset.yaml
+    mem_limit: 224m
+    volumes: ['./contracts:/contracts:ro']
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    restart: unless-stopped
+    command:
+      - redpanda start
+      - --mode dev-container
+      - --smp 1
+      - --memory 512M
+      - --overprovisioned
+      - --kafka-addr internal://0.0.0.0:29092
+      - --advertise-kafka-addr internal://redpanda:29092
+    mem_limit: 704m
+    healthcheck:
+      test: ['CMD-SHELL', "rpk cluster health -X brokers=127.0.0.1:29092 | grep -Eq 'Healthy:.+true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    volumes: ['redpanda-data:/var/lib/redpanda/data']
+
+networks:
+  default:
+    ipam: { config: [{ subnet: 172.30.0.0/24 }] }
+
+volumes:
+  mangopay-state:
+  redpanda-data:
