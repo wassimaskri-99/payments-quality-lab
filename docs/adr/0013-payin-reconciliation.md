@@ -15,7 +15,7 @@ Status: accepted (2026-12-25), implemented on `feature/PQL-11-reconciliation`. R
    Mangopay creates the pay-in but answers too late: the client gets `504` and sends its key again.
 
 A paid pay-in is unknown to us only if its row was lost **after** the insert: restart with `PERSISTENCE=memory` (what
-`config/env/` uses today) or restore of an old backup. No periodic read of our own table can find those.
+`config/env/` used until 2027-01-01) or restore of an old backup. No periodic read of our own table can find those.
 
 **Decision.**
 
