@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { startPurge } from '@payments-api/infrastructure/idempotency/purge-schedule';
+import { startPurge } from '@payments-api/infrastructure/purge-schedule';
 
 test.describe('Purge schedule (unit)', () => {
   test('purges at once, then again and again, also after a failure, until it is stopped', async () => {

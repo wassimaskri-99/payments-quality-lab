@@ -1,0 +1,39 @@
+<h1>Payeurs</h1>
+<form class="filters" [formGroup]="form" (ngSubmit)="search()" novalidate role="search" aria-label="Chercher un payeur">
+  <app-text-field name="numero" label="Numéro de payeur" [control]="form.controls.numero" [problem]="problem()" />
+  <div class="actions"><button type="submit">Chercher</button></div>
+</form>
+@let result = payers.result(); @if (result?.kind === 'failed') {
+<app-failure-notice attempt="load" [failure]="result.failure" [busy]="payers.loading()" (retry)="payers.retry()" />
+} @else if (!result) {
+<p role="status">Chargement des payeurs…</p>
+} @else if (payers.items().length === 0) {
+<p class="lead" role="status">Aucun payeur trouvé.</p>
+} @else {
+<table role="table">
+  <caption class="visually-hidden">
+    Payeurs, du plus récent au plus ancien
+  </caption>
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Payeur</th>
+      <th scope="col" role="columnheader">Adresse e-mail</th>
+      <th scope="col" role="columnheader">Numéro</th>
+      <th scope="col" role="columnheader">Créé le</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    @for (payer of payers.items(); track payer.id) {
+    <tr role="row" data-item>
+      <td role="cell" data-label="Payeur">
+        <a [routerLink]="['/admin/payeurs', payer.id]">{{ payer.firstName }} {{ payer.lastName }}</a>
+      </td>
+      <td role="cell" data-label="Adresse e-mail">{{ payer.email }}</td>
+      <td role="cell" data-label="Numéro"><code>{{ payer.id }}</code></td>
+      <td role="cell" data-label="Créé le">{{ payer.createdAt | date: 'dd/MM/yyyy' : '' : 'fr' }}</td>
+    </tr>
+    }
+  </tbody>
+</table>
+<app-more-button [of]="payers" />
+}

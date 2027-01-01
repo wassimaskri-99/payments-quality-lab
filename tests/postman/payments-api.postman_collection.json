@@ -2,10 +2,372 @@
   "info": {
     "_postman_id": "aad73ab9-37ca-49ee-a606-30642ea45888",
     "name": "Payments Quality Lab - payments-api",
-    "description": "Functional + negative tests of payments-api (mock mode). Run in order: requests share variables (idemKey, userId, payinId). CLI: npm run test:postman",
+    "description": "Functional + negative tests of payments-api (mock mode). Run in order: requests share variables (idemKey, payerId, payinId, sessionCookie). The folder Session opens the session that the next ones use, with a new account on every run. CLI: npm run test:postman",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
+    {
+      "name": "Session",
+      "item": [
+        {
+          "name": "S1 Without a session = 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('401 UNAUTHENTICATED', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('UNAUTHENTICATED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            }
+          }
+        },
+        {
+          "name": "S2 Sign up",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// another account on every run; the password is random and only lives in this run",
+                  "pm.collectionVariables.set('email', `postman.${pm.variables.replaceIn('{{$guid}}')}@example.com`);",
+                  "pm.collectionVariables.set('password', pm.variables.replaceIn('{{$guid}}'));",
+                  "pm.collectionVariables.set('accountKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('gives the payer, never the password', () => {",
+                  "  pm.expect(pm.response.json().id).to.match(/^usr_[a-z0-9]{12}$/);",
+                  "  pm.expect(pm.response.json()).to.not.have.property('password');",
+                  "});",
+                  "pm.test('opens no session', () => pm.expect(pm.response.headers.has('Set-Cookie')).to.eql(false));",
+                  "pm.collectionVariables.set('payerId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{accountKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Lovelace\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "S3 Same key + same form = replay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201, replayed, same payer', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('payerId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{accountKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Lovelace\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "S4 E-mail already used = 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('409 EMAIL_ALREADY_USED', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('EMAIL_ALREADY_USED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Lovelace\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "S5 Wrong password = 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('401 INVALID_CREDENTIALS', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('INVALID_CREDENTIALS');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{$guid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "S6 Sign in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('a user, who is the payer of S2', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.role).to.eql('user');",
+                  "  pm.expect(b.payerId).to.eql(pm.collectionVariables.get('payerId'));",
+                  "});",
+                  "// kept by hand: the cookie is Secure, Postman would not send it back over http",
+                  "const cookie = (pm.response.headers.get('Set-Cookie') || '').split(';')[0];",
+                  "pm.test('gives a session', () => pm.expect(cookie.length).to.eql('session='.length + 43));",
+                  "pm.collectionVariables.set('sessionCookie', cookie);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "S7 Who am I",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, the payer of S2', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().payerId).to.eql(pm.collectionVariables.get('payerId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            }
+          }
+        },
+        {
+          "name": "S8 A user is not an admin = 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('403 FORBIDDEN', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins"
+              ]
+            }
+          }
+        }
+      ]
+    },
     {
       "name": "Users",
       "item": [
@@ -569,7 +931,7 @@
                   "pm.test('200 + same payer', () => {",
                   "  pm.response.to.have.status(200);",
                   "  pm.response.to.have.jsonSchema(userSchema);",
-                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('userId'));",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('payerId'));",
                   "});"
                 ]
               }
@@ -579,13 +941,13 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/users/{{userId}}",
+              "raw": "{{baseUrl}}/users/{{payerId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "users",
-                "{{userId}}"
+                "{{payerId}}"
               ]
             }
           }
@@ -627,6 +989,1201 @@
       ]
     },
     {
+      "name": "Card pay-ins",
+      "item": [
+        {
+          "name": "P1 Start a payment",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('payinKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('CREATED, with a page to go to and the amount asked', () => {",
+                  "  pm.expect(b.id).to.match(/^pay_[a-z0-9]{12}$/);",
+                  "  pm.expect(b.status).to.eql('CREATED');",
+                  "  pm.expect(b.redirectUrl).to.match(/^https?:/);",
+                  "  pm.expect(b.amount).to.eql({ value: 2500, currency: 'EUR' });",
+                  "});",
+                  "pm.collectionVariables.set('paymentId', b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{payerId}}\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P2 Same key = same payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('replayed', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('paymentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{payerId}}\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P3 Same key + other amount = 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 IDEMPOTENCY_KEY_REUSED', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REUSED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{payerId}}\",\n  \"amount\": {\n    \"value\": 9900,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P4 Read the payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, still CREATED', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('CREATED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "P5 Unknown payer = 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 PAYER_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('PAYER_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"usr_000000000000\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P6 Amount of 0 = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{payerId}}\",\n  \"amount\": {\n    \"value\": 0,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "P7 Unknown payment = 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});",
+                  "pm.collectionVariables.set('notFoundMessage', pm.response.json().message);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins/pay_000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins",
+                "pay_000000000000"
+              ]
+            }
+          }
+        },
+        {
+          "name": "P8 My payments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, only the payment of P1', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().items.map(p => p.id)).to.eql([pm.collectionVariables.get('paymentId')]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "P9 Unknown filter = 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins?payerId=usr_000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ],
+              "query": [
+                {
+                  "key": "payerId",
+                  "value": "usr_000000000000"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refunds and dashboard",
+      "description": "R1 and R2 always run. The others need an admin, so the variable `persistence` and an API with TEST_HOOKS=1 TEST_SESSIONS=1. No refund that succeeds: Prism has no payment that is really paid. See npm run test:karate:refunds.",
+      "item": [
+        {
+          "name": "R1 A user does not see the dashboard = 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('403 FORBIDDEN', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard"
+              ]
+            }
+          }
+        },
+        {
+          "name": "R2 A user cannot refund their own payment = 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('403 FORBIDDEN', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R3 An admin (test hook)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201: the API runs with TEST_HOOKS=1 and TEST_SESSIONS=1', () => pm.response.to.have.status(201));",
+                  "// not in sessionCookie: the next folders go on as the user",
+                  "pm.collectionVariables.set('adminCookie', (pm.response.headers.get('Set-Cookie') || '').split(';')[0]);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/__test/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "__test",
+                "sessions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R4 Dashboard of the last 24 hours",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('24 hours when no period is asked', () => pm.expect(Date.parse(b.to) - Date.parse(b.from)).to.eql(24 * 3600 * 1000));",
+                  "pm.test('the payment of P1 is counted', () => {",
+                  "  const { created } = b.totals.find(({ currency }) => currency === 'EUR');",
+                  "  pm.expect(created.count).to.be.at.least(1);",
+                  "  pm.expect(created.value).to.be.at.least(2500);",
+                  "});",
+                  "pm.test('a ledger that is not there is told, not hidden', () => {",
+                  "  pm.expect(b.alerts.includes('LEDGER_UNAVAILABLE')).to.eql(b.ledger === undefined);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard"
+              ]
+            }
+          }
+        },
+        {
+          "name": "R5 A period that ends before it begins = 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard?from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-02T00:00:00Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-01T00:00:00Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "R6 Refund without Idempotency-Key = 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 IDEMPOTENCY_KEY_REQUIRED', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R7 Refund of 0 = 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('400 VALIDATION_ERROR', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 0,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R8 Refund of an unknown payment = 404",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/pay_000000000000/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "pay_000000000000",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R9 Refund of a payment that is not paid = 409",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('409 PAYIN_NOT_REFUNDABLE', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('PAYIN_NOT_REFUNDABLE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": {\n    \"value\": 1,\n    \"currency\": \"EUR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "R10 Nothing was recorded",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: pm.collectionVariables.get('adminCookie') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('the payment, without any refund', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.payin.id).to.eql(pm.collectionVariables.get('paymentId'));",
+                  "  pm.expect(b.refunds).to.eql([]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/payins/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "payins",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Somebody else, then sign out",
+      "item": [
+        {
+          "name": "O1 Another person signs up",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// another account on every run; the password is random and only lives in this run",
+                  "pm.collectionVariables.set('email', `postman.${pm.variables.replaceIn('{{$guid}}')}@example.com`);",
+                  "pm.collectionVariables.set('password', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Lovelace\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "O2 and signs in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "// kept by hand: the cookie is Secure, Postman would not send it back over http",
+                  "const cookie = (pm.response.headers.get('Set-Cookie') || '').split(';')[0];",
+                  "pm.test('gives a session', () => pm.expect(cookie.length).to.eql('session='.length + 43));",
+                  "pm.collectionVariables.set('sessionCookie', cookie);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "O3 The payment of the first one = 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered like a payment nobody has (P7)', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json()).to.eql({ code: 'NOT_FOUND', message: pm.collectionVariables.get('notFoundMessage') });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payins/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "O4 Pay for the first one = 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('422 PAYER_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('PAYER_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{payinKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payins"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerId\": \"{{payerId}}\",\n  \"amount\": {\n    \"value\": 2500,\n    \"currency\": \"EUR\"\n  },\n  \"returnUrl\": \"http://localhost:5173/paiements/retour\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "O5 Sign out",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204, cookie removed', () => {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.headers.get('Set-Cookie')).to.include('Max-Age=0');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            }
+          }
+        },
+        {
+          "name": "O6 The token opens nothing any more",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const errorSchema = { type: 'object', additionalProperties: false, required: ['code', 'message'],",
+                  "  properties: { code: { type: 'string' }, message: { type: 'string' } } };",
+                  "pm.test('401 UNAUTHENTICATED', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.response.to.have.jsonSchema(errorSchema);",
+                  "  pm.expect(pm.response.json().code).to.eql('UNAUTHENTICATED');",
+                  "});",
+                  "pm.collectionVariables.set('sessionCookie', '');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "session"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Mangopay webhook",
       "item": [
         {
@@ -646,7 +2203,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('200 published', () => {",
+                  "pm.test('200 published: accepted for publication', () => {",
                   "  pm.response.to.have.status(200);",
                   "  pm.expect(pm.response.json().status).to.eql('published');",
                   "});",
@@ -775,6 +2332,257 @@
           }
         }
       ]
+    },
+    {
+      "name": "Kafka down",
+      "description": "Runs only when the variable `persistence` (memory or postgres) says how the API stores its data: newman --env-var persistence=memory. The API needs TEST_HOOKS=1.",
+      "item": [
+        {
+          "name": "13 Event bus goes down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204: the API runs with TEST_HOOKS=1', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": true}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/__test/event-bus",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "__test",
+                "event-bus"
+              ]
+            }
+          }
+        },
+        {
+          "name": "14 Webhook while the bus is down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();",
+                  "pm.collectionVariables.set('payinId', 'payin_pm_down_' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const durable = pm.variables.get('persistence') === 'postgres';",
+                  "pm.test(durable ? '200 published: the outbox keeps the event' : '503 EVENT_BUS_UNAVAILABLE: Mangopay will retry', () => {",
+                  "  pm.response.to.have.status(durable ? 200 : 503);",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(durable ? b.status : b.code).to.eql(durable ? 'published' : 'EVENT_BUS_UNAVAILABLE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId={{payinId}}&Date=1765980000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "{{payinId}}"
+                },
+                {
+                  "key": "Date",
+                  "value": "1765980000"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "15 Ready while the bus is down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const durable = pm.variables.get('persistence') === 'postgres';",
+                  "pm.test(durable ? '200: the outbox absorbs the outage' : '503 NOT_READY', () => {",
+                  "  pm.response.to.have.status(durable ? 200 : 503);",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(durable ? b.status : b.code).to.eql(durable ? 'ready' : 'NOT_READY');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ready"
+              ]
+            }
+          }
+        },
+        {
+          "name": "16 Event bus is back",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204: the API runs with TEST_HOOKS=1', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": false}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/__test/event-bus",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "__test",
+                "event-bus"
+              ]
+            }
+          }
+        },
+        {
+          "name": "17 Mangopay retries the notification",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('persistence')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const durable = pm.variables.get('persistence') === 'postgres';",
+                  "pm.test(durable ? '200 duplicate: already accepted' : '200 published: nothing was lost', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(durable ? 'duplicate' : 'published');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hooks/mangopay?EventType=PAYIN_NORMAL_SUCCEEDED&RessourceId={{payinId}}&Date=1765980000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hooks",
+                "mangopay"
+              ],
+              "query": [
+                {
+                  "key": "EventType",
+                  "value": "PAYIN_NORMAL_SUCCEEDED"
+                },
+                {
+                  "key": "RessourceId",
+                  "value": "{{payinId}}"
+                },
+                {
+                  "key": "Date",
+                  "value": "1765980000"
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   ],
   "variable": [
@@ -793,6 +2601,55 @@
     {
       "key": "requestId",
       "value": ""
+    },
+    {
+      "key": "payinKey",
+      "value": ""
+    },
+    {
+      "key": "paymentId",
+      "value": ""
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "accountKey",
+      "value": ""
+    },
+    {
+      "key": "payerId",
+      "value": ""
+    },
+    {
+      "key": "sessionCookie",
+      "value": ""
+    },
+    {
+      "key": "notFoundMessage",
+      "value": ""
+    },
+    {
+      "key": "adminCookie",
+      "value": ""
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// every request is sent by the person of the last sign-in, once there is one",
+          "const cookie = pm.collectionVariables.get('sessionCookie');",
+          "if (cookie) pm.request.headers.upsert({ key: 'Cookie', value: cookie });"
+        ]
+      }
     }
   ]
 }

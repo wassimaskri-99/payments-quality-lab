@@ -20,6 +20,8 @@ Kysely: typed queries, but one more layer for ten queries. Flyway or Liquibase: 
 Migrations at start-up: the API would need DDL rights, and two instances would race.
 
 **Would change our mind.** More than 30 queries, or queries built dynamically (filters, sorting): evaluate Kysely again.
+**Reached (2026-12-25)**: 56 statements in payments-api, and one list with 11 optional filters, still one fixed statement
+(`postgres-payin-repository.ts`). To be decided by the owner; until then, the decision above stands.
 Migrations run from a deployment without the repository: build a migration image.
 
 **Consequences.** A wrong column name is found by the tests against PostgreSQL, not by the compiler.

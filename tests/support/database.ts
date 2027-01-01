@@ -36,6 +36,7 @@ export const poolSettings = (database: string, changes: Partial<PostgresSettings
   poolMax: 10,
   connectTimeoutMs: 5000,
   queryTimeoutMs: 5000,
+  idleTransactionTimeoutMs: 10_000,
   ...changes,
 });
 
@@ -63,15 +64,27 @@ export async function refusal(target: Connection, statement: string, values: unk
   return error && { code: error.code, constraint: error.constraint };
 }
 
-/** The real migration tool with the real role, on any database. */
-export async function migrate(database: string, direction: 'up' | 'down', count?: number): Promise<void> {
-  const { host, port, user, password } = migratorSettings(database);
+const MIGRATIONS = {
+  payments: { directory: 'services/payments-api/migrations', role: migratorSettings },
+  ledger: { directory: 'services/ledger-worker/migrations', role: ledgerMigratorSettings },
+} as const;
+export type Service = keyof typeof MIGRATIONS;
+
+/** The real migration tool with the real role, on any database of this service. */
+export async function migrate(
+  service: Service,
+  database: string,
+  direction: 'up' | 'down',
+  count?: number,
+): Promise<void> {
+  const { directory, role } = MIGRATIONS[service];
+  const { host, port, user, password } = role(database);
   await promisify(execFile)(
     'node_modules/.bin/node-pg-migrate',
     [
       direction,
       ...(count === undefined ? [] : [String(count)]),
-      ...['--migrations-dir', 'services/payments-api/migrations', '--schema', 'app', '--no-verbose'],
+      ...['--migrations-dir', directory, '--schema', 'app', '--no-verbose'],
     ],
     {
       env: {

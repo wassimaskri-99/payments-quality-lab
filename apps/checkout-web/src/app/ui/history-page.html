@@ -1,0 +1,29 @@
+<h1>Mes paiements</h1>
+@let result = payments.result(); @if (result?.kind === 'failed') {
+<app-failure-notice attempt="load" [failure]="result.failure" [busy]="payments.loading()" (retry)="payments.retry()" />
+} @else if (!result) {
+<p role="status">Chargement de vos paiements…</p>
+} @else if (payments.items().length === 0) {
+<p class="lead">Vous n'avez pas encore fait de paiement.</p>
+<a routerLink="/espace/payer">Faire un paiement</a>
+} @else {
+<ul class="payments">
+  @for (payment of payments.items(); track payment.id) {
+  <li data-item>
+    <div class="line">
+      <a [routerLink]="['/espace/paiements', payment.id]">
+        {{ payment.amountInCents | money: payment.currency }}<span class="visually-hidden">, voir le paiement</span>
+      </a>
+      <span class="status" [class]="payment.status">{{ status[payment.status] }}</span>
+    </div>
+    <div class="line quiet">
+      <time [attr.datetime]="payment.createdAt">{{ payment.createdAt | date: "d MMMM y 'à' HH:mm" : '' : 'fr' }}</time>
+      @if (payment.refundedInCents > 0) {
+      <span>Remboursé : {{ payment.refundedInCents | money: payment.currency }}</span>
+      }
+    </div>
+  </li>
+  }
+</ul>
+<app-more-button [of]="payments" />
+}
