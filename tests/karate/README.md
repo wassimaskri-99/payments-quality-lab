@@ -83,6 +83,7 @@ les tests ne garde que les en-têtes.
 | Fichier | Tags | Ce qui est prouvé |
 |---|---|---|
 | `payments/health.feature` | smoke | `/health` < 500 ms, `/ready`, schémas `Health` / `Ready`, méthodes refusées |
+| `payments/headers.feature` | smoke, regression | en-têtes de sécurité sur 200, 400, 401 et 404 |
 | `payments/correlation.feature` | smoke, regression | `X-Request-Id` généré, renvoyé tel quel, remplacé s'il est invalide, présent sur 400 / 401 / 404 / 422 |
 | `payments/accounts.feature` | smoke, regression | inscription sans mot de passe rendu ni session ouverte, replay, autre mot de passe → 422, e-mail déjà pris → 409, 5 inscriptions simultanées → 1 compte, relecture identique (bornes, accents, 12 / 128 caractères), 5 corps invalides, clé absente |
 | `payments/session.feature` | smoke, regression | connexion, lecture, déconnexion, attributs du cookie, deux sessions indépendantes, mauvais mot de passe = e-mail inconnu, 11e essai → 429, 4 corps invalides, page d'un autre site → 403 |

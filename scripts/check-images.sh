@@ -12,6 +12,7 @@
 #   API_URL / WORKER_URL  where the published ports answer (default http://127.0.0.1:3000 / :3100)
 set -euo pipefail
 . scripts/person.sh
+. scripts/high-limits.sh
 
 project=${PQL_IMAGES_PROJECT:-pql-images}
 api_url=${API_URL:-http://127.0.0.1:3000}

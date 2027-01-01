@@ -43,9 +43,8 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   - None fits: an event without a refund and, for a success, a warning, as before. Not confirmed, unknown to Mangopay (`404`) or
     Mangopay down: `502` or `504`, nothing stored, so it is notified again.
   - **Abuse.** Anybody can call the webhook, and each call with an unknown id now costs one read at Mangopay: one attempt, no
-    transaction open, nothing stored unless Mangopay confirms. No limit of our own: `POST /users` already costs a creation to a
-    caller without a session, and a notification about a running pay-in up to three reads. A limit per IP belongs to the proxy ([ADR
-    0014](0014-accounts-sessions-authorisation.md)).
+    transaction open, nothing stored unless Mangopay confirms. A notification about a running pay-in costs up to
+    three reads. The calls of each address are limited ([ADR 0016](0016-rate-limits-and-headers.md)).
 - **Reconciliation**, in the pass of [ADR 0013](0013-payin-reconciliation.md), for refunds `CREATED` for 5 minutes (a request lasts
   77 s at most): with Mangopay's id, read it, for 7 days; without it, send step 2 again with the same key, **only during the first 23 hours**.
   Mangopay forgets a key after 24 hours: later, the same request would be a second refund. Then nobody asks again, the amount stays

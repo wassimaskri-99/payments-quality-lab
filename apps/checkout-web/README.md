@@ -44,6 +44,12 @@ interroge l'API plusieurs fois, et elle s'arrête d'elle-même.
 Mêmes coordonnées = même clé : un double clic, une réponse perdue ou une panne ne créent jamais un second compte.
 Coordonnées corrigées = nouvelle clé. La clé vit en mémoire : recharger la page du formulaire en repart avec une autre.
 
+## Sécurité de la page
+
+Une `Content-Security-Policy` dans `index.html` n'accepte que nos fichiers et notre origine : ni script ni style écrits dans la page.
+Le serveur de production devra aussi envoyer `frame-ancestors`, `X-Content-Type-Options` et `Strict-Transport-Security`, qu'une
+balise `<meta>` ne peut pas dire ([ADR 0016](../../docs/adr/0016-rate-limits-and-headers.md)).
+
 ## Ne jamais faire payer deux fois
 
 Chaque tentative (payeur, montant, clé, id du paiement) reste dans `sessionStorage` jusqu'à ce que son résultat soit affiché,
@@ -51,7 +57,7 @@ sans nom ni e-mail. Une par payeur et par montant, les 10 dernières.
 
 | La personne | Ce qui se passe |
 |---|---|
-| double-clique, ou réessaie après une réponse perdue, même page rechargée | même clé, un seul paiement |
+| double-clique, ou réessaie après une réponse perdue ou un `429`, même page rechargée | même clé, un seul paiement |
 | revient en arrière depuis Mangopay et valide le même montant | retour au même paiement |
 | a payé sans voir le résultat, revient en arrière et valide le même montant, même après en avoir commencé un autre | le paiement déjà fait s'affiche |
 | quitte le formulaire avant la réponse | la réponse tardive ne l'emmène nulle part ; le même montant retrouve ce paiement |

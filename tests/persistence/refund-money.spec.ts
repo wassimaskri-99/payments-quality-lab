@@ -14,6 +14,7 @@ import { loadConfig } from '@payments-api/main/config';
 import { adminSettings, appSettings, ledgerAppSettings, sql } from '@support/database';
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';
+import { HIGH_LIMITS } from '@support/limits';
 import { LANE } from '@support/ports';
 import { ApiProcess } from '@support/service-process';
 import { adminAccounts, ADMIN_EMAIL } from '../front/admin-account';
@@ -163,7 +164,7 @@ test(`${PAYINS} pay-ins and ${REFUNDS} refunds with every accident: Mangopay, th
     LOG: 'off',
   };
   const killed = new ApiProcess({ ...env, PROVIDER_MAX_ATTEMPTS: '1' });
-  const steady = buildApp(loadConfig({ ...env, PROVIDER_MAX_ATTEMPTS: '2' }));
+  const steady = buildApp(loadConfig({ ...HIGH_LIMITS, ...env, PROVIDER_MAX_ATTEMPTS: '2' }));
   const urls = [killed.url, await steady.listen({ port: hookPort, host: '127.0.0.1' })] as const;
   await killed.start();
 

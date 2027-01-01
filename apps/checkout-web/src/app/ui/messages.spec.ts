@@ -15,6 +15,14 @@ describe('failureNotice', () => {
     expect(noticeOf('signIn', 'tooManyAttempts', seconds).text).toContain(`Attendez ${told} avant`);
   });
 
+  it('too many payments or refunds asked: how long to wait, like for a sign-in', () => {
+    for (const attempt of ['pay', 'refund', 'signUp'] as const)
+      expect(noticeOf(attempt, 'tooManyAttempts', 2)).toMatchObject({
+        title: 'Trop de tentatives',
+        text: 'Attendez 2 secondes avant de réessayer.',
+      });
+  });
+
   it('a wrong e-mail or a wrong password: the same sentence, which does not say which', () => {
     expect(noticeOf('signIn', 'wrongCredentials').text).toBe("L'adresse e-mail ou le mot de passe est incorrect.");
   });

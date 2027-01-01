@@ -2,6 +2,7 @@
 import { ReturnOrigin } from '../domain/payin/value-objects.js';
 import { type AccountsConfig, accountsConfig } from './accounts-config.js';
 import { type Env, int, url } from './env.js';
+import { type HttpConfig, httpConfig } from './http-config.js';
 import {
   type DatabaseConfig,
   databaseConfig,
@@ -17,6 +18,7 @@ export interface AppConfig {
   readonly port: number;
   readonly host: string;
   readonly logging: boolean;
+  readonly http: HttpConfig;
   /** Stop: time left to the running requests, then their connections are cut. */
   readonly shutdownRequestsTimeoutMs: number;
   readonly testHooks: boolean;
@@ -145,6 +147,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     port,
     host: env['HOST'] ?? '127.0.0.1',
     logging: env['LOG'] !== 'off',
+    http: httpConfig(env),
     shutdownRequestsTimeoutMs: int(env, 'SHUTDOWN_REQUESTS_TIMEOUT_MS', 80_000, 100, 600_000),
     testHooks: env['TEST_HOOKS'] === '1',
     testSessions: env['TEST_HOOKS'] === '1' && env['TEST_SESSIONS'] === '1',

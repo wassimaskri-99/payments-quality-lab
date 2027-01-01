@@ -10,6 +10,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 . scripts/person.sh
+. scripts/high-limits.sh
 IMAGE=postgres:18.7-alpine
 PAYERS=5
 offset=${PQL_PORT_OFFSET:-0}

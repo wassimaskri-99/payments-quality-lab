@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
+import { HIGH_LIMITS } from './tests/support/limits';
 import { LANE } from './tests/support/ports';
 
 // Ports of this lane (tests/support/ports.ts): 3300/3400 by default, all moved by PQL_PORT_OFFSET.
@@ -119,6 +120,7 @@ export default defineConfig({
             PROVIDER_BACKOFF_MS: '50',
             TEST_HOOKS: '1',
             TEST_SESSIONS: '1',
+            ...HIGH_LIMITS,
             ...storageEnv('PAYMENTS_APP_PASSWORD'),
             ...(kafka ? { KAFKA_BROKERS: kafka, ...kafkaNames, LEDGER_URL: `http://127.0.0.1:${LANE.worker}` } : {}),
           },

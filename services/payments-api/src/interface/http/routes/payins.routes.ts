@@ -32,7 +32,7 @@ export function payinsRoutes(app: FastifyInstance, useCases: PayinUseCases): voi
 
   app.post<{ Body: CreatePayinRequest }>(
     '/payins',
-    { config: { access: 'session' }, schema: { body: bodySchema('CreatePayinRequest') } },
+    { config: { access: 'session', limit: 'creations' }, schema: { body: bodySchema('CreatePayinRequest') } },
     async (req, reply) => {
       const { payin, replayed } = await useCases.createPayin.execute(
         { ...req.body, idempotencyKey: idempotencyKeyOf(req) },
