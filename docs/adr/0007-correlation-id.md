@@ -23,5 +23,5 @@ Id comme label de métrique : cardinalité infinie (voir `docs/quality/kpi-catal
 
 **Consequences.** Chaque nouveau port qui sort du process prend un `RequestContext`. Tests :
 `tests/integration/api/correlation.spec.ts`, `resilience/provider-correlation.spec.ts`, `events/webhook.spec.ts`,
-`e2e/kafka.e2e.spec.ts`, `unit/payments-api/correlation.spec.ts`. Le log du worker (lecture de l'en-tête) arrive avec
-le ledger pay-in (L5) et le câblage de la vague 2.
+`e2e/kafka.e2e.spec.ts`, `unit/payments-api/correlation.spec.ts`. Le worker lit l'en-tête et l'écrit
+sur chaque ligne d'un événement à regarder (`main/worker.ts`), jamais pour un événement enregistré normalement.

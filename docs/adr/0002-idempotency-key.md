@@ -1,6 +1,6 @@
 # ADR 0002 — Idempotency-Key required on payer creation
 
-Status: accepted (2026-12-17)
+Status: accepted (2026-12-17). The key sent to Mangopay: changed by [ADR 0012](0012-mangopay-idempotency.md)
 
 **Context.** A payment client retries (network errors, double click). Creating the same payer twice at Mangopay is a real defect.
 
