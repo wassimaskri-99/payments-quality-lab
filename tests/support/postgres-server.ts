@@ -5,9 +5,9 @@ import { LANE } from './ports';
 
 // Started by playwright.config.ts before the API (webServer): a real PostgreSQL 18 in a container, prepared by
 // the same init script as docker compose, then migrated. Databases left ready for the tests:
-//   payments           migrated, used by the API under test
-//   payments_empty     before any migration (template of the migration tests)
-//   payments_template  migrated and empty (template of the database of each test worker)
+//   payments, ledger                     migrated, used by the API and the worker under test
+//   payments_empty, ledger_empty         before any migration (templates of the migration tests)
+//   payments_template, ledger_template   migrated and empty (templates of the databases of the tests)
 // Ryuk (pinned) removes the container if this process is killed; globalTeardown stops it explicitly.
 process.env['RYUK_CONTAINER_IMAGE'] = 'testcontainers/ryuk:0.14.0';
 
@@ -28,9 +28,13 @@ async function start(): Promise<StartedTestContainer> {
     // the image starts a first server for the init scripts, then the real one
     .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
     .start();
-  await sql(adminSettings('postgres'), 'CREATE DATABASE payments_empty TEMPLATE payments OWNER payments_migrator');
-  await migrate('payments', 'up');
-  await sql(adminSettings('postgres'), 'CREATE DATABASE payments_template TEMPLATE payments OWNER payments_migrator');
+  for (const service of ['payments', 'ledger'] as const) {
+    const copyAs = (name: string) =>
+      sql(adminSettings('postgres'), `CREATE DATABASE ${name} TEMPLATE ${service} OWNER ${service}_migrator`);
+    await copyAs(`${service}_empty`);
+    await migrate(service, service, 'up');
+    await copyAs(`${service}_template`);
+  }
   return container;
 }
 

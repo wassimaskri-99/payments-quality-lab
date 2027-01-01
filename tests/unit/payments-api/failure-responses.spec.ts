@@ -37,7 +37,7 @@ test.describe('HTTP answers when something is unavailable (unit)', () => {
       healthRoutes(app, {
         providerMode: 'mock',
         eventBus: () => 'memory',
-        eventBusReady: () => Promise.resolve(eventBus),
+        eventsAccepted: () => Promise.resolve(eventBus),
         storageReady: () => Promise.resolve(storage),
       });
       const res = await app.inject('/ready');

@@ -7,6 +7,7 @@
  */
 const SVC = '^services/(payments-api|ledger-worker)/src';
 const layer = name => `${SVC}/${name}/`;
+const WEB = '^apps/checkout-web/src/app';
 
 module.exports = {
   forbidden: [
@@ -73,9 +74,36 @@ module.exports = {
       to: { path: '^services/', pathNot: '^services/$1/' },
     },
     {
+      name: 'web-domain-depends-on-nothing',
+      severity: 'error',
+      from: { path: `${WEB}/domain/`, pathNot: '\\.spec\\.ts$' },
+      to: { pathNot: `${WEB}/domain/` },
+    },
+    {
+      name: 'web-application-depends-on-domain-only',
+      comment: 'no Angular, no HTTP: the use cases are plain classes',
+      severity: 'error',
+      from: { path: `${WEB}/application/`, pathNot: '\\.spec\\.ts$' },
+      to: { pathNot: `${WEB}/(domain|application)/` },
+    },
+    {
+      name: 'web-pages-never-call-the-api',
+      comment: 'pages talk to use cases; only app.config.ts wires the adapters',
+      severity: 'error',
+      from: { path: `${WEB}/ui/` },
+      to: { path: [`${WEB}/infrastructure/`, '^services/'] },
+    },
+    {
+      name: 'web-uses-checkout-client-only',
+      comment: 'the one library of services/ made for a front-end (Pact consumer)',
+      severity: 'error',
+      from: { path: '^apps/' },
+      to: { path: '^services/', pathNot: '^services/checkout-client/src/' },
+    },
+    {
       name: 'production-code-never-imports-tests',
       severity: 'error',
-      from: { path: '^services' },
+      from: { path: '^(services|apps)' },
       to: { path: '^tests' },
     },
   ],

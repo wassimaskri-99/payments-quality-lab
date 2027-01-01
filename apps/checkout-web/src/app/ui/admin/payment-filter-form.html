@@ -1,0 +1,33 @@
+<form
+  class="filters"
+  [formGroup]="form"
+  (ngSubmit)="submit()"
+  novalidate
+  role="search"
+  aria-label="Filtrer les paiements"
+>
+  @for (choice of choices; track choice.name) {
+  <div>
+    <label [for]="choice.name">{{ choice.label }}</label>
+    <select [id]="choice.name" [formControlName]="choice.name">
+      <option value="">Tous</option>
+      @for (option of choice.options; track option[0]) {
+      <option [value]="option[0]">{{ option[1] }}</option>
+      }
+    </select>
+  </div>
+  } @for (field of fields; track field.name) {
+  <app-text-field
+    [name]="field.name"
+    [label]="field.label"
+    [type]="field.type"
+    [inputmode]="field.inputmode"
+    [control]="form.controls[field.name]"
+    [problem]="messages()[field.name]"
+  />
+  }
+  <div class="actions">
+    <button type="submit">Filtrer</button>
+    <button type="button" class="secondary" (click)="clear()">Tout effacer</button>
+  </div>
+</form>
