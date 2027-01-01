@@ -90,8 +90,8 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
-    // scripts/*.mjs are plain Node scripts (console, process)
-    files: ['scripts/**/*.mjs'],
+    // scripts/*.mjs and infra/aws/*.mjs are plain Node scripts (console, process)
+    files: ['scripts/**/*.mjs', 'infra/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {
