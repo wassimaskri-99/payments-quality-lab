@@ -50,6 +50,11 @@ git switch main && git pull && git tag -a v1.1.0 -m "Release 1.1.0" && git push 
 git switch develop && git merge main && git push                  # keep develop in sync
 ```
 
+## Security of the pipeline
+
+Actions are pinned to a commit (the version is in the comment), and the token only reads unless a job says otherwise: `tests/unit/workflows.spec.ts` checks both.
+Dependabot opens the updates on Mondays; CodeQL runs on each pull request. How to report a problem: [SECURITY.md](../SECURITY.md).
+
 ## One-time set-up
 
 `bash scripts/setup-github.sh` (GitHub CLI): creates `develop`, the 3 environments (prod with you as required reviewer, preprod limited to `release/*`, prod to `v*.*.*` tags) and protects `main` and `develop` (PR + green `api-contract` check, no force-push).
