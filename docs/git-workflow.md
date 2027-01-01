@@ -59,6 +59,10 @@ Dependabot opens the updates on Mondays; CodeQL runs on each pull request. How t
 
 `bash scripts/setup-github.sh` (GitHub CLI): creates `develop`, the 3 environments (prod with you as required reviewer, preprod limited to `release/*`, prod to `v*.*.*` tags) and protects `main` and `develop` (PR + green `api-contract` check, no force-push).
 
+## The demonstration on AWS
+
+Apart from these three: started by hand (`.github/workflows/aws.yml`), from any branch the environment `aws` allows. [Guide](aws.md), [ADR 0019](adr/0019-aws-demo.md).
+
 ## Honest limits of the lab
 
 The "deployment" runs the Docker stack inside the GitHub runner (an ephemeral environment) and tests it there; images are pushed to GHCR (`ghcr.io/<owner>/pql-payments-api:<env|sha|version>`). A real setup would deploy those same images to a cluster. Mangopay's sandbox only accepts allow-listed IPs, which GitHub runners don't have, so preprod/prod fall back to the mock unless run from an allow-listed machine.

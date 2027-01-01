@@ -11,6 +11,7 @@
 | `refunds` | l'admin qui a demandé (`requested_by`), montant, dates | Savoir qui a rendu quoi | Sans limite (pièce comptable) |
 | Logs de l'API, une ligne par requête | `accountId` (relie une requête à une personne), puis rien de direct : méthode, route (`/payins/:id`), `X-Request-Id`, et `resource` = l'id demandé ou le `RessourceId` d'un webhook, seulement s'il a la forme d'un id (`[A-Za-z0-9_-]`, 64 caractères au plus). Ni adresse appelée, ni paramètres, ni adresse IP | Retrouver une requête ou un webhook refusé | Selon la sortie standard du conteneur |
 | `backups/*.dump` | copie de toutes les tables ci-dessus | Restaurer la base | les 7 derniers jours et les 4 dernières semaines **ayant une sauvegarde**, et 5 `-premigrate` : pas de date limite si les sauvegardes s'arrêtent |
+| Démonstration sur AWS ([ADR 0019](../adr/0019-aws-demo.md)) | les mêmes tables, sur RDS chiffré (Stockholm) ; n'importe qui peut s'y inscrire | Montrer le projet : données fausses seulement | Sauvegarde de 1 jour ; tout est supprimé avec la pile |
 | Mangopay (mock dans ce projet) | prénom, nom, email | Utilisateur du fournisseur de paiement | Selon Mangopay |
 
 **Suppression / anonymisation : ticket RGPD à venir.** D'ici là, le rôle de l'API ne peut ni modifier ni supprimer un
@@ -27,7 +28,7 @@ payeur, et une demande d'effacement n'est pas outillée.
 - Une erreur PostgreSQL est remplacée avant de sortir de l'adaptateur : son détail contient les valeurs de la ligne.
   Seuls le code SQLSTATE et le nom de la contrainte sont gardés (`storage-error.ts`).
 - PostgreSQL ne recopie pas non plus la ligne refusée dans son propre log (`log_error_verbosity = terse`, posé par le
-  script d'initialisation).
+  script d'initialisation, et sur RDS par `infra/aws/template.yml`).
 - `idempotency_keys.request_fingerprint` est un SHA-256 du corps. Ce n'est pas une anonymisation (un email connu peut
   être vérifié), donc il est purgé avec la ligne.
 - Une clé purgée reste dans les sauvegardes jusqu'à leur propre expiration.

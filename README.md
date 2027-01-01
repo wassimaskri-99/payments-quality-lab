@@ -78,6 +78,7 @@ npm run verify         # types, lint, architecture, contracts, duplication, all 
 ```
 
 With PostgreSQL, Kafka, Karate, Postman, the settings and the environments: [guide](docs/guide.md).
+A demonstration on AWS (CloudFront, EC2, RDS) is ready to be created: [pas à pas](docs/aws.md), [decisions and cost](docs/adr/0019-aws-demo.md).
 
 ## Repository
 
@@ -102,9 +103,10 @@ tests/
   karate/               Karate (Gherkin) API tests, Maven project
   support/              shared helpers (contract validation, WireMock admin, event helpers)
 infra/postgres/         init script: databases and roles
+infra/aws/              demonstration on AWS: CloudFormation, compose, scripts (docs/aws.md)
 config/env/             test.env · preprod.env · prod.env (non-secret settings per environment)
 scripts/                setup-github.sh (branches, environments, protections) · db/ (migrate, backup, restore, restore drill)
-docs/                   guide.md · architecture.md · flows.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · images/ · prompts/
+docs/                   guide.md · aws.md · architecture.md · flows.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · images/ · prompts/
 ```
 
 ## Limits, and what comes next

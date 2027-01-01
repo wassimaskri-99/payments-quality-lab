@@ -4,7 +4,7 @@ How to configure, run and test each part. What it is and why: [README](../README
 
 ## Environments: test, preprod, prod
 
-`develop` → **test** · `release/x.y` → **preprod** · tag `vX.Y.Z` on `main` → **prod** (manual approval). Same pipeline and images; settings in `config/env/`. Smoke tests (`tests/smoke`, `--project=smoke`) run against every deployed environment through `TARGET_URL`. Details: [`docs/git-workflow.md`](git-workflow.md). One-time set-up: `bash scripts/setup-github.sh`.
+`develop` → **test** · `release/x.y` → **preprod** · tag `vX.Y.Z` on `main` → **prod** (manual approval). Same pipeline and images; settings in `config/env/`. Smoke tests (`tests/smoke`, `--project=smoke`) run against every deployed environment through `TARGET_URL`, which can end with a path (`https://demo.example.com/api`). Details: [`docs/git-workflow.md`](git-workflow.md). One-time set-up: `bash scripts/setup-github.sh`.
 
 ## Quality gates
 
@@ -67,6 +67,7 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `DB_HOST` / `DB_PORT` | both | `127.0.0.1` / `5432` | PostgreSQL server |
 | `DB_NAME` / `DB_USER` | both | API: `payments` / `payments_app` · worker: `ledger` / `ledger_app` | Database and role (DML only) |
 | `DB_PASSWORD` | both | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` and `LEDGER_APP_PASSWORD` |
+| `PGSSLMODE` / `NODE_EXTRA_CA_CERTS` | both | none: no TLS | Read by the driver (`pg`) and by Node, not by our code. `verify-full` and the file of the certificates: TLS, with the name of the server checked. Used on AWS ([ADR 0019](adr/0019-aws-demo.md)) |
 | `DB_POOL_MAX` | payments-api | `10` (2–100) | Connections per process; the outbox relay uses one while it publishes |
 | `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
 | `DB_QUERY_TIMEOUT_MS` | both | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
