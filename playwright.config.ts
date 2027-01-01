@@ -44,7 +44,8 @@ export default defineConfig({
   globalTeardown: './tests/support/global-teardown.ts',
   workers: 1, // tests share the WireMock instance (stubs + request journal)
   reporter: [['list'], ['html', { open: 'never' }]],
-  use: { baseURL: target ?? `http://127.0.0.1:${API_PORT}` },
+  // with its last "/", an address under a path keeps this path (https://demo.example.com/api)
+  use: { baseURL: target?.replace(/\/*$/, '/') ?? `http://127.0.0.1:${API_PORT}` },
   projects: [
     { name: 'unit', testDir: 'tests/unit' },
     // the guards of the architecture: the rules of dependency-cruiser and ESLint catch what they forbid
