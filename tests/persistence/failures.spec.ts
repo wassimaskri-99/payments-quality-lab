@@ -8,7 +8,8 @@ import { adminSettings, appSettings, poolSettings, sql } from '@support/database
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
-import { resetWireMock, stub, USERS_PATH, WIREMOCK } from '@support/wiremock';
+import { signedInOn } from '@support/sessions';
+import { faults, resetWireMock, WIREMOCK } from '@support/wiremock';
 
 const payload = { firstName: 'Ada', lastName: 'Lovelace', email: 'ada.lovelace@example.com' };
 
@@ -17,6 +18,7 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
   let app: FastifyInstance;
   let admin: Client;
   let logs: string[];
+  let session: { cookie: string }; // of an admin
 
   test.beforeEach(async ({ freshDatabase }) => {
     await resetWireMock();
@@ -34,9 +36,12 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
         DB_QUERY_TIMEOUT_MS: '300',
         MANGOPAY_BASE_URL: WIREMOCK,
         IDEMPOTENCY_WAIT_MS: '0',
+        TEST_HOOKS: '1',
+        TEST_SESSIONS: '1', // for the session
       }),
       { write: line => void logs.push(line) },
     );
+    session = await signedInOn(app, { role: 'admin' });
   });
   test.afterEach(async () => {
     await app.close();
@@ -55,27 +60,43 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
       )
     ).rows[0].n as number;
 
+  const readsOfPayers = async () =>
+    (
+      await admin.query(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+         WHERE datname = current_database() AND application_name = 'payments-api' AND state = 'active'
+           AND query LIKE '%FROM app.payers%'`,
+      )
+    ).rows[0].n as number;
+
   test('a statement blocked by a lock: 503, stopped by the server itself (57014), nothing left running', async () => {
     await admin.query('BEGIN');
     await admin.query('LOCK TABLE app.payers IN ACCESS EXCLUSIVE MODE');
-    const res = await app.inject('/users/usr_0123456789ab');
+    const res = await app.inject({ url: '/users/usr_0123456789ab', headers: session });
     expect([res.statusCode, res.json().code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
     expect(logged('request failed').details.reason).toBe('57014');
-    expect(await connectionsOf('active')).toBe(0);
+    expect(await readsOfPayers()).toBe(0);
     await admin.query('ROLLBACK');
-    expect((await app.inject('/users/usr_0123456789ab')).statusCode).toBe(404);
+    expect((await app.inject({ url: '/users/usr_0123456789ab', headers: session })).statusCode).toBe(404);
   });
 
   test('a real deadlock is STORAGE_UNAVAILABLE (40P01): the request can be sent again', async ({ freshDatabase }) => {
     const db = new PostgresDatabase(poolSettings(freshDatabase), () => undefined);
     try {
       await admin.query('BEGIN');
+      // the first session whose timer ends is the victim: never this one
+      await admin.query("SET LOCAL deadlock_timeout = '1 min'");
       await admin.query('SELECT pg_advisory_xact_lock(2)');
-      const victim = db.query('SELECT pg_advisory_xact_lock(1), pg_advisory_xact_lock(2)').catch((e: unknown) => e);
-      const waiting = "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted";
-      await expect.poll(async () => (await sql(adminSettings(freshDatabase), waiting))[0]).toEqual({ n: 1 });
-      await admin.query('SELECT pg_advisory_xact_lock(1)'); // closes the cycle; the first to wait is the victim
-      expect(await victim).toMatchObject({ code: 'STORAGE_UNAVAILABLE', details: { reason: '40P01' } });
+      let adminLock: Promise<unknown> | undefined;
+      const victim = db.transaction(async tx => {
+        await tx.query('SELECT pg_advisory_xact_lock(1)');
+        adminLock = admin.query('SELECT pg_advisory_xact_lock(1)');
+        const waiting = "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted";
+        await expect.poll(async () => (await sql(adminSettings(freshDatabase), waiting))[0]).toEqual({ n: 1 });
+        await tx.query('SELECT pg_advisory_xact_lock(2)'); // closes the cycle
+      });
+      await expect(victim).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE', details: { reason: '40P01' } });
+      await adminLock; // the victim has let go of its lock
     } finally {
       await admin.query('ROLLBACK');
       await db.close();
@@ -94,28 +115,23 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
     await admin.query(
       "INSERT INTO app.payers VALUES ('usr_0123456789ab', 'user_m_bad', 'Ada', 'Lovelace', 'not-an-email', now())",
     );
-    const res = await app.inject('/users/usr_0123456789ab');
+    const res = await app.inject({ url: '/users/usr_0123456789ab', headers: session });
     expect([res.statusCode, res.json().code]).toEqual([500, 'INTERNAL_ERROR']);
     expect(logged('unexpected error').err.message).toContain('email-format');
   });
 
   test('database not migrated: 503 on the API and on /ready, with the cause in the log', async () => {
-    await admin.query('DROP TABLE app.payers');
-    expect((await app.inject('/users/usr_0123456789ab')).statusCode).toBe(503);
+    await admin.query('DROP TABLE app.payers CASCADE');
+    expect((await app.inject({ url: '/users/usr_0123456789ab', headers: session })).statusCode).toBe(503);
     expect((await app.inject('/ready')).statusCode).toBe(503);
     expect(logged('storage not ready')).toMatchObject({ reason: '42P01' });
   });
 
   test('crash after the payer is stored, before the response is: the retry finds the same payer', async () => {
-    // Mangopay gives the same user back for the same Idempotency-Key
-    await stub({
-      priority: 1,
-      request: { method: 'POST', urlPathPattern: USERS_PATH },
-      response: {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-        jsonBody: { Id: 'user_m_01JCRASHCRASHCRASHCRASH000', ...mangopayUser },
-      },
+    // Mangopay creates the user once: the same request then gets 409, and its first answer can be looked up
+    await faults.processedOnce(0, {
+      StatusCode: '200',
+      Resource: { Id: 'user_m_01JCRASHCRASHCRASHCRASH000', ...mangopayUser },
     });
     await admin.query(`CREATE FUNCTION app.crash() RETURNS trigger LANGUAGE plpgsql AS
       $$ BEGIN RAISE EXCEPTION 'connection lost' USING ERRCODE = '57P01'; END $$`);
@@ -127,7 +143,7 @@ test.describe('Failures inside PostgreSQL (persistence)', () => {
     expect(stored).toHaveLength(1);
 
     await admin.query('DROP TRIGGER crash ON app.idempotency_keys');
-    await admin.query('UPDATE app.idempotency_keys SET locked_until = now()');
+    await admin.query("UPDATE app.idempotency_keys SET locked_until = now() - interval '1 s'");
     const retry = await create(key);
     expect([retry.statusCode, retry.json().id]).toEqual([201, stored[0].id]);
     expect((await admin.query('SELECT id FROM app.payers')).rows).toEqual(stored);

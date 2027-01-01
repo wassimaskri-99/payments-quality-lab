@@ -50,10 +50,19 @@ git switch main && git pull && git tag -a v1.1.0 -m "Release 1.1.0" && git push 
 git switch develop && git merge main && git push                  # keep develop in sync
 ```
 
+## Security of the pipeline
+
+Actions are pinned to a commit (the version is in the comment), and the token only reads unless a job says otherwise: `tests/unit/workflows.spec.ts` checks both.
+Dependabot opens the updates on Mondays; CodeQL runs on each pull request. How to report a problem: [SECURITY.md](../SECURITY.md).
+
 ## One-time set-up
 
 `bash scripts/setup-github.sh` (GitHub CLI): creates `develop`, the 3 environments (prod with you as required reviewer, preprod limited to `release/*`, prod to `v*.*.*` tags) and protects `main` and `develop` (PR + green `api-contract` check, no force-push).
 
+## The demonstration on AWS
+
+Apart from these three: started by hand (`.github/workflows/aws.yml`), from any branch the environment `aws` allows. [Guide](aws.md), [ADR 0019](adr/0019-aws-demo.md).
+
 ## Honest limits of the lab
 
-The "deployment" runs the Docker stack inside the GitHub runner (an ephemeral environment) and tests it there; images are pushed to GHCR (`ghcr.io/<owner>/pql-payments-api:<env|sha|version>`). A real setup would deploy those same images to a cluster. Mangopay's sandbox only accepts allow-listed IPs, which GitHub runners don't have, so preprod/prod fall back to the mock unless run from an allow-listed machine.
+The "deployment" runs the Docker stack inside the GitHub runner (an ephemeral environment) and tests it there, on a PostgreSQL created for the run (`scripts/deploy-stack.sh`); images are pushed to GHCR (`ghcr.io/<owner>/pql-payments-api:<env|sha|version>`). A real setup would deploy those same images to a cluster. Mangopay's sandbox only accepts allow-listed IPs, which GitHub runners don't have, so preprod/prod fall back to the mock unless run from an allow-listed machine.

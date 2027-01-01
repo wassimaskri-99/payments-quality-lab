@@ -1,0 +1,635 @@
+# The demonstration environment on AWS (docs/aws.md, docs/adr/0019-aws-demo.md). Created by infra/aws/create.sh, not by hand:
+# it needs the password of the database in Parameter Store first, and a second pass for the door of CloudFront.
+# No secret here: CloudFormation only knows the name of the one it uses.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: payments-quality-lab - demonstration environment (CloudFront, S3, one EC2, RDS PostgreSQL)
+
+Parameters:
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Amazon Linux 2023, x86_64. Chosen once by create.sh - another one replaces the instance
+  GitHubRepository:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+    Description: The only repository that can deploy, as owner/name
+  GitHubImmutableRepository:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_.-]+@\d+/[A-Za-z0-9_.-]+@\d+'
+    Description: The same with its numbers, as owner@id/name@id - the identity of the repositories created since 2026-07-15
+  CreateGitHubProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+    Description: false when the account already trusts token.actions.githubusercontent.com
+  CloudFrontSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(sg-[0-9a-f]+)?'
+    Description: Made by AWS with the VPC origin, known after the first pass. Empty - nobody reaches the instance
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small]
+    Description: Free plan and x86_64
+  DatabaseVersion:
+    Type: String
+    Default: '18'
+    Description: The major version alone - RDS takes its default minor version
+  BackupRetentionDays:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 35
+    Description: The Free plan refuses more than 1 (FreeTierRestrictionError). 7 on a paid plan
+  StartHour:
+    Type: Number
+    Default: 8
+    MinValue: 0
+    MaxValue: 23
+    Description: Monday to Friday, hour of Tunis
+  StopHour:
+    Type: Number
+    Default: 20
+    MinValue: 0
+    MaxValue: 23
+    Description: Every day, hour of Tunis
+
+Mappings:
+  Images:
+    Lifecycle:
+      Policy: >-
+        {"rules": [{"rulePriority": 1, "description": "the three newest", "action": {"type": "expire"},
+        "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 3}}]}
+
+Conditions:
+  HasCloudFrontSecurityGroup: !Not [!Equals [!Ref CloudFrontSecurityGroupId, '']]
+  MakesGitHubProvider: !Equals [!Ref CreateGitHubProvider, 'true']
+
+Resources:
+  # ---------- network: one public subnet for the instance (no NAT gateway: 30 dollars a month), two private ones for RDS
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+  AppSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.0.0/26
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: false
+  AppRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  AppDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref AppRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  AppSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref AppSubnet
+      RouteTableId: !Ref AppRouteTable
+  # no route table of their own: the one of the VPC has no way out. RDS wants two zones, even for one instance
+  DatabaseSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.0.64/26
+      AvailabilityZone: !Select [0, !GetAZs '']
+  DatabaseSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.0.128/26
+      AvailabilityZone: !Select [1, !GetAZs '']
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The instance. In - CloudFront only. Out - HTTPS and the database
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: AWS APIs and image registries }
+  AppFromCloudFront:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasCloudFrontSecurityGroup
+    DependsOn: VpcOrigin # so that it is deleted before it: AWS cannot delete a group that a rule still names
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref CloudFrontSecurityGroupId
+      Description: The VPC origins of this account, not any CloudFront distribution
+  AppToDatabase:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      DestinationSecurityGroupId: !Ref DatabaseSecurityGroup
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The database. In - the instance only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppSecurityGroup }
+      SecurityGroupEgress: # without a rule, AWS opens everything
+        - { IpProtocol: '-1', CidrIp: 127.0.0.1/32, Description: nothing }
+
+  # ---------- database
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets
+      SubnetIds: [!Ref DatabaseSubnetA, !Ref DatabaseSubnetB]
+  DatabaseParameters:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Family: postgres18
+      Description: TLS only, and no refused row (names, emails) in the log of the server
+      Parameters:
+        rds.force_ssl: '1'
+        log_error_verbosity: terse
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete # the default is a last snapshot, which is paid for
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: postgres
+      EngineVersion: !Ref DatabaseVersion
+      EngineLifecycleSupport: open-source-rds-extended-support-disabled
+      AutoMinorVersionUpgrade: true
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20' # the minimum
+      StorageType: gp3
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!Ref DatabaseSecurityGroup]
+      DBParameterGroupName: !Ref DatabaseParameters
+      MasterUsername: postgres
+      MasterUserPassword: !Sub '{{resolve:ssm-secure:/${AWS::StackName}/db-master-password}}'
+      BackupRetentionPeriod: !Ref BackupRetentionDays
+      DeleteAutomatedBackups: true
+      # in UTC, while it runs: a stopped database has neither backup nor maintenance
+      PreferredBackupWindow: 12:00-12:30
+      PreferredMaintenanceWindow: mon:13:00-mon:13:30
+      EnablePerformanceInsights: false
+      MonitoringInterval: 0
+      DeletionProtection: false
+
+  # ---------- images: four repositories, the three newest versions of each
+  PaymentsApiImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${AWS::StackName}/payments-api'
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy: { LifecyclePolicyText: !FindInMap [Images, Lifecycle, Policy] }
+  LedgerWorkerImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${AWS::StackName}/ledger-worker'
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy: { LifecyclePolicyText: !FindInMap [Images, Lifecycle, Policy] }
+  MangopayMockImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${AWS::StackName}/mangopay-mock'
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy: { LifecyclePolicyText: !FindInMap [Images, Lifecycle, Policy] }
+  OpsImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${AWS::StackName}/ops'
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy: { LifecyclePolicyText: !FindInMap [Images, Lifecycle, Policy] }
+
+  # ---------- the instance
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns: # the agent of Systems Manager; it can also read any parameter of the account
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: images-and-secrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: '*' }
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource:
+                  - !GetAtt PaymentsApiImages.Arn
+                  - !GetAtt LedgerWorkerImages.Arn
+                  - !GetAtt MangopayMockImages.Arn
+                  - !GetAtt OpsImages.Arn
+              - Effect: Allow
+                Action: [ssm:GetParameter, ssm:PutParameter]
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/*
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+  Template:
+    Type: AWS::EC2::LaunchTemplate # the only way to ask for IMDSv2
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions: # one hop: a container cannot take the role of the instance
+          { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: AppDefaultRoute
+    Properties:
+      LaunchTemplate: { LaunchTemplateId: !Ref Template, Version: !GetAtt Template.LatestVersionNumber }
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      CreditSpecification: { CPUCredits: standard } # slower when they are spent, never an extra charge
+      InstanceInitiatedShutdownBehavior: stop
+      NetworkInterfaces: # a public address to go out (half a cent per hour while it runs); no rule lets anybody in by it
+        - DeviceIndex: '0'
+          SubnetId: !Ref AppSubnet
+          AssociatePublicIpAddress: true
+          GroupSet: [!Ref AppSecurityGroup]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 12, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+      UserData: # first start only. Its log: /var/log/cloud-init-output.log
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          # 2 GB of memory for five containers: the swap takes what sleeps
+          dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+          chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >>/etc/fstab
+          echo 'vm.swappiness=10' >/etc/sysctl.d/90-swap.conf && sysctl -q -p /etc/sysctl.d/90-swap.conf
+          dnf install -y -q docker
+          mkdir -p /etc/docker /usr/local/lib/docker/cli-plugins
+          echo '{"log-driver": "local", "log-opts": {"max-size": "10m", "max-file": "3"}}' >/etc/docker/daemon.json
+          compose=/usr/local/lib/docker/cli-plugins/docker-compose
+          curl -fsSL --retry 5 -o "$compose" https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
+          echo "dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372  $compose" | sha256sum -c -
+          chmod 755 "$compose"
+          systemctl enable --now docker
+
+  # what the instance reads to deploy (infra/aws/host/deploy.sh), none of it secret
+  PublicUrl:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /${AWS::StackName}/public-url
+      Type: String
+      Value: !Sub https://${Distribution.DomainName}
+  DatabaseHost:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /${AWS::StackName}/db-host
+      Type: String
+      Value: !GetAtt Database.Endpoint.Address
+  # all that GitHub can run on the instance: this, with the name of a version
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      TargetType: /AWS::EC2::Instance
+      Content:
+        schemaVersion: '2.2'
+        description: Starts one version of the demonstration
+        parameters:
+          Version: { type: String, description: The commit, allowedPattern: '^[0-9a-f]{40}$' }
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: '1500'
+              runCommand:
+                - '#!/bin/bash'
+                - set -euo pipefail
+                - cloud-init status --wait >/dev/null || true
+                - docker info >/dev/null || { echo "ERROR the first start failed, see /var/log/cloud-init-output.log" >&2; exit 1; }
+                - !Sub export AWS_DEFAULT_REGION=${AWS::Region} STACK=${AWS::StackName}
+                - !Sub export REGISTRY=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AWS::StackName}
+                - export VERSION={{ Version }}
+                - aws ecr get-login-password | docker login --username AWS --password-stdin "${REGISTRY%%/*}"
+                - docker pull -q "$REGISTRY/ops:$VERSION"
+                - mkdir -p /opt/pql
+                - docker run --rm "$REGISTRY/ops:$VERSION" tar -c -C /ops/host . | tar -x --no-same-owner -C /opt/pql
+                - exec /opt/pql/deploy.sh
+
+  # ---------- CloudFront: the only public address
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${WebBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt WebBucket.Arn, !Sub '${WebBucket.Arn}/*']
+            Condition: { Bool: { aws:SecureTransport: 'false' } }
+  WebAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-web
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  VpcOrigin: # one for each instance at most, so one port (infra/aws/gateway.mjs)
+    Type: AWS::CloudFront::VpcOrigin
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      VpcOriginEndpointConfig:
+        Name: !Sub ${AWS::StackName}-api
+        Arn: !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+        HTTPPort: 8080
+        HTTPSPort: 443
+        OriginProtocolPolicy: http-only # inside the network of AWS, by a private interface of this VPC
+  # the front-end calls /api, payments-api knows nothing of it (like proxy.conf.mjs in development)
+  StripApiPrefix:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-strip-api
+      AutoPublish: true
+      FunctionConfig: { Comment: /api/payins becomes /payins, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          request.uri = request.uri.replace(/^\/api(?=\/)/, '');
+          return request;
+        }
+  # not the "custom error responses" of CloudFront: they would also replace the 403 and 404 of the API
+  ServeAngularRoutes:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-angular-routes
+      AutoPublish: true
+      FunctionConfig: { Comment: a page of Angular is index.html and a file keeps its name, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          if (!/\.[a-z0-9]+$/i.test(request.uri)) request.uri = '/index.html';
+          return request;
+        }
+  SecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub ${AWS::StackName}-security
+        SecurityHeadersConfig: # Override false: what the API says by itself wins
+          StrictTransportSecurity: { AccessControlMaxAgeSec: 31536000, IncludeSubdomains: false, Override: false }
+          ContentTypeOptions: { Override: false }
+          FrameOptions: { FrameOption: DENY, Override: false }
+          ReferrerPolicy: { ReferrerPolicy: same-origin, Override: false }
+          # the policy of the pages is in index.html; a <meta> cannot say this part. The API and the payment page send their own
+          ContentSecurityPolicy: { ContentSecurityPolicy: frame-ancestors 'none', Override: false }
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Ref AWS::StackName
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        DefaultRootObject: index.html
+        Origins:
+          - Id: web
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !Ref WebAccess
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: api
+            DomainName: !GetAtt Instance.PrivateDnsName
+            VpcOriginConfig: { VpcOriginId: !Ref VpcOrigin, OriginReadTimeout: 60, OriginKeepaliveTimeout: 5 }
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # AWS: CachingOptimized
+          ResponseHeadersPolicyId: !Ref SecurityHeaders
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt ServeAngularRoutes.FunctionMetadata.FunctionARN }
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only # a redirection would send the body of a POST in clear first
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # AWS: CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AWS: AllViewerExceptHostHeader (cookies, headers, query)
+            ResponseHeadersPolicyId: !Ref SecurityHeaders
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt StripApiPrefix.FunctionMetadata.FunctionARN }
+          - PathPattern: /secure-mode/* # the payment page of the simulator: its address does not change
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: !Ref SecurityHeaders
+
+  # ---------- hours: RDS starts again by itself after 7 days stopped, the stop of the same evening catches it
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: start-and-stop
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ec2:StartInstances, ec2:StopInstances]
+                Resource: !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+              - Effect: Allow
+                Action: [rds:StartDBInstance, rds:StopDBInstance]
+                Resource: !GetAtt Database.DBInstanceArn
+  StartInstance:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: !Sub cron(0 ${StartHour} ? * MON-FRI *)
+      ScheduleExpressionTimezone: Africa/Tunis
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:startInstances
+        Input: !Sub '{"InstanceIds": ["${Instance}"]}'
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 5, MaximumEventAgeInSeconds: 3600 }
+  StartDatabase:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: !Sub cron(0 ${StartHour} ? * MON-FRI *)
+      ScheduleExpressionTimezone: Africa/Tunis
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:rds:startDBInstance
+        Input: !Sub '{"DbInstanceIdentifier": "${Database}"}'
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 5, MaximumEventAgeInSeconds: 3600 }
+  StopInstance:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: !Sub cron(0 ${StopHour} ? * * *)
+      ScheduleExpressionTimezone: Africa/Tunis
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        Input: !Sub '{"InstanceIds": ["${Instance}"]}'
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 5, MaximumEventAgeInSeconds: 3600 }
+  StopDatabase: # after the API, which then has time to end what it does
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: !Sub cron(5 ${StopHour} ? * * *)
+      ScheduleExpressionTimezone: Africa/Tunis
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:rds:stopDBInstance
+        Input: !Sub '{"DbInstanceIdentifier": "${Database}"}'
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 5, MaximumEventAgeInSeconds: 3600 }
+
+  # ---------- GitHub Actions: no key, a token of 1 hour for the environment `aws` of one repository
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakesGitHubProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  GitHubRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: # the two forms GitHub gives to one repository
+                  - !Sub repo:${GitHubRepository}:environment:aws
+                  - !Sub repo:${GitHubImmutableRepository}:environment:aws
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: '*' }
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeImages
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !GetAtt PaymentsApiImages.Arn
+                  - !GetAtt LedgerWorkerImages.Arn
+                  - !GetAtt MangopayMockImages.Arn
+                  - !GetAtt OpsImages.Arn
+              - { Effect: Allow, Action: s3:ListBucket, Resource: !GetAtt WebBucket.Arn }
+              - Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource: !Sub ${WebBucket.Arn}/*
+              - Effect: Allow
+                Action: cloudfront:CreateInvalidation
+                Resource: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
+              - Effect: Allow # these have no finer resource, and change nothing
+                Action:
+                  - ec2:DescribeInstances
+                  - rds:DescribeDBInstances
+                  - ssm:DescribeInstanceInformation
+                  - ssm:GetCommandInvocation
+                Resource: '*'
+        - PolicyName: start-and-stop
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ec2:StartInstances, ec2:StopInstances]
+                Resource: !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+              - Effect: Allow
+                Action: [rds:StartDBInstance, rds:StopDBInstance]
+                Resource: !GetAtt Database.DBInstanceArn
+
+Outputs:
+  Url: { Value: !Sub 'https://${Distribution.DomainName}' }
+  GitHubRoleArn: { Value: !GetAtt GitHubRole.Arn, Description: The variable AWS_ROLE_ARN of the GitHub repository }
+  VpcId: { Value: !Ref Vpc }
+  InstanceId: { Value: !Ref Instance }
+  DatabaseId: { Value: !Ref Database }
+  DistributionId: { Value: !Ref Distribution }
+  WebBucketName: { Value: !Ref WebBucket }
+  DeployDocumentName: { Value: !Ref DeployDocument }
+  Registry: { Value: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AWS::StackName}' }

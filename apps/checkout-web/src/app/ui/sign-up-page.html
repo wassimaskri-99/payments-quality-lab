@@ -1,0 +1,28 @@
+<h1>Créer un compte</h1>
+<p class="lead">Vos coordonnées servent à vous identifier auprès de Mangopay, qui traite les paiements.</p>
+
+@if (failure(); as failed) {
+<app-failure-notice attempt="signUp" [failure]="failed" [busy]="sending()" (retry)="submit()">
+  @if (failed.kind === 'emailTaken') {
+  <a routerLink="/connexion">Se connecter</a>
+  }
+</app-failure-notice>
+}
+
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate [attr.aria-busy]="sending()">
+  @for (field of fields; track field.name) {
+  <app-text-field
+    [name]="field.name"
+    [label]="field.label"
+    [type]="field.type"
+    [autocomplete]="field.autocomplete"
+    [hint]="field.hint"
+    required
+    [control]="form.controls[field.name]"
+    [readonly]="sending()"
+    [problem]="messageOf(field.name)"
+  />
+  }
+  <button type="submit" [attr.aria-disabled]="sending()">{{ sending() ? 'Création…' : 'Créer mon compte' }}</button>
+</form>
+<p class="after">Déjà un compte ? <a routerLink="/connexion">Se connecter</a></p>

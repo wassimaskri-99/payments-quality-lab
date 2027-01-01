@@ -1,5 +1,6 @@
 import type { Payer } from '../../domain/payer/payer.js';
 import type { PayerId } from '../../domain/payer/value-objects.js';
+import type { PageRequest } from './page-request.js';
 
 export interface PayerRepository {
   /**
@@ -9,4 +10,8 @@ export interface PayerRepository {
    */
   save(payer: Payer): Promise<Payer>;
   findById(id: PayerId): Promise<Payer | undefined>;
+  /** In any order, without the unknown ones. */
+  findByIds(ids: readonly PayerId[]): Promise<readonly Payer[]>;
+  /** The newest first. `id` = exactly this payer. */
+  findPage(filter: { readonly id?: string | undefined }, page: PageRequest): Promise<readonly Payer[]>;
 }

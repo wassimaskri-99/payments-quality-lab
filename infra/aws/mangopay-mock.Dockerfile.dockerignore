@@ -1,0 +1,9 @@
+# instead of .dockerignore, which leaves the mocks out: only what this image copies
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!infra/aws/tsconfig.json
+!infra/aws/gateway.mjs
+!mocks/mangopay
