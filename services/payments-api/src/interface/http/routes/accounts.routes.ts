@@ -26,7 +26,7 @@ export function accountsRoutes(
 ): void {
   app.post<{ Body: CreateAccountRequest }>(
     '/accounts',
-    { config: { access: 'public' }, schema: { body: bodySchema('CreateAccountRequest') } },
+    { config: { access: 'public', limit: 'passwords' }, schema: { body: bodySchema('CreateAccountRequest') } },
     async (req, reply) => {
       const command = { ...req.body, idempotencyKey: idempotencyKeyOf(req) };
       const { payer, replayed } = await useCases.createAccount.execute(command, contextOf(req));
@@ -36,7 +36,7 @@ export function accountsRoutes(
 
   app.put<{ Body: ChangePasswordRequest }>(
     '/account/password',
-    { config: { access: 'session' }, schema: { body: bodySchema('ChangePasswordRequest') } },
+    { config: { access: 'session', limit: 'passwords' }, schema: { body: bodySchema('ChangePasswordRequest') } },
     async (req, reply) => {
       await useCases.changePassword.execute({ ...req.body, token: readSessionToken(req) ?? '' });
       return reply.code(204).send();

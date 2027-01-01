@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { HIGH_LIMITS } from './limits';
 import { LANE } from './ports';
 
 /** A service of its own, in its own process: can be stopped, killed and started again by a test. */
@@ -59,7 +60,7 @@ class ServiceProcess {
 export class ApiProcess extends ServiceProcess {
   constructor(env: Record<string, string>) {
     const port = LANE.apiExtra;
-    super('services/payments-api/src/main/server.ts', port, { LOG: 'off', ...env, PORT: String(port) });
+    super('services/payments-api/src/main/server.ts', port, { LOG: 'off', ...HIGH_LIMITS, ...env, PORT: String(port) });
   }
 }
 

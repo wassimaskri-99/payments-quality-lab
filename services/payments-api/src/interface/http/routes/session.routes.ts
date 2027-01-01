@@ -17,7 +17,7 @@ export function sessionRoutes(
 ): void {
   app.post<{ Body: CreateSessionRequest }>(
     '/session',
-    { config: { access: 'public' }, schema: { body: bodySchema('CreateSessionRequest') } },
+    { config: { access: 'public', limit: 'passwords' }, schema: { body: bodySchema('CreateSessionRequest') } },
     async (req, reply) => {
       const { token, session } = await signIn.execute(req.body);
       logAccount(req, reply, session.accountId);

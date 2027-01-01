@@ -111,5 +111,6 @@ docs/                   guide.md · architecture.md · flows.md · git-workflow.
 
 - Mangopay is simulated. Before any real refund, two of its answers must be checked in its sandbox ([ADR 0015](docs/adr/0015-refunds.md)).
 - The deployed environments keep their data in memory, so refunds are closed there. PostgreSQL and HTTPS come first.
+- The limit of requests is counted by each instance, in memory: a proxy must still stop a flood ([ADR 0016](docs/adr/0016-rate-limits-and-headers.md)).
 - No metrics yet: problems are seen in the logs and on the dashboard.
 - Planned: performance (k6, JMeter), Python tests (pytest), banking domain (BIAN), AI-assisted testing.

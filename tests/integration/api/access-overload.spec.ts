@@ -4,6 +4,7 @@ import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
+import { HIGH_LIMITS } from '@support/limits';
 import { startScriptedMangopay } from '@support/scripted-mangopay';
 
 // An API of its own: the one of the other tests is not slowed down.
@@ -12,7 +13,7 @@ async function started() {
   const mangopay = await startScriptedMangopay(
     Array.from({ length: 100 }, (_, i) => ({ body: `{"Id":"user_m_${i}"}` })),
   );
-  const app = buildApp(loadConfig({ LOG: 'off', MANGOPAY_BASE_URL: mangopay.url }));
+  const app = buildApp(loadConfig({ ...HIGH_LIMITS, LOG: 'off', MANGOPAY_BASE_URL: mangopay.url }));
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   const post = (path: string, body: object, key = newKey()) =>
     fetch(url + path, {

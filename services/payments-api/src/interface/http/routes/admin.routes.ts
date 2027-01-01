@@ -93,7 +93,7 @@ function dashboardRoute(app: FastifyInstance, readDashboard: ReadDashboard): voi
 function refundRoute(app: FastifyInstance, createRefund: CreateRefund): void {
   app.post<{ Params: { id: string }; Body: CreateRefundRequest }>(
     '/admin/payins/:id/refunds',
-    { config, schema: { body: bodySchema('CreateRefundRequest') } },
+    { config: { ...config, limit: 'creations' }, schema: { body: bodySchema('CreateRefundRequest') } },
     async (req, reply) => {
       const { accountId, email } = sessionOf(req).session;
       const { refund, replayed } = await createRefund.execute(

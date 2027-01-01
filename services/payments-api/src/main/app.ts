@@ -3,11 +3,13 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { LOG_REDACTION } from '../infrastructure/logging/redaction.js';
 import { requestLine } from '../infrastructure/logging/request-line.js';
 import { failureReason } from '../infrastructure/messaging/failure-reason.js';
+import { systemClock } from '../infrastructure/system/system.js';
 import { registerAccess } from '../interface/http/access.js';
+import { answerHeaders, registerAnswerHeaders } from '../interface/http/answer-headers.js';
 import { registerCorrelation, requestIdFrom } from '../interface/http/correlation.js';
 import { registerGracefulClose } from '../interface/http/graceful-close.js';
-import { registerNoStore } from '../interface/http/no-store.js';
 import { registerErrorPresenter } from '../interface/http/presenters/error.presenter.js';
+import { registerRateLimits } from '../interface/http/rate-limits.js';
 import { accountsRoutes } from '../interface/http/routes/accounts.routes.js';
 import { adminRoutes } from '../interface/http/routes/admin.routes.js';
 import { healthRoutes } from '../interface/http/routes/health.routes.js';
@@ -49,6 +51,7 @@ const loggerOptions = (destination: LogDestination | undefined) => ({
 });
 
 export function buildApp(cfg: AppConfig, logDestination?: LogDestination): FastifyInstance {
+  const headers = answerHeaders(cfg.http);
   const app = Fastify({
     logger: cfg.logging && loggerOptions(logDestination),
     genReqId: req => requestIdFrom(req.headers['x-request-id'], randomUUID),
@@ -56,13 +59,15 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
     // stopping: a request on a connection already open is served like any other (interface/http/graceful-close.ts)
     return503OnClosing: false,
     ...RECEIVE_LIMITS,
-    frameworkErrors: answerUnroutable,
+    // false: X-Forwarded-For is ignored, anybody can write it
+    trustProxy: cfg.http.trustedProxies.length > 0 && [...cfg.http.trustedProxies],
+    frameworkErrors: answerUnroutable(headers),
     clientErrorHandler: (error, socket) => {
       const requestId = randomUUID();
       // never the error itself: it holds the bytes received; not writable = already answered, or gone
       if (socket.writable && error.code !== 'ECONNRESET')
         app.log.info({ requestId, reason: error.code }, 'unreadable request refused');
-      answerUnreadable(error, socket, requestId);
+      answerUnreadable(error, socket, { 'X-Request-Id': requestId, ...headers });
     },
     // Reject unknown fields instead of silently dropping them (Fastify's default is removeAdditional: true).
     // `example` is an OpenAPI keyword of the contract, not a validation rule: declared so ajv strict mode accepts it
@@ -73,11 +78,12 @@ export function buildApp(cfg: AppConfig, logDestination?: LogDestination): Fasti
   const background = startBackgroundWork(c, cfg, app.log);
 
   registerCorrelation(app);
-  registerNoStore(app);
+  registerAnswerHeaders(app, headers);
   registerGracefulClose(app, cfg.shutdownRequestsTimeoutMs);
   registerErrorPresenter(app);
   registerUnknownRoute(app);
   registerAccess(app, c.readSession);
+  registerRateLimits(app, { perMinute: cfg.http.limitsPerMinute, clock: systemClock });
   registerRoutes(app, c, cfg);
 
   // the database can be down or not migrated yet: the API starts, and what needs the admins tries again (storage 503)

@@ -69,7 +69,7 @@ describe('StartPayment', () => {
     expect(gateway.keys).toEqual(['key-1', 'key-2', 'key-3']);
   });
 
-  it.each(['unreachable', 'busy', 'signedOut'] as const)(
+  it.each(['unreachable', 'busy', 'signedOut', 'tooManyAttempts'] as const)(
     '%s: the first request may still give a payment, same key',
     async kind => {
       const { gateway, startPayment } = setUp();
