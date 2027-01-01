@@ -1,4 +1,5 @@
-import { Pool, type QueryResultRow } from 'pg';
+import { Pool } from 'pg';
+import { SqlSession } from './sql-session.js';
 import { storageError, storageFailureReason } from './storage-error.js';
 
 export interface PostgresSettings {
@@ -10,24 +11,31 @@ export interface PostgresSettings {
   readonly poolMax: number;
   readonly connectTimeoutMs: number;
   readonly queryTimeoutMs: number;
+  /** The server ends a transaction left idle this long (a process cut from the network keeps its locks otherwise). */
+  readonly idleTransactionTimeoutMs: number;
 }
 
 /** Problems that no request reports: for the logs. */
-export type StorageProblem = 'idle database connection lost' | 'storage not ready';
+export type StorageProblem = 'database connection lost' | 'storage not ready';
 export type OnStorageProblem = (problem: StorageProblem, reason: string) => void;
 
+// every table the service needs, so a missing migration is seen by /ready
+const READY = `SELECT 1 FROM app.payers, app.idempotency_keys, app.payins, app.payin_status_history,
+  app.webhook_receipts, app.outbox, app.accounts, app.sessions,
+  app.login_attempts, app.refunds LIMIT 0`;
+
 /**
- * The connection pool of payments-api: bounded size, bounded waits. Every statement borrows a connection and
- * gives it back at once. Errors leave this class without any value of the row (personal data).
+ * The connection pool of payments-api: bounded size, bounded waits. A statement borrows a connection and gives
+ * it back at once; a transaction keeps one until it ends.
  */
-export class PostgresDatabase {
+export class PostgresDatabase extends SqlSession {
   private readonly pool: Pool;
 
   constructor(
     settings: PostgresSettings,
     private readonly onProblem: OnStorageProblem,
   ) {
-    this.pool = new Pool({
+    const pool = new Pool({
       host: settings.host,
       port: settings.port,
       database: settings.database,
@@ -37,33 +45,45 @@ export class PostgresDatabase {
       connectionTimeoutMillis: settings.connectTimeoutMs, // also the wait for a free connection
       statement_timeout: settings.queryTimeoutMs, // PostgreSQL stops the statement...
       query_timeout: settings.queryTimeoutMs + 250, // ...and the client gives up when the server is silent
+      idle_in_transaction_session_timeout: settings.idleTransactionTimeoutMs,
       application_name: 'payments-api',
     });
-    // without a listener, a connection lost while idle would crash the process
-    this.pool.on('error', error => onProblem('idle database connection lost', storageFailureReason(error)));
+    super(pool);
+    this.pool = pool;
+    // without a listener, a lost connection would crash the process: here for idle ones, below for borrowed ones
+    pool.on('error', this.onConnectionLost);
   }
 
-  async query<R extends QueryResultRow>(sql: string, values: readonly unknown[] = []): Promise<readonly R[]> {
-    try {
-      return (await this.pool.query<R>(sql, [...values])).rows;
-    } catch (error) {
+  /** Commits what `work` wrote when it resolves; writes nothing when it rejects. */
+  async transaction<T>(work: (tx: SqlSession) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect().catch((error: unknown) => {
       throw storageError(error);
-    }
-  }
-
-  /** Number of rows written by an INSERT, UPDATE or DELETE. */
-  async execute(sql: string, values: readonly unknown[]): Promise<number> {
+    });
+    client.on('error', this.onConnectionLost);
+    const tx = new SqlSession(client);
+    let healthy = true;
     try {
-      return (await this.pool.query(sql, [...values])).rowCount ?? 0;
+      await tx.execute('BEGIN');
+      const result = await work(tx);
+      await tx.execute('COMMIT');
+      return result;
     } catch (error) {
-      throw storageError(error);
+      // a connection that cannot even roll back is closed: PostgreSQL then cancels the transaction itself
+      healthy = await tx.execute('ROLLBACK').then(
+        () => true,
+        () => false,
+      );
+      throw error;
+    } finally {
+      client.off('error', this.onConnectionLost);
+      client.release(!healthy);
     }
   }
 
   /** Ready = the database answers in time and the migrations have been run. */
   async isReady(): Promise<boolean> {
     try {
-      await this.pool.query('SELECT 1 FROM app.payers, app.idempotency_keys LIMIT 0');
+      await this.pool.query(READY);
       return true;
     } catch (error) {
       this.onProblem('storage not ready', storageFailureReason(error));
@@ -74,4 +94,7 @@ export class PostgresDatabase {
   close(): Promise<void> {
     return this.pool.end();
   }
+
+  private readonly onConnectionLost = (error: Error): void =>
+    this.onProblem('database connection lost', storageFailureReason(error));
 }
