@@ -1,0 +1,82 @@
+name: aws
+# The demonstration environment on AWS (docs/aws.md, docs/adr/0019-aws-demo.md). Only by hand: Actions > aws > Run workflow.
+#   deploy    starts the environment if it sleeps, puts the chosen branch on it, then tests it by its public address
+#   start, stop, status   outside of its hours (8:00 to 20:00 in Tunis, Monday to Friday)
+# Nothing runs while the variable AWS_ROLE_ARN of the repository does not exist. No key of AWS is kept on GitHub: the run
+# proves its identity (OIDC), and only the environment `aws` of this repository gets the role, for one hour.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [status, deploy, start, stop]
+        default: status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws
+  cancel-in-progress: false
+
+jobs:
+  demo:
+    name: ${{ inputs.action }}
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      id-token: write # the identity of this run, for AWS
+    environment:
+      name: aws
+      url: ${{ steps.address.outputs.url }}
+    env:
+      ACTION: ${{ inputs.action }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+      - name: Address
+        id: address
+        run: |
+          . infra/aws/lib.sh
+          url=$(output Url)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Start, stop or show (infra/aws/env.sh)
+        run: |
+          case "$ACTION" in
+            deploy) infra/aws/env.sh start ;;
+            *) infra/aws/env.sh "$ACTION" ;;
+          esac
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: inputs.action == 'deploy'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/checkout-web/package-lock.json
+      - if: inputs.action == 'deploy'
+        run: |
+          npm ci
+          npm ci --prefix apps/checkout-web
+      - name: Images, migrations, services, front-end (infra/aws/release.sh)
+        if: inputs.action == 'deploy'
+        run: infra/aws/release.sh
+      - name: Smoke tests, by the public address
+        if: inputs.action == 'deploy'
+        run: npx playwright test --project=smoke
+        env:
+          TARGET_URL: ${{ steps.address.outputs.url }}/api
+      - name: Pages and a whole payment, by the public address
+        if: inputs.action == 'deploy'
+        run: node infra/aws/check.mjs "$URL"
+        env:
+          URL: ${{ steps.address.outputs.url }}
