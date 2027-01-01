@@ -79,6 +79,12 @@ const REPEATED: readonly (readonly [who: string, does: 'reads' | 'sends', type: 
   ['payments-api', 'reads', `import('${API}/application/ports/ledger-reader').LedgerTotals`, 'Ledger.Total'],
   [
     'ledger-worker',
+    'sends',
+    `Omit<import('./services/ledger-worker/src/domain/ledger').AccountBalance, 'currency'>`,
+    `Omit<Ledger.AccountBalance, 'currency'>`, // a string in the domain: the CHECK of the database closes the list
+  ],
+  [
+    'ledger-worker',
     'reads',
     `Omit<import('./services/ledger-worker/src/domain/ledger').PaymentEventFact, 'occurredAt'>`,
     'Events.PaymentEvent',
