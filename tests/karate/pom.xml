@@ -13,8 +13,23 @@
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <karate.version>1.5.0</karate.version>
-    <!-- override with: mvn test -DbaseUrl=http://127.0.0.1:3000 -->
-    <baseUrl>http://localhost:3000</baseUrl>
+    <!-- every value can be overridden on the command line, e.g. mvn test -DbaseUrl=http://127.0.0.1:3300 -Dtags=@smoke -->
+    <baseUrl>http://127.0.0.1:3000</baseUrl>
+    <wiremockUrl></wiremockUrl>
+    <mangopayUrl></mangopayUrl>
+    <prismUrl>http://127.0.0.1:4010</prismUrl>
+    <ledgerUrl></ledgerUrl>
+    <contractsDir>../../contracts</contractsDir>
+    <providerMaxAttempts>3</providerMaxAttempts>
+    <providerTimeoutMs>800</providerTimeoutMs>
+    <tags>~@resilience;~@kafka</tags>
+    <threads>4</threads>
+    <karate.env>local</karate.env>
+    <reportDir>target/karate-reports</reportDir>
+    <karate.log>WARN</karate.log>
+    <!-- how the API stores its data, memory or postgres: selects the kafka-down.feature scenario of that mode (needs an
+         API started with TEST_HOOKS=1). Empty = kafka-down.feature is not run -->
+    <persistence></persistence>
   </properties>
 
   <dependencies>
@@ -45,6 +60,19 @@
           <argLine>-Dfile.encoding=UTF-8</argLine>
           <systemPropertyVariables>
             <baseUrl>${baseUrl}</baseUrl>
+            <wiremockUrl>${wiremockUrl}</wiremockUrl>
+            <mangopayUrl>${mangopayUrl}</mangopayUrl>
+            <prismUrl>${prismUrl}</prismUrl>
+            <ledgerUrl>${ledgerUrl}</ledgerUrl>
+            <contractsDir>${contractsDir}</contractsDir>
+            <providerMaxAttempts>${providerMaxAttempts}</providerMaxAttempts>
+            <providerTimeoutMs>${providerTimeoutMs}</providerTimeoutMs>
+            <tags>${tags}</tags>
+            <threads>${threads}</threads>
+            <karate.env>${karate.env}</karate.env>
+            <reportDir>${reportDir}</reportDir>
+            <karate.log>${karate.log}</karate.log>
+            <persistence>${persistence}</persistence>
           </systemPropertyVariables>
         </configuration>
       </plugin>
