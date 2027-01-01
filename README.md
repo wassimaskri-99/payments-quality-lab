@@ -1,20 +1,85 @@
 # Payments Quality Lab
 
-QA portfolio project: a small payments API (`payments-api`) built on top of the **Mangopay** API, with the tests a fintech or bank QA team expects.
+[![CI](https://github.com/wassimaskri-99/payments-quality-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/wassimaskri-99/payments-quality-lab/actions/workflows/ci.yml)
 
-| Skill | Where | Status |
+A card payment system built on the **Mangopay** API, and the tests a fintech expects around it. They check that money is not taken
+twice, not given back twice, and reaches the ledger, when Mangopay, Kafka, PostgreSQL or a process fails.
+
+A QA portfolio project. Everything runs on a simulator of Mangopay: no real card, no real money.
+
+<img src="docs/images/dashboard.png" width="720" alt="Admin dashboard: alerts, totals of the period, and a ledger without any gap">
+
+## Architecture
+
+```mermaid
+flowchart TB
+  payer((Payer)) --> web
+  admin((Admin)) --> web
+  web["<b>checkout-web</b><br/>Angular"] -->|HTTP| api["<b>payments-api</b><br/>Fastify"]
+  api <-->|"payments, refunds,<br/>notifications"| mangopay["<b>Mangopay</b><br/>simulator"]
+  api -->|"status and event,<br/>one transaction"| paymentsdb[("PostgreSQL<br/>payments")]
+  paymentsdb -->|outbox| kafka{{"Kafka<br/>payments.events"}}
+  kafka --> worker["<b>ledger-worker</b>"]
+  worker -->|"credit or debit,<br/>once"| ledgerdb[("PostgreSQL<br/>ledger")]
+  worker -->|refused| dlq{{"Kafka<br/>rejected messages"}}
+```
+
+| If this fails | What happens |
+| --- | --- |
+| The payer clicks twice, or the answer is lost | same key, one payment |
+| Mangopay is slow or down | retries, then a clear error; the same request can be sent again |
+| A notification never comes | the API reads the result at Mangopay by itself |
+| Kafka is down | the payment is accepted, its event waits in the database |
+| The same event arrives twice | the ledger is credited once |
+| The API dies in the middle of a refund | asked again with the same key: one refund |
+
+Both services follow Clean Architecture, and tests fail when a layer imports what it should not:
+[architecture](docs/architecture.md) · [each flow, its failures and who repairs them](docs/flows.md) · [decisions](docs/adr).
+
+## The application
+
+**A payment**, from the form to its result:
+
+| 1. The amount | 2. The page of Mangopay (simulated) | 3. The confirmed result |
 | --- | --- | --- |
-| OpenAPI / JSON Schema validation | `contracts/`, `tests/support/contract.ts` | ✅ v0.1 |
-| Resilience (timeout, retry, idempotency) | `tests/resilience/` + WireMock | ✅ v0.2 |
-| Contract testing (Pact) | `services/checkout-client/`, `tests/contract/` | ✅ v0.3 |
-| Kafka / event-driven | `services/ledger-worker/`, `tests/events/` | ✅ v0.4 |
-| SQL: schema, constraints, migrations, backup/restore | `services/payments-api/migrations/`, `tests/persistence/`, `docs/data/` | ✅ W0d-1 |
-| Banking domain (BIAN) | `docs/banking/` | ⏳ week 7 |
-| Python (pytest) | `tests-python/` | ⏳ weeks 8-9 |
-| Performance (k6 + JMeter) | `perf/` | ⏳ week 10 |
-| AI-assisted testing | `docs/AI-WORKFLOW.md` | ⏳ week 11 |
+| ![Form with an amount of 42.50 euros](docs/images/pay.png) | ![Simulator: pay, refused by the bank, 3-D Secure failed, cancel](docs/images/mangopay.png) | ![Payment succeeded, with its number and its receipt](docs/images/success.png) |
 
-## Repository layout
+**A refund** by an admin, and the same space on a phone:
+
+| Confirmation: who gets how much | On a phone |
+| --- | --- |
+| ![Refund of 12.50 euros to confirm](docs/images/refund-confirm.png) | <img src="docs/images/mobile-admin.png" width="260" alt="List of the payments on a phone, dark theme"> |
+
+## What is tested
+
+| Question | How | Where |
+| --- | --- | --- |
+| Are the rules right? | unit tests, checked by mutation testing (Stryker, 80 % at least) | `tests/unit` |
+| Does the API keep its contract? | OpenAPI and JSON Schema on every answer, Pact between client and API | `contracts`, `tests/contract` |
+| What if Mangopay fails? | timeouts, 5xx, 429, cut connections, injected with WireMock | `tests/integration/resilience` |
+| What if Kafka, PostgreSQL or a process stops? | real outages and killed processes | `tests/persistence`, `tests/e2e*` |
+| Can somebody see the data of another? | every route of the contract attacked, for each role | `tests/integration/api/access-*` |
+| Does it work for a person? | Playwright on desktop and phone, keyboard only, accessibility (axe) | `tests/front` |
+| Can a non-developer read the tests? | Karate (Gherkin), Postman | `tests/karate`, `tests/postman` |
+| Do the layers hold? | dependency rules, each proved by a planted violation | `tests/architecture` |
+
+The Karate runs end in one page: which suites pass, and which answers of the contract were really seen.
+
+![Karate dashboard: 248 scenarios passed, 98 of 101 answers of the contract seen](docs/images/karate.png)
+
+## Run it
+
+Needs Node 22.
+
+```bash
+npm ci
+npm run front          # simulator + API + front-end: http://127.0.0.1:5173, the password of the admin is shown
+npm run verify         # types, lint, architecture, contracts, duplication, all the tests that need no Docker
+```
+
+With PostgreSQL, Kafka, Karate, Postman, the settings and the environments: [guide](docs/guide.md).
+
+## Repository
 
 ```
 contracts/              OpenAPI (payments-api, Mangopay subset, ledger-view) + JSON Schema of Kafka events  <- single source of truth
@@ -22,12 +87,16 @@ services/
   payments-api/         REST API (Clean Architecture: domain / application / infrastructure / interface / main)
   ledger-worker/        Kafka consumer -> ledger + DLQ (same layers)
   checkout-client/      TypeScript client, Pact consumer
+apps/
+  checkout-web/         checkout front-end (Angular), uses checkout-client
 tests/
   unit/                 domain, use cases with fake ports, mappers, config (no server)
   integration/          api/ · resilience/ (WireMock faults) · events/ (webhook -> bus)
   contract/             Pact consumer + provider verification
   persistence/          real PostgreSQL: constraints, roles, migrations, outages, restart (runs when PERSISTENCE=postgres)
   e2e/                  Kafka end to end (runs when KAFKA_BROKERS is set)
+  e2e-persistence/      Kafka + PostgreSQL: processes killed, dependencies cut (runs when both are set)
+  front/                the front-end in a real browser, on the real chain (own Playwright configuration)
   smoke/                smoke suite run against every deployed environment (TARGET_URL)
   postman/              Postman collection + environment (Newman in CI)
   karate/               Karate (Gherkin) API tests, Maven project
@@ -35,181 +104,12 @@ tests/
 infra/postgres/         init script: databases and roles
 config/env/             test.env · preprod.env · prod.env (non-secret settings per environment)
 scripts/                setup-github.sh (branches, environments, protections) · db/ (migrate, backup, restore, restore drill)
-docs/                   architecture.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · prompts/
+docs/                   guide.md · architecture.md · flows.md · git-workflow.md · adr/ · data/ (schema, backup, personal data) · images/ · prompts/
 ```
 
-## Environments: test, preprod, prod
+## Limits, and what comes next
 
-`develop` → **test** · `release/x.y` → **preprod** · tag `vX.Y.Z` on `main` → **prod** (manual approval). Same pipeline and images; settings in `config/env/`. Smoke tests (`tests/smoke`, `--project=smoke`) run against every deployed environment through `TARGET_URL`. Details: [`docs/git-workflow.md`](docs/git-workflow.md). One-time set-up: `bash scripts/setup-github.sh`.
-
-## Architecture & quality gates
-
-Layers, module rules and test pyramid: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/adr/`](docs/adr).
-`npm run verify` = typecheck (strict) + ESLint/Prettier + architecture rules (dependency-cruiser) + contracts
-(`lint:contracts`) + duplication under 3 % (`lint:dup`, jscpd) + all tests. CI runs the same gates, plus
-`scripts/check-images.sh` (images build, start healthy as a non-root user, pass the smoke, Postman and Karate tests on
-PostgreSQL, keep their data across a restart, stop cleanly) and `npm run db:restore-drill`.
-
-## Coverage and mutation testing
-
-- **Coverage** (`npm run test:coverage`): c8 measures `services/*/src` across the whole Playwright run, including the API and the worker started as `webServer` (they exit on SIGTERM so V8 can write their coverage). CI fails under **90 % of lines** (`.c8rc.json`); HTML report in `reports/coverage/`. Files that only declare types (ports, DTOs) are excluded: TypeScript erases them, there is no line to run. Without `KAFKA_BROKERS` the Kafka code is not run, so the local figure is lower than in CI; the same goes for the PostgreSQL code without `PERSISTENCE=postgres`.
-- **Mutation** (`npm run test:mutation`): Stryker mutates `domain/` and `application/` of both services and runs the unit tests against each mutant (`tests/unit/playwright.config.ts`, no server). CI job `mutation` fails under **80 %**; HTML report in `reports/mutation/`.
-
-## Observability: correlation id, logs, health
-
-- Every response carries **`X-Request-Id`**: the client's value when it is a UUID, otherwise a new UUID. The same id is
-  in every JSON log line of the request (`requestId`), sent to Mangopay and in the `x-request-id` header of the Kafka
-  event ([ADR 0007](docs/adr/0007-correlation-id.md)). Emails are masked in logs (`w***@example.com`); request bodies
-  are never logged.
-- `GET /health` = liveness (process up). `GET /ready` = readiness: `503 NOT_READY` when Kafka is configured but does
-  not answer within `KAFKA_PUBLISH_TIMEOUT_MS`, or when the database does not answer or is not migrated.
-- A storage failure is logged with its SQLSTATE or network code (`details.reason`), never with the values of the row.
-- Metrics: only those of the [KPI catalogue](docs/quality/kpi-catalogue.md) (port `Metrics`; Prometheus in wave 2).
-- Quality rules for every PR: [definition of done](docs/quality/definition-of-done.md). Contracts gate:
-  `npm run lint:contracts`.
-
-## Configuration (environment variables)
-
-Read and validated once at start-up (`services/*/src/main/`); an invalid value stops the process with a clear message.
-Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) only in `.env` or GitHub Environments.
-
-| Variable | Service | Default | Meaning |
-| --- | --- | --- | --- |
-| `PORT` / `HOST` | payments-api | `3000` / `127.0.0.1` | HTTP listener (Playwright starts its own API on `3300` + offset) |
-| `LOG` | payments-api | on | `off` disables the JSON logs |
-| `TEST_HOOKS` | payments-api | `0` | `1` enables `/__test/*` (seeding, event bus switch). Never in preprod/prod |
-| `PROVIDER_MODE` | payments-api | `mock` | `mock` (Prism) or `sandbox` (real Mangopay sandbox, needs the keys) |
-| `MANGOPAY_BASE_URL` | payments-api | mock: `http://127.0.0.1:4010` | Mangopay base URL |
-| `MANGOPAY_CLIENT_ID` / `MANGOPAY_API_KEY` | payments-api | mock values | **Secrets**, required in sandbox mode |
-| `PROVIDER_TIMEOUT_MS` | payments-api | `3000` (50–60000) | Timeout of one Mangopay call |
-| `PROVIDER_MAX_ATTEMPTS` | payments-api | `3` (1–10) | Calls before giving up (5xx, 429, timeout, network) |
-| `PROVIDER_BACKOFF_MS` | payments-api | `100` (0–10000) | First wait between attempts (doubled each time) |
-| `KAFKA_BROKERS` | both | API: none (in-memory bus) · worker: `localhost:9092` | Comma-separated brokers |
-| `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
-| `KAFKA_TOPIC_PREFIX` | both | none | Prefix of the topic, and of the worker's consumer group (`[a-zA-Z0-9._-]`, 40 max): runs sharing one broker stay apart |
-| `KAFKA_PUBLISH_TIMEOUT_MS` | payments-api | `1500` (100–30000) | Publish timeout, also the `/ready` deadline |
-| `KAFKA_GROUP` | ledger-worker | `ledger-worker` | Consumer group |
-| `WORKER_PORT` / `WORKER_HOST` | ledger-worker | `3100` / `127.0.0.1` | ledger-view HTTP listener |
-| `PERSISTENCE` | payments-api | `memory` | `memory` (lost at each restart) or `postgres` |
-| `DB_HOST` / `DB_PORT` | payments-api | `127.0.0.1` / `5432` | PostgreSQL server |
-| `DB_NAME` / `DB_USER` | payments-api | `payments` / `payments_app` | Database and role (DML only) |
-| `DB_PASSWORD` | payments-api | none | **Secret**, required with `postgres`. docker compose fills it from `PAYMENTS_APP_PASSWORD` |
-| `DB_POOL_MAX` | payments-api | `10` (1–100) | Connections per process |
-| `DB_CONNECT_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Wait for a connection (new, or free in the pool) |
-| `DB_QUERY_TIMEOUT_MS` | payments-api | `2000` (50–30000) | Longest statement, then `503 STORAGE_UNAVAILABLE` |
-| `IDEMPOTENCY_LEASE_MS` | payments-api | slowest provider call + 5 s (23600) | How long a running request keeps its key; cannot be shorter than the slowest provider call |
-| `IDEMPOTENCY_WAIT_MS` | payments-api | `10000` (0–60000) | Wait for a running request with the same key, then 409 |
-| `IDEMPOTENCY_TTL_HOURS` | payments-api | `24` (1–720) | How long a response can be replayed |
-| `IDEMPOTENCY_PURGE_INTERVAL_MS` | payments-api | `3600000` (100–86400000) | Time between two purges of expired keys |
-| `POSTGRES_PASSWORD`, `PAYMENTS_*_PASSWORD`, `LEDGER_*_PASSWORD` | docker compose, db scripts | none | **Secrets** of the five database roles, in `.env` (names in `.env.example`) |
-| `POSTGRES_PORT` | docker compose, db scripts | `5432` | Port of PostgreSQL on this machine |
-| `BACKUP_DIR` / `BACKUP_UID` / `BACKUP_GID` | docker compose, db scripts | `./backups` / `1000` / `1000` | Where backups go, and their owner |
-| `API_KAFKA_BROKERS` | docker compose | none | Passed to the API container as `KAFKA_BROKERS` |
-| `PQL_PORT_OFFSET` | tests | `0` | Lane of a parallel run, multiple of 1000 up to 10000: moves every test port (see below) |
-| `MANGOPAY_PLATFORM_WALLET_ID` | payments-api | (wave 2) | Wallet credited by pay-ins ([ADR 0006](docs/adr/0006-card-web-payin.md)); read once pay-ins are wired |
-
-## Two provider modes
-
-- **mock** (default, CI): a local Mangopay mock served by Prism from `contracts/mangopay-subset.yaml`. No keys needed.
-- **sandbox**: the same tests against `https://api.sandbox.mangopay.com` with your own ClientId / API key in `.env`.
-
-## Run
-
-```bash
-npm install
-npx playwright test            # starts the mock + its own API on :3300, runs the tests
-# or with Docker
-docker compose up --build      # mock + API on http://localhost:3000
-docker compose --profile kafka up   # + Redpanda (Kafka) from week 5
-```
-
-Playwright uses its own ports so it never reuses a docker compose API (3000) or worker (3100) by mistake: those run
-without test hooks and without WireMock. Postman and Karate keep targeting :3000 (`npm run api` or docker compose).
-
-### Several runs at once (parallel lanes)
-
-Each worktree runs its own copy of the stack. `PQL_PORT_OFFSET` moves every port; all lanes share one Kafka broker,
-so lane *n* also gets the topic prefix `laneN.` (topic `laneN.payments.events`, group `laneN.ledger-worker`).
-
-| Lane | `PQL_PORT_OFFSET` | API | worker | Prism | WireMock | front |
-| --- | --- | --- | --- | --- | --- | --- |
-| 0 | `0` (default) | 3300 | 3400 | 4010 | 4020 | 5173 |
-| 1 | `1000` | 4300 | 4400 | 5010 | 5020 | 6173 |
-| *n* | `n × 1000` (n ≤ 10) | 3300 + offset | 3400 + offset | 4010 + offset | 4020 + offset | 5173 + offset |
-
-```bash
-PQL_PORT_OFFSET=1000 KAFKA_BROKERS=localhost:9092 npx playwright test   # lane 1, next to lane 0
-```
-
-Two lanes must never use the same offset: `reuseExistingServer` would make the second one test the first one's servers.
-
-## Database (PostgreSQL)
-
-Schema, constraints and their reasons: [`docs/data/schema.md`](docs/data/schema.md) (checked against the migrated
-database by a test). Decisions: [ADR 0009](docs/adr/0009-idempotency-lease.md),
-[ADR 0010](docs/adr/0010-postgresql-access.md). Personal data: [`docs/data/personal-data.md`](docs/data/personal-data.md).
-
-```bash
-# once: in .env, PERSISTENCE=postgres and the five passwords (names in .env.example), e.g. openssl rand -hex 24 for each
-docker compose --profile db up -d --build   # API + PostgreSQL + daily backup
-npm run db:migrate          # backup, then pending migrations; /ready is 503 until this is done
-npm run db:migrate:down     # rolls back the last migration
-npm run db:backup           # both databases, into ./backups
-npm run db:restore -- payments backups/payments-<date>.dump   # docs/data/backup.md
-npm run db:restore-drill    # proves that a backup can be restored (throw-away containers)
-
-PERSISTENCE=postgres npx playwright test   # every test on PostgreSQL + tests/persistence (Docker needed)
-```
-
-Start again from nothing (**deletes the local data**): `docker compose --profile db down -v`, then the first two commands.
-
-The tests start their own PostgreSQL (Testcontainers, port 5440 + lane offset, random passwords): they never use the
-database of docker compose. Each test worker gets its own database.
-
-## Postman / Newman
-
-`tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 16 requests, 26 assertions (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
-
-- **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
-- **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). The CI runs it on every push.
-
-## Karate (Gherkin API tests)
-
-`tests/karate/` is a small Maven project: 16 scenarios: `users.feature` (12: health, readiness + X-Request-Id, create + replay + 422 + read back, missing key, 4 invalid bodies, 3 unreadable bodies, 404) and `webhook.feature` (4: published then duplicate, 3 invalid notifications). Karate prints one `scenarios:` line per feature, then the total. Same API, same rules as Postman, written in Gherkin like a banking QA team would.
-
-```bash
-# needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); API running on :3000
-npm run test:karate                 # or: mvn -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000
-open tests/karate/target/karate-reports/karate-summary.html
-```
-
-## What v0.4 checks — events (Mangopay webhook -> Kafka -> ledger-worker)
-
-- `GET /hooks/mangopay?EventType=&RessourceId=&Date=` (Mangopay's real format; `RessourceId` is their spelling) publishes an event on `payments.events`, key = resource id, value = `contracts/events/payment-event.schema.json`.
-- Mangopay retries until it gets a 200 within 2 s, so duplicates are expected: the same notification (also 5 at once) publishes **one** event. Event bus down -> **503** so Mangopay retries, and the retry is not lost.
-- `ledger-worker` consumes the topic: schema check, **dedup by eventId**, **poison message -> `payments.events.dlq`** with the reason in a header, and keeps going. Events of one payment keep their order (same key, same partition).
-- Without a broker the webhook tests still run (in-memory bus). With `KAFKA_BROKERS` set, the end-to-end Kafka tests run too:
-
-```bash
-docker compose --profile kafka up -d redpanda
-KAFKA_BROKERS=localhost:9092 npx playwright test
-```
-
-## What v0.3 checks — contract testing (Pact)
-
-- `checkout-client` (consumer) records 5 interactions with `payments-api`: create payer, 400 without email, 422 key reused, read payer, 404 unknown payer. This writes `pacts/checkout-client-payments-api.json`.
-- The provider test replays that contract against the real `payments-api` (provider states seed data through `/__test/*` hooks, enabled only with `TEST_HOOKS=1`).
-- Proof it bites: renaming `providerUserId` in the API makes the provider verification fail (1 pact failure) while all functional tests still pass.
-- `npm run test:contract` runs consumer then provider (Playwright project dependencies). `docker compose --profile pact up` starts a local Pact Broker on :9292.
-
-## What v0.2 checks
-
-- **Idempotency**: `POST /users` needs an `Idempotency-Key`; same key + same body = replay (Mangopay called once, even for 20 concurrent calls); same key + other body = 422; first request still running after `IDEMPOTENCY_WAIT_MS` = 409 + `Retry-After`.
-- **Provider faults** injected with **WireMock** in front of the Prism mock: 503 then recovery, always 503, 400 (no retry), 429, slow answers (timeout), connection reset.
-- Retries reuse the same Idempotency-Key, so Mangopay can deduplicate too.
-
-## What v0.1 checks
-
-- Every response of `payments-api` is validated with **ajv** against `contracts/payments-api.yaml`.
-- Negative cases: missing / invalid email, empty name, **unknown field rejected** (Fastify strips unknown fields by default; the API is configured to reject them, and a test guards it).
-- A guard test proves the schema validator is not a no-op.
+- Mangopay is simulated. Before any real refund, two of its answers must be checked in its sandbox ([ADR 0015](docs/adr/0015-refunds.md)).
+- The deployed environments keep their data in memory, so refunds are closed there. PostgreSQL and HTTPS come first.
+- No metrics yet: problems are seen in the logs and on the dashboard.
+- Planned: performance (k6, JMeter), Python tests (pytest), banking domain (BIAN), AI-assisted testing.

@@ -39,7 +39,7 @@ test.describe('KPI catalogue (unit)', () => {
     expect(documentedMetrics().sort(byName)).toEqual(coded().sort(byName));
   });
 
-  test('the catalogue has the 9 metrics asked for', () => {
+  test('the catalogue has the 12 metrics asked for', () => {
     expect(
       documentedMetrics()
         .map(m => m.name)
@@ -49,6 +49,9 @@ test.describe('KPI catalogue (unit)', () => {
       'http_request_duration_seconds',
       'idempotent_replays_total',
       'ledger_entries_total',
+      'outbox_oldest_age_seconds',
+      'outbox_pending',
+      'outbox_published_total',
       'payin_settlement_seconds',
       'payins_total',
       'provider_attempts_total',

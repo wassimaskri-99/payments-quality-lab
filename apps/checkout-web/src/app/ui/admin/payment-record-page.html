@@ -1,0 +1,87 @@
+<h1>Paiement</h1>
+@let result = record.result(); @if (result?.kind === 'failed') {
+<app-failure-notice
+  attempt="findPayment"
+  [failure]="result.failure"
+  [busy]="record.loading()"
+  (retry)="record.retry()"
+/>
+<a routerLink="/admin/paiements">Voir tous les paiements</a>
+} @else if (!result) {
+<p role="status">Chargement du paiement…</p>
+} @else { @let payment = result.value.payment; @let payer = result.value.payer;
+<dl class="facts">
+  <div>
+    <dt>Montant</dt>
+    <dd class="amount">{{ payment.amountInCents | money: payment.currency }}</dd>
+  </div>
+  <div>
+    <dt>Statut</dt>
+    <dd>
+      <span class="status" [class]="payment.status">{{ status[payment.status] }}</span>
+      @if (payment.failureCode) { (code Mangopay {{ payment.failureCode }}) }
+    </dd>
+  </div>
+  <div>
+    <dt>Payeur</dt>
+    <dd>
+      <a [routerLink]="['/admin/payeurs', payer.id]">{{ payer.firstName }} {{ payer.lastName }}</a>
+    </dd>
+    <dd>{{ payer.email }}</dd>
+  </div>
+  <div>
+    <dt>Numéro</dt>
+    <dd>
+      <code>{{ payment.id }}</code>
+    </dd>
+  </div>
+  <div>
+    <dt>Commencé le</dt>
+    <dd>{{ payment.createdAt | date: "d MMMM y 'à' HH:mm" : '' : 'fr' }}</dd>
+  </div>
+  @if (payment.status !== 'CREATED') {
+  <div>
+    <dt>Résultat reçu le</dt>
+    <dd>{{ payment.updatedAt | date: "d MMMM y 'à' HH:mm" : '' : 'fr' }}</dd>
+  </div>
+  }
+</dl>
+<button type="button" class="secondary" [attr.aria-disabled]="record.loading()" (click)="record.retry()">
+  {{ record.loading() ? 'Actualisation…' : 'Actualiser' }}
+</button>
+
+<h2>Remboursements</h2>
+@if (result.value.refunds.length > 0) {
+<table role="table">
+  <caption class="visually-hidden">
+    Remboursements de ce paiement, du plus ancien au plus récent
+  </caption>
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Date</th>
+      <th scope="col" role="columnheader" class="number">Montant</th>
+      <th scope="col" role="columnheader">Statut</th>
+      <th scope="col" role="columnheader">Demandé par</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    @for (refund of result.value.refunds; track refund.id) {
+    <tr role="row">
+      <td role="cell" data-label="Date">{{ refund.createdAt | date: 'dd/MM/yyyy HH:mm' : '' : 'fr' }}</td>
+      <td role="cell" data-label="Montant" class="number">{{ refund.amountInCents | money: refund.currency }}</td>
+      <td role="cell" data-label="Statut">
+        <span class="status" [class]="refund.status">{{ refundStatus[refund.status] }}</span>
+        @if (refund.failureCode) { (code Mangopay {{ refund.failureCode }}) }
+      </td>
+      <td role="cell" data-label="Demandé par">{{ refund.requestedBy }}</td>
+    </tr>
+    }
+  </tbody>
+</table>
+} @else {
+<p>Aucun remboursement.</p>
+} @if (payment.status === 'SUCCEEDED') {
+<app-refund-form [record]="result.value" (changed)="record.refresh()" />
+} @else {
+<p class="hint">Seul un paiement réussi peut être remboursé.</p>
+} }
