@@ -149,8 +149,12 @@ test.describe('Refund, with Mangopay', () => {
     const statuses = Object.fromEntries((refunds as { id: string; status: string }[]).map(r => [r.id, r.status]));
     expect(statuses).toEqual({ [first!.id]: 'CREATED', [twin!.id]: 'SUCCEEDED' });
     expect(after.refundedAmount).toEqual({ value: 1000, currency: 'EUR' });
-    const published = (await (await request.get('/__test/published')).json()) as Published[];
-    expect(published.filter(({ key }) => key === providerRefundId)).toHaveLength(1);
+    // the relay of the outbox publishes after the answer
+    const published = async () =>
+      ((await (await request.get('/__test/published')).json()) as Published[]).filter(
+        ({ key }) => key === providerRefundId,
+      );
+    await expect.poll(async () => (await published()).length).toBe(1);
   });
 
   test('an unknown refund is read once per notification, even when Mangopay is down: 502, 504', async ({ request }) => {
