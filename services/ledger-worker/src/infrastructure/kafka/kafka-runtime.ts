@@ -1,5 +1,6 @@
 import { Kafka, logLevel, type Consumer, type Producer } from 'kafkajs';
 import type { IncomingMessage } from '../../application/ports/ports.js';
+import { headerOf, HEADERS, replaysIn } from './dead-letter-headers.js';
 
 export interface KafkaRuntimeSettings {
   readonly brokers: readonly string[];
@@ -7,16 +8,31 @@ export interface KafkaRuntimeSettings {
   readonly group: string;
 }
 
+/** The part of kafkajs used here. */
+export type KafkaClients = Pick<Kafka, 'admin' | 'producer' | 'consumer'>;
+
+export const connectTo = (brokers: readonly string[]): KafkaClients =>
+  new Kafka({ clientId: 'ledger-worker', brokers: [...brokers], logLevel: logLevel.WARN });
+
 /** Owns the Kafka connections of the worker: topics, consumer loop, DLQ producer. */
 export class KafkaRuntime {
-  private readonly kafka: Kafka;
   readonly producer: Producer;
   private readonly consumer: Consumer;
 
-  constructor(private readonly settings: KafkaRuntimeSettings) {
-    this.kafka = new Kafka({ clientId: 'ledger-worker', brokers: [...settings.brokers], logLevel: logLevel.WARN });
+  /**
+   * `onConsumerStopped`: nothing is read any more, and kafkajs will not try again. It restarts the consumer by itself after a
+   * temporary error only: not after a right withdrawn on the topic, or a defect in `onMessage`.
+   */
+  constructor(
+    private readonly settings: KafkaRuntimeSettings,
+    onConsumerStopped: (error: Error) => void,
+    private readonly kafka: KafkaClients = connectTo(settings.brokers),
+  ) {
     this.producer = this.kafka.producer({ idempotent: true, maxInFlightRequests: 1 });
     this.consumer = this.kafka.consumer({ groupId: settings.group });
+    this.consumer.on(this.consumer.events.CRASH, ({ payload: { error, restart } }) => {
+      if (!restart) onConsumerStopped(error);
+    });
   }
 
   async start(onMessage: (m: IncomingMessage) => Promise<unknown>): Promise<void> {
@@ -31,6 +47,8 @@ export class KafkaRuntime {
           value: message.value?.toString(),
           partition,
           offset: message.offset,
+          requestId: headerOf(message.headers, HEADERS.requestId),
+          replays: replaysIn(message.headers),
         });
       },
     });

@@ -1,4 +1,4 @@
-import type { Email, PayerId, PersonName } from './value-objects.js';
+import { Email, type PayerId, PersonName } from './value-objects.js';
 
 /** Entity: a person who pays on the platform, known at Mangopay as a Natural User (PAYER). */
 export interface Payer {
@@ -15,6 +15,14 @@ export interface PayerIdentity {
   readonly lastName: PersonName;
   readonly email: Email;
 }
+
+/** The identity somebody typed; throws when a part of it is not valid. */
+export const parseIdentity = (raw: { readonly firstName: string; readonly lastName: string; readonly email: string }) =>
+  ({
+    firstName: PersonName.parse(raw.firstName, 'firstName'),
+    lastName: PersonName.parse(raw.lastName, 'lastName'),
+    email: Email.parse(raw.email),
+  }) satisfies PayerIdentity;
 
 export function registerPayer(
   identity: PayerIdentity,

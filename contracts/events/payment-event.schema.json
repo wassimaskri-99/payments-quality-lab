@@ -10,7 +10,7 @@
     "eventId": {
       "type": "string",
       "pattern": "^evt_[a-f0-9]{24}$",
-      "description": "Stable hash of type + resourceId + occurredAt: the same webhook always gives the same eventId"
+      "description": "Stable hash of type + resourceId + occurredAt: the same webhook always gives the same eventId. A result that payments-api read by itself at Mangopay (docs/adr/0013-payin-reconciliation.md) has another one, from type + resourceId only: one per result"
     },
     "type": {
       "type": "string",
@@ -27,12 +27,31 @@
     "receivedAt": { "type": "string", "format": "date-time" },
     "source": { "type": "string", "enum": ["mangopay-webhook"] },
     "payin": {
-      "description": "Present on PAYIN_NORMAL_* events once payments-api knows the pay-in: read again at Mangopay, never taken from the notification.",
+      "description": "Present on PAYIN_NORMAL_* and PAYIN_REFUND_* events once payments-api knows the pay-in: read again at Mangopay, never taken from the notification.",
       "type": "object",
       "additionalProperties": false,
       "required": ["payinId", "status", "amount"],
       "properties": {
         "payinId": { "type": "string", "pattern": "^pay_[a-z0-9]{12}$" },
+        "status": { "type": "string", "enum": ["CREATED", "SUCCEEDED", "FAILED"] },
+        "amount": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "currency"],
+          "properties": {
+            "value": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Integer cents" },
+            "currency": { "type": "string", "enum": ["EUR", "USD", "GBP"] }
+          }
+        }
+      }
+    },
+    "refund": {
+      "description": "Present on PAYIN_REFUND_* events of a refund of ours, always with payin (docs/adr/0015-refunds.md). The names of these events: https://docs.mangopay.com/webhooks/event-types. Sent from PQL-26: ledger-worker must be deployed first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["refundId", "status", "amount"],
+      "properties": {
+        "refundId": { "type": "string", "pattern": "^ref_[a-z0-9]{12}$" },
         "status": { "type": "string", "enum": ["CREATED", "SUCCEEDED", "FAILED"] },
         "amount": {
           "type": "object",
