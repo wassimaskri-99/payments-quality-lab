@@ -109,6 +109,16 @@ test.describe('infra/monitoring/alerts.yml', () => {
     }
   });
 
+  const exprOf = (name: string) => alerts.find(({ alert }) => alert === name)?.expr ?? '';
+
+  test('what the caller did not wait for is a failure: notifications of Mangopay and payments', () => {
+    const slow = rules.filter(({ record }) => record?.startsWith('slo:payment_slow:'));
+    expect(slow.length).toBeGreaterThan(0);
+    for (const expr of [exprOf('WebhookFailing'), ...slow.map(rule => rule.expr)]) {
+      expect(expr).toMatch(/_count\{[^}]*status_class=~"[^"]*aborted/);
+    }
+  });
+
   test('a recorded ratio is used by an alert', () => {
     const used = alerts.map(({ expr }) => expr).join('\n');
     expect(recorded.filter(name => !used.includes(name))).toEqual([]);

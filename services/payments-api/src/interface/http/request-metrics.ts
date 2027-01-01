@@ -24,17 +24,28 @@ function statusClassOf({ statusCode }: FastifyReply): RequestLabels['status_clas
   return statusCode >= 400 ? '4xx' : '2xx';
 }
 
-/** Duration of every request that reached the router, and the creations that only repeated a first answer. */
+/**
+ * Duration of every request that reached the router, and the creations that only repeated a first answer. Measured on the
+ * connection: Fastify calls no hook for a caller that leaves before the answer, and those who waited too long are the worst cases.
+ */
 export function registerRequestMetrics(app: FastifyInstance, metrics: Metrics): void {
-  app.addHook('onResponse', (req, reply, done) => {
-    const route = routeOf(req);
-    const method = METHODS.find(known => known === req.method) ?? 'OTHER';
-    const labels = { method, route, status_class: statusClassOf(reply) };
-    metrics.observe('http_request_duration_seconds', reply.elapsedTime / 1000, labels);
-    const operation = REPLAYABLE[route];
-    if (operation && reply.getHeader('Idempotent-Replayed') === 'true') {
-      metrics.increment('idempotent_replays_total', { operation });
-    }
+  app.addHook('onRequest', (req, reply, done) => {
+    let isMeasured = false;
+    const measure = (statusClass: RequestLabels['status_class']) => {
+      if (isMeasured) return;
+      isMeasured = true;
+      const route = routeOf(req);
+      const method = METHODS.find(known => known === req.method) ?? 'OTHER';
+      const labels = { method, route, status_class: statusClass };
+      metrics.observe('http_request_duration_seconds', reply.elapsedTime / 1000, labels);
+      const operation = REPLAYABLE[route];
+      if (operation && reply.getHeader('Idempotent-Replayed') === 'true') {
+        metrics.increment('idempotent_replays_total', { operation });
+      }
+    };
+    // `close` also follows `finish`; alone, or first, it is the connection that was cut
+    reply.raw.once('finish', () => measure(statusClassOf(reply)));
+    reply.raw.once('close', () => measure('aborted'));
     done();
   });
 }

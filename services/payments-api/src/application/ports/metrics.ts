@@ -42,7 +42,8 @@ export const KPI_CATALOGUE = {
     labels: {
       method: ['GET', 'POST', 'PUT', 'DELETE', 'OTHER'],
       route: HTTP_ROUTES,
-      status_class: ['2xx', '4xx', '5xx'],
+      // aborted: the caller left before the whole answer was sent
+      status_class: ['2xx', '4xx', '5xx', 'aborted'],
     },
   },
   provider_attempts_total: {

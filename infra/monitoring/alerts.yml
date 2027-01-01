@@ -27,24 +27,24 @@ groups:
           / sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[3d]))
       - record: slo:payment_slow:ratio_rate5m
         expr: |
-          1 - sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[5m]))
-          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class="2xx"}[5m]))
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[5m])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[5m]))
       - record: slo:payment_slow:ratio_rate30m
         expr: |
-          1 - sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[30m]))
-          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class="2xx"}[30m]))
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[30m])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[30m]))
       - record: slo:payment_slow:ratio_rate1h
         expr: |
-          1 - sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[1h]))
-          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class="2xx"}[1h]))
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[1h])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[1h]))
       - record: slo:payment_slow:ratio_rate6h
         expr: |
-          1 - sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[6h]))
-          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class="2xx"}[6h]))
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[6h])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[6h]))
       - record: slo:payment_slow:ratio_rate3d
         expr: |
-          1 - sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[3d]))
-          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class="2xx"}[3d]))
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[3d])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[3d]))
       - record: slo:ledger_late:ratio_rate5m
         expr: |
           1 - sum(rate(ledger_delay_seconds_bucket{le="60"}[5m]))
@@ -94,7 +94,7 @@ groups:
             or
             (slo:payment_slow:ratio_rate6h > 6 * 0.05 and slo:payment_slow:ratio_rate30m > 6 * 0.05)
           )
-          and sum(increase(http_request_duration_seconds_count{route="/payins",method="POST",status_class="2xx"}[1h])) >= 20
+          and sum(increase(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[1h])) >= 20
         labels: { severity: page }
         annotations:
           summary: Payments start too slowly (SLO 2, 95 % under 2.5 s)
@@ -164,7 +164,7 @@ groups:
       - alert: WebhookFailing
         expr: |
           1 - (sum(rate(http_request_duration_seconds_bucket{route="/hooks/mangopay",status_class="2xx",le="2"}[15m])) or vector(0))
-            / sum(rate(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx"}[15m])) > 0.5
+            / sum(rate(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx|aborted"}[15m])) > 0.5
           and sum(increase(http_request_duration_seconds_count{route="/hooks/mangopay"}[15m])) >= 10
         for: 5m
         labels: { severity: page }

@@ -6,7 +6,7 @@ Quatre promesses, sur 30 jours glissants. Mesurées avec les métriques du [cata
 | SLO | Ce qui est compté | Objectif | Budget d'erreur |
 |---|---|---|---|
 | 1. Disponibilité | part des requêtes des clients sans `5xx` : `http_request_duration_seconds_count` | 99,5 % | 0,5 % : 5 requêtes sur 1 000, ou 3 h 36 de panne totale |
-| 2. Latence du paiement | part des `POST /payins` réussis en moins de 2,5 s : `http_request_duration_seconds_bucket` | 95 % | 5 % |
+| 2. Latence du paiement | part des `POST /payins` réussis en moins de 2,5 s, parmi les réussis et les abandonnés : `http_request_duration_seconds_bucket` | 95 % | 5 % |
 | 3. Délai jusqu'au ledger | part des écritures enregistrées moins de 60 s après que l'API connaît le résultat : `ledger_delay_seconds_bucket` | 99 % | 1 % |
 | 4. Argent juste | le ledger et les paiements sont d'accord au centime : `dashboard_alerts{alert="LEDGER_GAP"}`, détail dans `reconciliation_gap` | toujours | **aucun** |
 
@@ -15,7 +15,9 @@ Quatre promesses, sur 30 jours glissants. Mesurées avec les métriques du [cata
 - **SLO 1** : `/health`, `/ready` et les adresses inconnues ne sont pas des clients. `/hooks/mangopay` non plus : n'importe qui peut
   l'appeler et provoquer des `502`. Il a son alerte, [WebhookFailing](../runbooks/WebhookFailing.md). Les pannes de Mangopay **sont** comptées :
   le payeur les voit.
-- **SLO 2** : Mangopay est appelé pendant la requête. Un délai de 3 s dépassé, puis une reprise, c'est une requête lente.
+- **SLO 2** : Mangopay est appelé pendant la requête. Un délai de 3 s dépassé, puis une reprise, c'est une requête lente. Un payeur qui
+  part avant la réponse (`aborted`) est un échec, même s'il est parti vite : on ne sait pas ce qu'il aurait attendu. Un refus (`4xx`, `5xx`)
+  n'est pas une lenteur : il n'est pas compté ici.
 - **SLO 3** : commence quand l'API connaît le résultat, par une notification ou par sa propre lecture. Le temps que Mangopay met à
   notifier n'y est pas : [NOTIFICATIONS_MISSING](../runbooks/NOTIFICATIONS_MISSING.md) le surveille. Un worker arrêté n'enregistre rien,
   donc ne mesure rien : c'est le SLO 4 qui le voit.

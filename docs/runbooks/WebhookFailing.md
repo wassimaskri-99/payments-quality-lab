@@ -18,7 +18,7 @@ Mangopay compte comme échec tout ce qui n'est pas un `200` en 2 s.
 
 - `503` : PostgreSQL, ou Kafka en mode `memory`. `curl -s http://127.0.0.1:3000/ready` dit lequel.
 - `502` ou `504` : nous relisons chaque résultat chez Mangopay, et il ne répond pas ou ne confirme pas. En masse avec des identifiants inconnus : des notifications forgées. Filtrer les adresses IP au proxy.
-- `200` mais lent : la relecture chez Mangopay prend plus de 2 s. Attendre : il renvoie pendant 3 jours, et un doublon est sans effet.
+- `aborted`, ou `200` mais lent : la relecture chez Mangopay prend plus de 2 s. Attendre : il renvoie pendant 3 jours, et un doublon est sans effet.
 
 ## Vérifier
 
