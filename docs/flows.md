@@ -251,15 +251,18 @@ sequenceDiagram
   R->>D: published_at, commit
   K->>W: message
   W->>W: schema, key = resource id
-  W->>L: processed event + entry, one statement
+  W->>L: processed event + entry + its two postings, one statement
+  L->>L: at the commit, debits = credits or nothing is stored
   W->>K: commit the offset
 ```
 
-| Event | Entry in the ledger |
-| --- | --- |
-| `PAYIN_NORMAL_SUCCEEDED` with a pay-in `SUCCEEDED` | credit of the amount of the pay-in |
-| `PAYIN_REFUND_SUCCEEDED` with a refund `SUCCEEDED` | debit of the amount of the refund |
-| `PAYIN_NORMAL_FAILED`, `PAYIN_REFUND_FAILED`, any other, or without a pay-in | none, the event is only recorded |
+| Event | Entry in the ledger | Postings |
+| --- | --- | --- |
+| `PAYIN_NORMAL_SUCCEEDED` with a pay-in `SUCCEEDED` | credit of the amount of the pay-in | debit `mangopay_clearing`, credit `beneficiary_payable` |
+| `PAYIN_REFUND_SUCCEEDED` with a refund `SUCCEEDED` | debit of the amount of the refund | debit `beneficiary_payable`, credit `mangopay_clearing` |
+| `PAYIN_NORMAL_FAILED`, `PAYIN_REFUND_FAILED`, any other, or without a pay-in | none, the event is only recorded | none |
+
+`GET /balances` of the worker gives the balance of both accounts, always equal ([ADR 0017](adr/0017-double-entry-ledger.md)).
 
 **States of an event.** Pending, published (purged after 30 days). In the ledger: `recorded`, `duplicate`,
 `already-credited`, `already-debited`, or rejected (flow 9). A refund can be debited before its pay-in is credited: their
@@ -278,6 +281,7 @@ keys differ, and a sum does not mind.
 | Relay cut from the network | rows locked, then freed by PostgreSQL | any relay | `persistence/outbox.spec.ts` |
 | PostgreSQL of the ledger down | the message in Kafka, offset not committed | the worker: kafkajs restarts its consumer | `e2e-persistence/outbox.e2e.spec.ts`, `unit/ledger-worker/ledger.spec.ts` |
 | Worker killed between the entry and the offset | the entry | Kafka gives the message again: `duplicate` | `e2e/kafka.e2e.spec.ts` (the same message twice) |
+| An entry without its postings, or not balanced (defect, or a worker older than the schema) | nothing: refused at the commit, the message goes to the rejected topic | [send it again](#send-them-again) once repaired | `persistence/double-entry.spec.ts` |
 | The consumer cannot go on (right withdrawn, defect) | the messages in Kafka | the worker exits with 1, its supervisor starts it again | `unit/ledger-worker/kafka-runtime.spec.ts` |
 
 ### An event that Kafka always refuses

@@ -48,7 +48,7 @@ flowchart LR
 
 ### ledger-worker
 
-`domain/ledger.ts` (which event moves money: pure) · `application/use-cases/process-payment-event.ts`, `replay-dead-letters.ts` (what an operator sends again) + ports (`EventValidator`, `DeadLetterPublisher`, `DeadLetterQueue`, `LedgerRepository`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher and reader, `persistence/`: memory or PostgreSQL, dedup by eventId) · `interface/http/ledger-view.ts`, `interface/cli/dlq-replay.command.ts` · `main/config.ts` (env read and validated once) + `main/worker.ts`, `main/dlq-replay.ts`.
+`domain/ledger.ts` (which event moves money, and its two postings: pure, [ADR 0017](adr/0017-double-entry-ledger.md)) · `application/use-cases/process-payment-event.ts`, `replay-dead-letters.ts` (what an operator sends again) + ports (`EventValidator`, `DeadLetterPublisher`, `DeadLetterQueue`, `LedgerRepository`) · `infrastructure/` (ajv validator, Kafka runtime, DLQ publisher and reader, `persistence/`: memory or PostgreSQL, dedup by eventId) · `interface/http/ledger-view.ts`, `interface/cli/dlq-replay.command.ts` · `main/config.ts` (env read and validated once) + `main/worker.ts`, `main/dlq-replay.ts`.
 
 ### Structured data at each boundary
 
