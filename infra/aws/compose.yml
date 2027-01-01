@@ -47,6 +47,11 @@ services:
       # containers is believed (PQL-53)
       TRUSTED_PROXIES: 172.30.0.0/24
       BEHIND_HTTPS: 1
+      # as in production (config/env/prod.env): a demonstration is open to everybody
+      RATE_LIMIT_CREATIONS_PER_MINUTE: 30
+      RATE_LIMIT_PASSWORDS_PER_MINUTE: 20
+      RATE_LIMIT_WEBHOOK_PER_MINUTE: 600
+      # no METRICS_PORT: no Prometheus here
     volumes: ['./rds-ca.pem:/certificates/rds-ca.pem:ro']
     stop_grace_period: 120s # as in docker-compose.yml
 
