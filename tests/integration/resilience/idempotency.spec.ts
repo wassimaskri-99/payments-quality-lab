@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { validateAgainst } from '@support/contract';
 import { newKey } from '@support/keys';
-import { resetWireMock, userCalls } from '@support/wiremock';
+import { aPayment, pay } from '@support/payins';
+import { asNewUser } from '@support/sessions';
+import { payinCalls, resetWireMock, userCalls } from '@support/wiremock';
 
 const body = { firstName: 'Wassim', lastName: 'Askri', email: 'wassim@example.com' };
 
@@ -58,11 +60,28 @@ test.describe('Idempotency — a payer is never created twice', () => {
     expect(await userCalls()).toHaveLength(1);
   });
 
-  test('the key is forwarded to Mangopay so its side is idempotent too', async ({ request }) => {
-    const key = newKey();
-    await request.post('/users', { headers: { 'Idempotency-Key': key }, data: body });
+  test('one key used at the same time for a payer and for two payments: one is done, the others are refused', async ({
+    request,
+  }) => {
+    const owner = await asNewUser(request);
+    const payment = aPayment(owner.payerId);
+    await resetWireMock(); // forgets the call of that payer
+    const headers = { ...owner.headers, 'Idempotency-Key': newKey() };
+    const responses = await Promise.all([
+      request.post('/users', { headers, data: body }),
+      pay(request, payment, headers),
+      pay(request, { ...payment, amount: { value: 2600, currency: 'EUR' } }, headers),
+    ]);
+    expect(responses.map(r => r.status()).sort()).toEqual([201, 422, 422]);
+    expect([...(await userCalls()), ...(await payinCalls())]).toHaveLength(1);
+  });
+
+  test('two clients never share a key at Mangopay, even with the same body', async ({ request }) => {
+    for (const key of [newKey(), newKey()]) {
+      await request.post('/users', { headers: { 'Idempotency-Key': key }, data: body });
+    }
     const calls = await userCalls();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.headers['Idempotency-Key']).toBe(key);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.headers['Idempotency-Key']).not.toBe(calls[1]?.headers['Idempotency-Key']);
   });
 });

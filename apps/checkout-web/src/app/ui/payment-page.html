@@ -1,0 +1,65 @@
+@let result = view();
+<div role="status">
+  @if (result?.kind === 'found') { @switch (result.payment.status) { @case ('SUCCEEDED') {
+  <h1>Paiement réussi</h1>
+  <p class="lead">Merci, votre paiement est confirmé.</p>
+  } @case ('FAILED') {
+  <h1>Le paiement n'a pas abouti</h1>
+  <p class="lead">{{ declineReason(result.payment.failureCode) }} Aucun paiement n'a été enregistré.</p>
+  } @default {
+  <h1>Paiement en attente</h1>
+  @if (result.waiting) {
+  <p class="lead">Nous attendons la confirmation de Mangopay. Cela prend quelques secondes.</p>
+  } @else {
+  <p class="lead">
+    La confirmation n'est pas encore arrivée. Ne payez pas une seconde fois : vérifiez dans un instant.
+  </p>
+  } } } } @else {
+  <h1>Votre paiement</h1>
+  @if (!result) {
+  <p>Chargement de votre paiement…</p>
+  } }
+</div>
+
+@if (result?.kind === 'found') { @let payment = result.payment;
+<dl>
+  <div>
+    <dt>Montant</dt>
+    <dd>{{ payment.amountInCents | money: payment.currency }}</dd>
+  </div>
+  @if (payment.refundedInCents > 0) {
+  <div>
+    <dt>Remboursé</dt>
+    <dd>{{ payment.refundedInCents | money: payment.currency }}</dd>
+  </div>
+  }
+  <div>
+    <dt>Date</dt>
+    <dd>{{ payment.createdAt | date: "d MMMM y 'à' HH:mm" : '' : 'fr' }}</dd>
+  </div>
+  <div>
+    <dt>Numéro de paiement</dt>
+    <dd>
+      <code>{{ payment.id }}</code>
+    </dd>
+  </div>
+</dl>
+@if (payment.status === 'CREATED' && !result.waiting) {
+<p>
+  <button type="button" class="secondary" [attr.aria-disabled]="loading()" (click)="followAgain()">
+    Vérifier de nouveau
+  </button>
+</p>
+}
+<div class="actions">
+  @switch (payment.status) { @case ('SUCCEEDED') {
+  <a [routerLink]="['/espace/paiements', payment.id, 'recu']">Voir le reçu</a>
+  } @case ('FAILED') {
+  <a routerLink="/espace/payer">Réessayer le paiement</a>
+  } }
+  <a routerLink="/espace">Voir mes paiements</a>
+</div>
+} @else if (result?.kind === 'failed') {
+<app-failure-notice attempt="findPayment" [failure]="result.failure" [busy]="loading()" (retry)="followAgain()" />
+<a routerLink="/espace">Voir mes paiements</a>
+}
