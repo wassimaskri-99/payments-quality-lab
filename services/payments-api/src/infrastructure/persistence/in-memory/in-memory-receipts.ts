@@ -22,6 +22,11 @@ export class InMemoryReceipts {
     };
   }
 
+  /** Whether a notification of this type was accepted for this resource. */
+  has(type: string, resourceId: string): boolean {
+    return [...this.receipts.values()].some(r => r.type === type && r.resourceId === resourceId);
+  }
+
   /** Forgets the receipts older than `before`, and returns how many. */
   purge(before: Date): Promise<number> {
     const old = [...this.receipts].filter(([, { receivedAt }]) => receivedAt < before);

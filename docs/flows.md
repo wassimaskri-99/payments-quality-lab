@@ -472,6 +472,7 @@ The ledger is read first: a result stored between the two readings is then a rec
 | `FAILURE_RATE_HIGH` | more than 10 % of at least 10 finished pay-ins of the period failed |
 | `PAYINS_WITHOUT_RESULT` | a pay-in is `CREATED` for more than 20 minutes |
 | `REFUNDS_WITHOUT_RESULT` | a refund is `CREATED` for more than 5 minutes |
+| `NOTIFICATIONS_MISSING` | the last 3 pay-ins that succeeded, or that failed, in 3 days at most, were settled without a notification |
 | `LEDGER_GAP` | the gap is more than what was settled in the last 5 minutes |
 | `LEDGER_UNAVAILABLE` | `LEDGER_URL` is not set, or the worker does not answer |
 

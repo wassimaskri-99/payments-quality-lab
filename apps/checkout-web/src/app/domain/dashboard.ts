@@ -31,7 +31,12 @@ export interface LedgerLine {
 }
 
 export type Alert =
-  'FAILURE_RATE_HIGH' | 'PAYINS_WITHOUT_RESULT' | 'REFUNDS_WITHOUT_RESULT' | 'LEDGER_GAP' | 'LEDGER_UNAVAILABLE';
+  | 'FAILURE_RATE_HIGH'
+  | 'PAYINS_WITHOUT_RESULT'
+  | 'REFUNDS_WITHOUT_RESULT'
+  | 'NOTIFICATIONS_MISSING'
+  | 'LEDGER_GAP'
+  | 'LEDGER_UNAVAILABLE';
 
 export interface Dashboard {
   /** ISO 8601. */

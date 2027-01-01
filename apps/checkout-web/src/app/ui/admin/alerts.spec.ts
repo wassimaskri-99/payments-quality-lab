@@ -44,6 +44,13 @@ describe('alertLine', () => {
     expect(text).toMatch(/^3 paiements sans résultat.* 1 paiement que nous/);
   });
 
+  it('no notification any more: where to look, and no list can help', () => {
+    expect(alertLine('NOTIFICATIONS_MISSING', dashboard)).toEqual({
+      alert: 'NOTIFICATIONS_MISSING',
+      text: expect.stringContaining('Vérifiez les notifications (hooks)'),
+    });
+  });
+
   it('a gap with the ledger: only the currency concerned, in its own money', () => {
     const { text, payments } = alertLine('LEDGER_GAP', dashboard);
     expect(text).toMatch(/Écart : -10,50\s£GB\.$/);
