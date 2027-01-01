@@ -72,7 +72,7 @@ and says nothing of a partial one. *Totals of the ledger by events back to the A
 older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose. When Mangopay did make it, its
 notification still records it, whenever it comes (see above); a refund that Mangopay never made cannot be closed: its amount
 stays reserved and the alert stays on.
-All this holds with `PERSISTENCE=postgres` only. With `memory` (today every file of `config/env/`), a restart forgets the pay-ins and
+All this holds with `PERSISTENCE=postgres` only. With `memory` (every file of `config/env/` until 2027-01-01), a restart forgets the pay-ins and
 the refunds, one without an answer included, and the ledger, which does not forget at the same moment, then shows a gap. No refund of a refund, no dispute.
 
 **To check in the official doc.** `Fees` of 0
@@ -88,4 +88,4 @@ steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h
 
 **Decided by the owner (2026-12-25).** No refund on a deployed environment before PostgreSQL: `REFUNDS_ENABLED=0` in
 `config/env/*.env` answers `403 FORBIDDEN`. In memory, a restart forgets a refund and the amount it reserves, so it could be made
-twice. A test refuses `REFUNDS_ENABLED=1` with `PERSISTENCE=memory` in these files.
+twice. A test refuses `REFUNDS_ENABLED=1` with `PERSISTENCE=memory` in these files. Since 2027-01-01 they use PostgreSQL: open on `test`, still closed on `preprod` and `prod`, which can reach the sandbox (checks above).
