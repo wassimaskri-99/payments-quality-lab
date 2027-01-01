@@ -9,6 +9,13 @@ ledgerRepositorySuite(
   'memory',
   () => ledger,
   eventId => Promise.resolve(ledger.entries.filter(e => e.eventId === eventId)),
+  eventId =>
+    Promise.resolve(
+      ledger.postings
+        .filter(p => p.eventId === eventId)
+        .map(({ account, direction, amountCents, currency }) => ({ account, direction, amountCents, currency }))
+        .sort((a, b) => a.account.localeCompare(b.account)),
+    ),
 );
 
 test('the in-memory ledger lists the latest events only', async () => {

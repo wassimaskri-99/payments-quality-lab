@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appSettings, ledgerAppSettings, refusal, sql } from '@support/database';
-import { insert, type Row } from '@support/insert';
+import { insert, insertEntry, type Row } from '@support/insert';
 import { expect, test } from '@support/persistence-test';
 
 // Pay-ins, webhook, outbox and ledger: like constraints.spec.ts, the database refuses what the domain forbids.
@@ -66,6 +66,14 @@ const entry = (changes: Row = {}): Row => ({
   direction: 'credit',
   ...changes,
 });
+const posting = (changes: Row = {}): Row => ({
+  entry_id: 1_000_000, // no such entry: the checks of the row come first
+  account: 'mangopay_clearing',
+  direction: 'debit',
+  amount_cents: 1,
+  currency: 'EUR',
+  ...changes,
+});
 
 const TABLES = {
   payins: payin,
@@ -74,6 +82,7 @@ const TABLES = {
   outbox,
   processed_events: processed,
   ledger_entries: entry,
+  ledger_postings: posting,
 } as const;
 type Table = keyof typeof TABLES;
 interface Databases {
@@ -81,11 +90,12 @@ interface Databases {
   readonly ledgerDatabase: string;
 }
 const roleOf = (table: Table, { database, ledgerDatabase }: Databases) =>
-  table === 'processed_events' || table === 'ledger_entries'
+  ['processed_events', 'ledger_entries', 'ledger_postings'].includes(table)
     ? ledgerAppSettings(ledgerDatabase)
     : appSettings(database);
 const refusalOf = (table: Table, changes: Row, databases: Databases) => {
-  const { statement, values } = insert(table, TABLES[table](changes));
+  const row = TABLES[table](changes);
+  const { statement, values } = table === 'ledger_entries' ? insertEntry(row) : insert(table, row);
   return refusal(roleOf(table, databases), statement, values);
 };
 
@@ -141,6 +151,10 @@ const refused: [Table, Row, constraint: string][] = [
   ['ledger_entries', { direction: 'debit' }, 'chk_ledger_entries_direction_refund_id'],
   ['ledger_entries', { refund_id: REFUND }, 'chk_ledger_entries_direction_refund_id'],
   ['ledger_entries', { direction: 'debit', refund_id: 'refund_m_1' }, 'chk_ledger_entries_refund_id'],
+  ['ledger_postings', { account: 'fees' }, 'chk_ledger_postings_account'],
+  ['ledger_postings', { direction: 'refund' }, 'chk_ledger_postings_direction'],
+  ['ledger_postings', { amount_cents: 0 }, 'chk_ledger_postings_amount_cents'],
+  ['ledger_postings', { currency: 'CHF' }, 'chk_ledger_postings_currency'],
 ];
 
 test.describe('Constraints of the payment tables (persistence)', () => {
@@ -247,6 +261,7 @@ test.describe('Constraints of the payment tables (persistence)', () => {
     ['payins', { payer_id: 'usr_unknown00000' }, 'fk_payins_payer_id'],
     ['payin_status_history', { payin_id: 'pay_unknown00000' }, 'fk_payin_status_history_payin_id'],
     ['ledger_entries', { event_id: `evt_${'0'.repeat(24)}` }, 'fk_ledger_entries_event_id'],
+    ['ledger_postings', {}, 'fk_ledger_postings_entry_id'],
   ] as const) {
     test(`${table} refuses an unknown parent (${constraint})`, async ({ database, ledgerDatabase }) => {
       expect(await refusalOf(table, changes, { database, ledgerDatabase })).toEqual({ code: FOREIGN_KEY, constraint });

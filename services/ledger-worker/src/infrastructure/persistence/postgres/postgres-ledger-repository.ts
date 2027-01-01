@@ -9,7 +9,13 @@ import {
   type RecordedEvent,
   type RecordOutcome,
 } from '../../../application/ports/ledger-repository.js';
-import type { LedgerEntry } from '../../../domain/ledger.js';
+import {
+  type AccountBalance,
+  type AccountSums,
+  balanceOf,
+  type LedgerEntry,
+  postingsOf,
+} from '../../../domain/ledger.js';
 
 export type LedgerDatabaseSettings = Required<Pick<PoolConfig, 'host' | 'port' | 'database' | 'user' | 'password'>> & {
   readonly timeoutMs: number;
@@ -27,9 +33,10 @@ interface ProcessedEventRow {
   readonly direction: LedgerEntry['direction'] | null;
 }
 
-// One statement, so event and entry are written together or not at all. Nothing for a duplicate. A second credit of the
+// One statement, so event, entry and postings are written together or not at all. Nothing for a duplicate. A second credit of the
 // same pay-in, or debit of the same refund, is skipped by the indexes uq_ledger_entries_payin_credit and _refund_debit, also
-// between two workers.
+// between two workers; an entry that is skipped has no posting. At the commit, chk_ledger_entries_balanced refuses an entry whose
+// postings are missing or not balanced.
 const RECORD = `
   WITH recorded AS (
     INSERT INTO app.processed_events (event_id, type, resource_id, occurred_at, partition, "offset")
@@ -40,7 +47,10 @@ const RECORD = `
     INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, direction, refund_id)
     SELECT event_id, $7, $8, $9, $10, $11 FROM recorded WHERE $7::text IS NOT NULL
     ON CONFLICT DO NOTHING
-    RETURNING event_id
+    RETURNING id
+  ), postings AS (
+    INSERT INTO app.ledger_postings (entry_id, account, direction, amount_cents, currency)
+    SELECT entry.id, posting.* FROM entry, unnest($12::text[], $13::text[], $14::bigint[], $15::text[]) AS posting
   )
   SELECT (SELECT count(*)::int FROM recorded) AS events, (SELECT count(*)::int FROM entry) AS entries`;
 const LIST = `
@@ -53,6 +63,11 @@ const TOTALS = `
   SELECT currency, coalesce(sum(amount_cents) FILTER (WHERE direction = 'credit'), 0)::float8 AS credits,
          coalesce(sum(amount_cents) FILTER (WHERE direction = 'debit'), 0)::float8 AS debits
   FROM app.ledger_entries GROUP BY currency ORDER BY currency`; // exact up to 2^53 cents
+
+const BALANCES = `
+  SELECT account, currency, coalesce(sum(amount_cents) FILTER (WHERE direction = 'debit'), 0)::float8 AS debits,
+         coalesce(sum(amount_cents) FILTER (WHERE direction = 'credit'), 0)::float8 AS credits
+  FROM app.ledger_postings GROUP BY account, currency ORDER BY account, currency`; // exact up to 2^53 cents
 
 // SQLSTATE classes that no retry can fix: 22 data exception, 23 constraint violation
 const PERMANENT = /^(22|23)/;
@@ -83,6 +98,16 @@ const toRecordedEvent = (row: ProcessedEventRow): RecordedEvent => ({
     : { amount: { value: Number(row.amount_cents), currency: row.currency }, direction: row.direction }),
 });
 
+/** Parameters 7 to 15 of RECORD: the entry, then its postings, one array for each column. */
+function valuesOf(entry: LedgerEntry | undefined): unknown[] {
+  const postings = entry ? postingsOf(entry) : [];
+  return [
+    ...[entry?.payinId, entry?.amountCents, entry?.currency, entry?.direction, entry?.refundId],
+    ...[postings.map(p => p.account), postings.map(p => p.direction)],
+    ...[postings.map(p => p.amountCents), postings.map(p => p.currency)],
+  ];
+}
+
 export class PostgresLedgerRepository implements LedgerRepository {
   private readonly pool: Pool;
 
@@ -100,10 +125,9 @@ export class PostgresLedgerRepository implements LedgerRepository {
   }
 
   async record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome> {
-    const [written] = await this.query<{ events: number; entries: number }>(RECORD, [
-      ...[event.eventId, event.type, event.resourceId, event.occurredAt, event.partition, event.offset],
-      ...[entry?.payinId, entry?.amountCents, entry?.currency, entry?.direction, entry?.refundId],
-    ]);
+    const { eventId, type, resourceId, occurredAt, partition, offset } = event;
+    const values = [eventId, type, resourceId, occurredAt, partition, offset, ...valuesOf(entry)];
+    const [written] = await this.query<{ events: number; entries: number }>(RECORD, values);
     if (written?.events !== 1) return 'duplicate';
     return entry && written.entries === 0 ? alreadyBooked(entry) : 'recorded';
   }
@@ -114,6 +138,10 @@ export class PostgresLedgerRepository implements LedgerRepository {
 
   totals(): Promise<readonly LedgerTotal[]> {
     return this.query<LedgerTotal>(TOTALS, []);
+  }
+
+  async balances(): Promise<readonly AccountBalance[]> {
+    return (await this.query<AccountSums>(BALANCES, [])).map(balanceOf);
   }
 
   close(): Promise<void> {

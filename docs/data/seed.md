@@ -31,7 +31,7 @@ et la réconciliation ([ADR 0013](../adr/0013-payin-reconciliation.md)) écrit u
 | 2, trois jours après | un admin lui rend 19,90 sur 49,90 : `ref_seed00000001`, un débit dans le ledger | SUCCEEDED | — |
 | 12 | est encore sur la page de paiement ; son événement attend dans l'outbox | CREATED | — |
 
-Vérifié par `tests/persistence/seed.spec.ts` : les crédits du ledger sont égaux aux pay-ins réussis, devise par devise, et son débit au remboursement ;
+Vérifié par `tests/persistence/seed.spec.ts` : les crédits du ledger sont égaux aux pay-ins réussis, devise par devise, et son débit au remboursement ; chaque transaction a ses deux écritures ;
 les valeurs respectent le domaine et le schéma des événements ; les `eventId` sont ceux que l'API calculerait.
 
 Le bloc `payin` des événements est celui du contrat, comme l'API l'écrit.

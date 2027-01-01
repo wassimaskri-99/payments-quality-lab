@@ -1,4 +1,4 @@
-import type { LedgerEntry } from '../../domain/ledger.js';
+import type { AccountBalance, LedgerEntry } from '../../domain/ledger.js';
 
 /** An event read from the bus, and where it was read. */
 export interface ProcessedEvent {
@@ -33,14 +33,16 @@ export interface LedgerTotal {
 /** Storage of the ledger. Append-only: nothing is ever changed or deleted. */
 export interface LedgerRepository {
   /**
-   * Stores the event, and its entry when it has one: both or none. Rejects with EventRefused when the storage can
-   * never accept this event; any other rejection is temporary (read the message again later).
+   * Stores the event, and its entry with its postings (postingsOf) when it has one: all or none. Rejects with EventRefused
+   * when the storage can never accept this event; any other rejection is temporary (read the message again later).
    */
   record(event: ProcessedEvent, entry: LedgerEntry | undefined): Promise<RecordOutcome>;
   /** The latest events (MAX_LISTED at most), oldest first. */
   list(resourceId?: string): Promise<readonly RecordedEvent[]>;
   /** One item for each currency with at least one entry, in alphabetical order. */
   totals(): Promise<readonly LedgerTotal[]>;
+  /** One item for each account and currency with at least one posting, by account then currency. */
+  balances(): Promise<readonly AccountBalance[]>;
 }
 
 /** The outcome of an entry that another event has already made. */

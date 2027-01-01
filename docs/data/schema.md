@@ -2,13 +2,13 @@
 
 Deux bases PostgreSQL 18, une par service, chacune avec un schéma `app`. Aucun service ne lit la base de l'autre.
 Ce document est **vérifié** : `tests/persistence/schema-drift.spec.ts` compare au catalogue de la base migrée
-les colonnes, les contraintes, les index, les droits et les colonnes du diagramme. Les types et les marques PK/UK du
+les colonnes, les contraintes, les index, les triggers, les droits et les colonnes du diagramme. Les types et les marques PK/UK du
 diagramme, ainsi que les colonnes « Pourquoi », ne sont pas comparés.
 
 | Base | Service | Rôle DDL (migrations, sauvegardes) | Rôle d'exécution (DML) | Tables |
 |---|---|---|---|---|
 | `payments` | payments-api | `payments_migrator` | `payments_app` | `payers`, `accounts`, `sessions`, `login_attempts`, `idempotency_keys`, `payins`, `payin_status_history`, `refunds`, `webhook_receipts`, `outbox` |
-| `ledger` | ledger-worker | `ledger_migrator` | `ledger_app` | `processed_events`, `ledger_entries` |
+| `ledger` | ledger-worker | `ledger_migrator` | `ledger_app` | `processed_events`, `ledger_entries`, `ledger_postings` |
 
 ## Diagramme (base payments)
 
@@ -134,7 +134,15 @@ erDiagram
     timestamptz recorded_at
     text refund_id UK
   }
+  ledger_postings {
+    bigint entry_id PK,FK
+    text account PK
+    text direction
+    bigint amount_cents
+    char currency
+  }
   processed_events ||--o| ledger_entries : "moves money"
+  ledger_entries ||--|{ ledger_postings : "debits = credits"
 ```
 
 ## Relations
@@ -151,6 +159,8 @@ erDiagram
 - `ledger_entries.payin_id` et `refund_id` sont des **liens logiques**, sans FK : le pay-in est dans la base d'un autre service.
 - `ledger_entries.event_id` → `processed_events` : vraie FK (`ON DELETE RESTRICT`) ; les deux lignes sont écrites par la
   même instruction SQL (`postgres-ledger-repository.ts`).
+- `ledger_postings.entry_id` → `ledger_entries` : vraie FK (`ON DELETE RESTRICT`), écrite par la même instruction. Une ligne de
+  `ledger_entries` a toujours ses écritures, équilibrées : vérifié au commit ([ADR 0017](../adr/0017-double-entry-ledger.md)).
 
 ## Colonnes
 
@@ -240,6 +250,11 @@ erDiagram
 | `ledger_entries` | `direction` | `text` | non | `credit` ou `debit` |
 | `ledger_entries` | `recorded_at` | `timestamp with time zone` | non | Date d'écriture |
 | `ledger_entries` | `refund_id` | `text` | oui | Lien logique vers `refunds` (autre base) ; vide pour un crédit |
+| `ledger_postings` | `entry_id` | `bigint` | non | La transaction dont c'est une écriture |
+| `ledger_postings` | `account` | `text` | non | `mangopay_clearing` (actif : détenu chez Mangopay) ou `beneficiary_payable` (passif : dû au bénéficiaire) |
+| `ledger_postings` | `direction` | `text` | non | `debit` ou `credit` |
+| `ledger_postings` | `amount_cents` | `bigint` | non | Centimes entiers, toujours positif |
+| `ledger_postings` | `currency` | `character(3)` | non | Devise ISO 4217, celle de la transaction |
 
 ## Contraintes
 
@@ -263,6 +278,7 @@ erDiagram
 | `idempotency_keys` | `chk_idempotency_keys_status` | `CHECK ((status = ANY (ARRAY['in_progress'::text, 'completed'::text])))` | Deux états seulement |
 | `idempotency_keys` | `pk_idempotency_keys` | `PRIMARY KEY (key)` | Une seule réservation par clé, même en concurrence |
 | `ledger_entries` | `chk_ledger_entries_amount_cents` | `CHECK ((amount_cents > 0))` | Toujours positif : `direction` donne le sens |
+| `ledger_entries` | `chk_ledger_entries_balanced` | `TRIGGER DEFERRABLE INITIALLY DEFERRED` | Voir [Triggers](#triggers) |
 | `ledger_entries` | `chk_ledger_entries_currency` | `CHECK ((currency = ANY (ARRAY['EUR'::bpchar, 'USD'::bpchar, 'GBP'::bpchar])))` | Devises du contrat |
 | `ledger_entries` | `chk_ledger_entries_direction` | `CHECK ((direction = ANY (ARRAY['credit'::text, 'debit'::text])))` | Deux sens seulement |
 | `ledger_entries` | `chk_ledger_entries_direction_refund_id` | `CHECK (((direction = 'debit'::text) = (refund_id IS NOT NULL)))` | Un débit rembourse toujours, un crédit jamais |
@@ -272,6 +288,13 @@ erDiagram
 | `ledger_entries` | `fk_ledger_entries_event_id` | `FOREIGN KEY (event_id) REFERENCES app.processed_events(event_id) ON DELETE RESTRICT` | Pas d'écriture sans l'événement qui la justifie |
 | `ledger_entries` | `pk_ledger_entries` | `PRIMARY KEY (id)` | Ordre d'écriture |
 | `ledger_entries` | `uq_ledger_entries_event_id` | `UNIQUE (event_id)` | Un événement crée au plus une écriture |
+| `ledger_postings` | `chk_ledger_postings_account` | `CHECK ((account = ANY (ARRAY['mangopay_clearing'::text, 'beneficiary_payable'::text])))` | Plan de comptes fermé |
+| `ledger_postings` | `chk_ledger_postings_amount_cents` | `CHECK ((amount_cents > 0))` | Toujours positif : `direction` donne le sens |
+| `ledger_postings` | `chk_ledger_postings_balanced` | `TRIGGER DEFERRABLE INITIALLY DEFERRED` | Voir [Triggers](#triggers) |
+| `ledger_postings` | `chk_ledger_postings_currency` | `CHECK ((currency = ANY (ARRAY['EUR'::bpchar, 'USD'::bpchar, 'GBP'::bpchar])))` | Devises du contrat |
+| `ledger_postings` | `chk_ledger_postings_direction` | `CHECK ((direction = ANY (ARRAY['credit'::text, 'debit'::text])))` | Deux sens seulement |
+| `ledger_postings` | `fk_ledger_postings_entry_id` | `FOREIGN KEY (entry_id) REFERENCES app.ledger_entries(id) ON DELETE RESTRICT` | Pas d'écriture sans sa transaction |
+| `ledger_postings` | `pk_ledger_postings` | `PRIMARY KEY (entry_id, account)` | Un compte apparaît une fois par transaction |
 | `login_attempts` | `chk_login_attempts_attempts` | `CHECK ((attempts > 0))` | Une ligne = au moins un essai |
 | `login_attempts` | `chk_login_attempts_email_hash` | `CHECK ((email_hash ~ '^[a-f0-9]{64}$'::text))` | Jamais l'e-mail en clair |
 | `login_attempts` | `pk_login_attempts` | `PRIMARY KEY (email_hash)` | Un seul compteur par e-mail, même avec plusieurs instances |
@@ -352,6 +375,21 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | `processed_events` | `ix_processed_events_processed_at` | `btree (processed_at)` | `GET /entries` : les derniers événements |
 | `processed_events` | `ix_processed_events_resource_id` | `btree (resource_id, processed_at)` | `GET /entries?resourceId=…` |
 
+## Triggers
+
+Vérifiés au commit, quand la transaction et toutes ses écritures sont là. Un refus a le SQLSTATE `23514` et le nom du trigger, comme un CHECK.
+
+| Table | Nom | Définition | Pourquoi |
+|---|---|---|---|
+| `ledger_entries` | `chk_ledger_entries_balanced` | `AFTER INSERT OR UPDATE DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.check_ledger_entry_balanced()` | Une transaction sans ses écritures, ou déséquilibrée, n'est pas enregistrée |
+| `ledger_postings` | `chk_ledger_postings_balanced` | `AFTER INSERT OR DELETE OR UPDATE DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.check_ledger_entry_balanced()` | Personne ne change ensuite une écriture seule, même le rôle des migrations |
+
+## Fonctions
+
+| Nom | Rôle |
+|---|---|
+| `check_ledger_entry_balanced` | Deux écritures au moins ; débits = crédits = montant de la transaction, dans sa devise ; le bénéficiaire dans le sens de la transaction, Mangopay dans l'autre |
+
 ## Droits des rôles d'exécution
 
 | Table | Droits | Pourquoi |
@@ -368,6 +406,7 @@ par heure) peut lire la table : 0,1 s mesurée sur 1 million de lignes.
 | `outbox` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Écrire, marquer publié, purger |
 | `processed_events` | `SELECT`, `INSERT` | **Ajout seul** (rôle `ledger_app`) |
 | `ledger_entries` | `SELECT`, `INSERT` | **Ajout seul** (rôle `ledger_app`) : une erreur se corrige par une nouvelle écriture |
+| `ledger_postings` | `SELECT`, `INSERT` | **Ajout seul** (rôle `ledger_app`) |
 | `pgmigrations` | aucun | Table de suivi de l'outil de migration |
 
 ## Types et conventions

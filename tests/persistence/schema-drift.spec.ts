@@ -55,6 +55,8 @@ async function bothCatalogues(payments: string, ledger: string) {
     indexes: [...a.indexes, ...b.indexes],
     rights: [...a.rights, ...b.rights].sort((x, y) => x.table.localeCompare(y.table)),
     uncommented: [...a.uncommented, ...b.uncommented],
+    triggers: [...a.triggers, ...b.triggers],
+    functions: [...a.functions, ...b.functions],
   };
 }
 
@@ -95,6 +97,16 @@ test.describe('docs/data/schema.md = migrated schema (persistence)', () => {
     const { indexes } = await bothCatalogues(database, ledgerDatabase);
     expect(rules('Index')).toEqual([...indexes].sort(byName));
     expect(indexes.filter(i => !i.name.startsWith(i.definition.startsWith('UNIQUE') ? 'uq_' : 'ix_'))).toEqual([]);
+  });
+
+  test('triggers: same names and definitions; each calls a documented function', async ({
+    database,
+    ledgerDatabase,
+  }) => {
+    const { triggers, functions } = await bothCatalogues(database, ledgerDatabase);
+    expect(rules('Triggers')).toEqual([...triggers].sort(byName));
+    expect(tableUnder('Fonctions').map(([name]) => name)).toEqual(functions.map(f => f.name));
+    expect(functions.filter(f => f.comment === null)).toEqual([]);
   });
 
   test('rights of the role app: the same, table by table', async ({ database, ledgerDatabase }) => {
