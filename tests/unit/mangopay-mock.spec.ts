@@ -66,7 +66,7 @@ async function started(env: Record<string, string> = {}) {
     await once(child, 'exit');
     hook.close();
   };
-  return { notified, call, newPayin, paid, refund, stop };
+  return { url, notified, call, newPayin, paid, refund, stop };
 }
 
 test('Mangopay mock: refunds are remembered, limited to the pay-in, done once per key, and notified', async () => {
@@ -122,4 +122,13 @@ test('Mangopay mock with MANGOPAY_MOCK_STATE_FILE: a payment of yesterday can st
   expect((await after.refund(payin, 1500)).status).toBe(200);
   await after.stop();
   rmSync(folder, { recursive: true });
+});
+
+test('Mangopay mock: its payment page runs no script and is in no frame', async () => {
+  const { url, newPayin, stop } = await started();
+  const page = await fetch(`${url}/secure-mode/${await newPayin()}`);
+  const policy = page.headers.get('content-security-policy') ?? '';
+  expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain("frame-ancestors 'none'");
+  await stop();
 });

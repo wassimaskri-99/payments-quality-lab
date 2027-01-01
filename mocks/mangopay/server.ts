@@ -66,8 +66,12 @@ function json(res: ServerResponse, status: number, body: object): void {
   res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
 }
 
+/** No `form-action`: Chrome also applies it to the way back to the shop, which is on another site when it is not on AWS. */
+const PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+
 function html(res: ServerResponse, status: number, body: string): void {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(body);
+  const headers = { 'Cache-Control': 'no-store', 'Content-Security-Policy': PAGE_POLICY };
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }).end(body);
 }
 
 const KEY_USED = { Message: 'Idempotency key already used' };

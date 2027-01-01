@@ -236,14 +236,16 @@ test.describe('AWS: what CloudFront does', () => {
     }
   });
 
-  test('each answer carries the security headers, and the page obeys its policy: no inline script', () => {
+  test('each answer carries the security headers; no page is shown in a frame', () => {
     for (const behaviour of [config.DefaultCacheBehavior, ...config.CacheBehaviors])
       expect(behaviour['ResponseHeadersPolicyId']).toEqual({ Ref: 'SecurityHeaders' });
-    const policy = JSON.stringify(only('SecurityHeaders'));
-    expect(policy).toContain("default-src 'self'");
-    expect(policy).not.toMatch(/script-src|unsafe-eval/);
-    // Angular would write one to load its stylesheet
-    expect(textOf('../../apps/checkout-web/angular.json')).toMatch(/"inlineCritical": false/);
+    const { SecurityHeadersConfig } = only('SecurityHeaders')['ResponseHeadersPolicyConfig'] as {
+      SecurityHeadersConfig: Record<string, { Override: boolean; ContentSecurityPolicy?: string }>;
+    };
+    // the rest of the policy is in index.html, tested by tests/front: written once. A <meta> cannot say this one
+    expect(SecurityHeadersConfig['ContentSecurityPolicy']?.ContentSecurityPolicy).toBe("frame-ancestors 'none'");
+    expect(textOf('../../apps/checkout-web/src/index.html')).toContain("default-src 'none'; script-src 'self'");
+    for (const { Override } of Object.values(SecurityHeadersConfig)) expect(Override).toBe(false); // the API says more by itself
   });
 });
 

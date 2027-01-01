@@ -430,11 +430,8 @@ Resources:
           ContentTypeOptions: { Override: false }
           FrameOptions: { FrameOption: DENY, Override: false }
           ReferrerPolicy: { ReferrerPolicy: same-origin, Override: false }
-          ContentSecurityPolicy: # styles: Angular writes those of each component in the page
-            ContentSecurityPolicy: >-
-              default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none';
-              base-uri 'self'; form-action 'self'; frame-ancestors 'none'
-            Override: false
+          # the policy of the pages is in index.html; a <meta> cannot say this part. The API and the payment page send their own
+          ContentSecurityPolicy: { ContentSecurityPolicy: frame-ancestors 'none', Override: false }
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
