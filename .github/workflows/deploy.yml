@@ -109,16 +109,15 @@ jobs:
           MANGOPAY_CLIENT_ID: ${{ secrets.MANGOPAY_CLIENT_ID }}
           MANGOPAY_API_KEY: ${{ secrets.MANGOPAY_API_KEY }}
           ADMIN_ACCOUNTS: ${{ secrets.ADMIN_ACCOUNTS }} # not set = no admin
-        run: |
-          docker compose --env-file config/env/$ENV_NAME.env --profile kafka up -d --build
-          npx wait-on -t 120000 http://127.0.0.1:3000/health http://127.0.0.1:3100/health
-          curl -s http://127.0.0.1:3000/health
+        run: scripts/deploy-stack.sh "$ENV_NAME"
 
       - name: Smoke tests (every environment)
         run: npx playwright test --project=smoke
 
       - name: Regression - API, events, Postman (test only)
         if: env.ENV_NAME == 'test'
+        env:
+          PERSISTENCE: postgres # as in config/env/test.env: what the webhook answers without Kafka depends on it
         run: |
           npx playwright test --project=api --project=events
           npm run test:postman -- --env-var baseUrl=$TARGET_URL
@@ -131,7 +130,7 @@ jobs:
 
       - name: Stack logs on failure
         if: failure()
-        run: docker compose --profile kafka logs --no-color --tail 200
+        run: docker compose --profile kafka --profile db logs --no-color --tail 200
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

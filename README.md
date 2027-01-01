@@ -110,6 +110,6 @@ docs/                   guide.md · architecture.md · flows.md · git-workflow.
 ## Limits, and what comes next
 
 - Mangopay is simulated. Before any real refund, two of its answers must be checked in its sandbox ([ADR 0015](docs/adr/0015-refunds.md)).
-- The deployed environments keep their data in memory, so refunds are closed there. PostgreSQL and HTTPS come first.
+- The pipeline deploys to the GitHub runner, with a PostgreSQL that lives as long as the run: no real data, and no HTTPS.
 - No metrics yet: problems are seen in the logs and on the dashboard.
 - Planned: performance (k6, JMeter), Python tests (pytest), banking domain (BIAN), AI-assisted testing.
