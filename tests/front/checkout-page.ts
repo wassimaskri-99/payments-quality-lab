@@ -96,6 +96,12 @@ export class CheckoutPage {
 export const test = base.extend<{ checkout: CheckoutPage }>({
   checkout: async ({ page }, use) => {
     await resetWireMock();
+    const blocked: string[] = []; // whatever the test, its pages ask for nothing that their policy refuses
+    page.on(
+      'console',
+      message => void (/Content Security Policy/.test(message.text()) && blocked.push(message.text())),
+    );
     await use(new CheckoutPage(page));
+    expect(blocked).toEqual([]);
   },
 });
