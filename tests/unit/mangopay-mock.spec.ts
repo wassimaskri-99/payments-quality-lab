@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { newKey } from '@support/keys';
 
@@ -93,4 +96,30 @@ test('Mangopay mock with REFUND_RESULT=later: CREATED first, the result comes be
   await expect.poll(() => notified).toContain(`PAYIN_REFUND_SUCCEEDED ${body['Id']}`);
   expect((await call('GET', `/refunds/${body['Id']}`)).body['Status']).toBe('SUCCEEDED');
   await stop();
+});
+
+test('Mangopay mock behind another address: it sends the payer to its public one', async () => {
+  const { call, stop } = await started({ MANGOPAY_MOCK_PUBLIC_URL: 'https://demo.example.com' });
+  const DebitedFunds = { Currency: 'EUR', Amount: 2500 };
+  const request = { AuthorId: 'user_m_1', DebitedFunds, ReturnURL: 'https://demo.example.com/' };
+  const { body } = await call('POST', '/payins/card/web', request);
+  expect(body['RedirectURL']).toBe(`https://demo.example.com/secure-mode/${body['Id']}`);
+  await stop();
+});
+
+test('Mangopay mock with MANGOPAY_MOCK_STATE_FILE: a payment of yesterday can still be refunded after a stop', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'mangopay-mock-'));
+  const env = { MANGOPAY_MOCK_STATE_FILE: join(folder, 'state.json') };
+  const before = await started(env);
+  const [payin, key] = [await before.paid(), newKey()];
+  expect((await before.refund(payin, 1000, key)).status).toBe(200);
+  await before.stop();
+
+  const after = await started(env);
+  expect((await after.call('GET', `/payins/${payin}`)).body['Status']).toBe('SUCCEEDED');
+  expect((await after.refund(payin, 1000, key)).status).toBe(409);
+  expect((await after.refund(payin, 1501)).status).toBe(400);
+  expect((await after.refund(payin, 1500)).status).toBe(200);
+  await after.stop();
+  rmSync(folder, { recursive: true });
 });

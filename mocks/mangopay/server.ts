@@ -1,12 +1,17 @@
 // Mangopay mock that remembers: a card pay-in, its payment page, its result, its refunds, and the notifications of the results.
-// Everything else goes to Prism, which only knows the contract. Used by the front-end (scripts/front.sh, tests/front).
+// Everything else goes to Prism, which only knows the contract. Used by the front-end (scripts/front.sh, tests/front) and by
+// the demonstration on AWS (infra/aws), where it has another address and is stopped every night.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomInt } from 'node:crypto';
 import { type Buttons, buttons, paymentPage } from './payment-page';
+import { keepState, readState } from './state-file';
 
 const PORT = Number(process.env['MANGOPAY_MOCK_PORT'] ?? 4030);
-const PRISM = `http://127.0.0.1:${process.env['PRISM_PORT'] ?? 4010}`;
-const SELF = `http://127.0.0.1:${PORT}`;
+const HOST = process.env['MANGOPAY_MOCK_HOST'] ?? '127.0.0.1';
+const PRISM = process.env['MANGOPAY_MOCK_UPSTREAM'] ?? `http://127.0.0.1:${process.env['PRISM_PORT'] ?? 4010}`;
+/** Where the browser of the payer finds the payment page. */
+const PUBLIC_URL = process.env['MANGOPAY_MOCK_PUBLIC_URL'] ?? `http://127.0.0.1:${PORT}`;
+const STATE_FILE = process.env['MANGOPAY_MOCK_STATE_FILE'];
 /** Where Mangopay notifies: the /hooks/mangopay of payments-api. */
 const HOOK_URL = process.env['HOOK_URL'];
 /** The payer is back on the shop before the notification arrives, as with the real Mangopay. */
@@ -44,6 +49,8 @@ const payins = new Map<string, Payin>();
 const refunds = new Map<string, Refund>();
 /** First answer of each Idempotency-Key: Mangopay gives 409 to a key it knows (docs/adr/0012-mangopay-idempotency.md). */
 const answers = new Map<string, Payin | Refund>();
+const memory = { payins, refunds, answers };
+readState(STATE_FILE, memory);
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const randomId = (length: number) => Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -79,7 +86,7 @@ async function createPayin(req: IncomingMessage, res: ServerResponse): Promise<v
     Status: 'CREATED',
     ResultCode: null,
     ResultMessage: null,
-    RedirectURL: `${SELF}/secure-mode/${Id}`,
+    RedirectURL: `${PUBLIC_URL}/secure-mode/${Id}`,
     Type: 'PAYIN',
     Nature: 'REGULAR',
     PaymentType: 'CARD',
@@ -89,6 +96,7 @@ async function createPayin(req: IncomingMessage, res: ServerResponse): Promise<v
   };
   payins.set(Id, payin);
   remember(req, payin);
+  keepState(STATE_FILE, memory);
   json(res, 200, payin);
 }
 
@@ -120,9 +128,11 @@ async function createRefund(req: IncomingMessage, res: ServerResponse, payinId: 
   };
   refunds.set(refund.Id, refund);
   remember(req, refund);
+  keepState(STATE_FILE, memory);
   json(res, 200, refund);
   if (REFUNDS_LATER) await new Promise(resolve => setTimeout(resolve, HOOK_DELAY_MS));
   Object.assign(refund, { Status: 'SUCCEEDED', ResultCode: '000000', ResultMessage: 'Success' });
+  keepState(STATE_FILE, memory);
   await notify(refund.Id, 'PAYIN_REFUND_SUCCEEDED');
 }
 
@@ -151,6 +161,7 @@ function finish(res: ServerResponse, payin: Payin, choice: Buttons): void {
       ResultMessage: message,
       ExecutionDate: seconds(),
     });
+    keepState(STATE_FILE, memory);
     void notify(payin.Id, `PAYIN_NORMAL_${payin.Status}`);
   }
   const back = new URL(payin.ReturnURL);
@@ -184,7 +195,7 @@ function remembered(path: string): object | undefined {
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const [, first, second, third] = new URL(req.url ?? '/', SELF).pathname.split('/');
+  const [, first, second, third] = new URL(req.url ?? '/', PUBLIC_URL).pathname.split('/');
   if (first === 'secure-mode' && second) return securePage(req, res, second, third);
   const path = (req.url ?? '').replace(/^\/v2\.01\/[^/]+/, '');
   return req.method === 'POST' ? create(req, res, path) : read(req, res, path);
@@ -209,5 +220,5 @@ const server = createServer((req, res) => {
     if (!res.headersSent) json(res, 502, { Message: 'mock failure' });
   });
 });
-server.listen(PORT, '127.0.0.1');
+server.listen(PORT, HOST);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => process.exit(0));
