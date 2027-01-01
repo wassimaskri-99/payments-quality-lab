@@ -13,9 +13,13 @@ export interface RetryPolicy {
   readonly retryAfterMaxMs: number;
 }
 
+/** How one attempt ended. Retryable = no usable answer (timeout, 5xx, 429...), whether it is tried again or not. */
+export type AttemptOutcome = 'success' | 'retryable_failure' | 'final_failure';
+
 export interface HttpCall {
   readonly url: string;
   readonly init: RequestInit;
+  readonly onAttempt: (outcome: AttemptOutcome) => void;
 }
 
 /** What a call does with time: replaced in unit tests, which never wait. */
@@ -45,12 +49,18 @@ export async function callWithRetry(call: HttpCall, policy: RetryPolicy, time: C
   let last: ProviderFailure | undefined;
   for (let attempt = 1; attempt <= policy.maxAttempts; attempt++) {
     const result = await attemptOnce(call, policy.timeoutMs, attempt);
+    call.onAttempt(outcomeOf(result));
     if (result.ok) return { body: result.body, attempts: attempt };
     if (result.failure.kind === 'REJECTED') throw result.failure;
     last = result.failure;
     if (attempt < policy.maxAttempts) await time.sleep(waitAfter(result, policy, time.clock));
   }
   throw last ?? new ProviderFailure('UNAVAILABLE', 'No attempt was made', 0);
+}
+
+function outcomeOf(attempt: Attempt): AttemptOutcome {
+  if (attempt.ok) return 'success';
+  return attempt.failure.kind === 'REJECTED' ? 'final_failure' : 'retryable_failure';
 }
 
 const backoffAfter = (attempt: number, { backoffMs }: RetryPolicy): number => backoffMs * 2 ** (attempt - 1);

@@ -140,7 +140,12 @@ export interface Dashboard {
   /** Absent when the ledger does not answer. */
   ledger?: { currency: Money['currency']; credits: number; debits: number; gap: number }[];
   alerts: (
-    'FAILURE_RATE_HIGH' | 'PAYINS_WITHOUT_RESULT' | 'REFUNDS_WITHOUT_RESULT' | 'LEDGER_GAP' | 'LEDGER_UNAVAILABLE'
+    | 'FAILURE_RATE_HIGH'
+    | 'PAYINS_WITHOUT_RESULT'
+    | 'REFUNDS_WITHOUT_RESULT'
+    | 'NOTIFICATIONS_MISSING'
+    | 'LEDGER_GAP'
+    | 'LEDGER_UNAVAILABLE'
   )[];
 }
 

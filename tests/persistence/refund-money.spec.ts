@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { ProcessPaymentEvent } from '@ledger-worker/application/use-cases/process-payment-event';
 import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-validator';
+import { PrometheusMetrics } from '@ledger-worker/infrastructure/prometheus-metrics';
 import { PostgresLedgerRepository } from '@ledger-worker/infrastructure/persistence/postgres/postgres-ledger-repository';
 import { startLedgerView } from '@ledger-worker/interface/http/ledger-view';
 import { buildApp } from '@payments-api/main/app';
@@ -13,6 +14,7 @@ import { loadConfig } from '@payments-api/main/config';
 import { adminSettings, appSettings, ledgerAppSettings, sql } from '@support/database';
 import { newKey } from '@support/keys';
 import { expect, test } from '@support/persistence-test';
+import { HIGH_LIMITS } from '@support/limits';
 import { LANE } from '@support/ports';
 import { ApiProcess } from '@support/service-process';
 import { adminAccounts, ADMIN_EMAIL } from '../front/admin-account';
@@ -162,7 +164,7 @@ test(`${PAYINS} pay-ins and ${REFUNDS} refunds with every accident: Mangopay, th
     LOG: 'off',
   };
   const killed = new ApiProcess({ ...env, PROVIDER_MAX_ATTEMPTS: '1' });
-  const steady = buildApp(loadConfig({ ...env, PROVIDER_MAX_ATTEMPTS: '2' }));
+  const steady = buildApp(loadConfig({ ...HIGH_LIMITS, ...env, PROVIDER_MAX_ATTEMPTS: '2' }));
   const urls = [killed.url, await steady.listen({ port: hookPort, host: '127.0.0.1' })] as const;
   await killed.start();
 
@@ -247,8 +249,12 @@ test(`${PAYINS} pay-ins and ${REFUNDS} refunds with every accident: Mangopay, th
     );
     const dead: string[] = [];
     const schema = JSON.parse(readFileSync('contracts/events/payment-event.schema.json', 'utf8')) as object;
-    const worker = new ProcessPaymentEvent(ledger, new AjvEventValidator(schema), {
-      send: (_message, reason) => Promise.resolve(void dead.push(reason)),
+    const worker = new ProcessPaymentEvent({
+      ledger,
+      validator: new AjvEventValidator(schema),
+      deadLetters: { send: (_message, reason) => Promise.resolve(void dead.push(reason)) },
+      metrics: new PrometheusMetrics(),
+      clock: { now: () => new Date() },
     });
     for (const [i, { aggregate_id: key, payload }] of [...events, ...events].entries()) {
       await worker.execute({ key, value: JSON.stringify(payload), partition: 0, offset: String(i) });

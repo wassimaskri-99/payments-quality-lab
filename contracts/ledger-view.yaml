@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: ledger-view
-  version: 0.3.0
+  version: 0.4.0
   description: >
     Read-only HTTP view of ledger-worker (tests and humans). The ledger itself is fed by Kafka
     (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded,
@@ -84,6 +84,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /balances:
+    get:
+      operationId: ledgerBalances
+      summary: Balance of each account since the beginning (double entry)
+      description: >
+        Proves that the ledger is balanced. In each currency, the debits of all accounts equal their credits, and the balance of
+        the asset equals the balance of the liability.
+      responses:
+        '200':
+          description: One item per account and currency with at least one posting, by account then currency
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AccountBalance'
+              example:
+                - { account: beneficiary_payable, type: liability, currency: EUR, debits: 1000, credits: 5000, balance: 4000 }
+                - { account: mangopay_clearing, type: asset, currency: EUR, debits: 5000, credits: 1000, balance: 4000 }
+        '503':
+          description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   schemas:
     Error:
@@ -112,6 +137,23 @@ components:
         credits: { type: integer, minimum: 0, description: Integer cents }
         debits: { type: integer, minimum: 0, description: Integer cents }
       example: { currency: EUR, credits: 5000, debits: 1000 }
+    AccountBalance:
+      type: object
+      additionalProperties: false
+      required: [account, type, currency, debits, credits, balance]
+      properties:
+        account:
+          description: mangopay_clearing = money held by Mangopay, beneficiary_payable = money owed to the beneficiary
+          type: string
+          enum: [mangopay_clearing, beneficiary_payable]
+        type: { type: string, enum: [asset, liability] }
+        currency: { type: string, enum: [EUR, USD, GBP] }
+        debits: { type: integer, minimum: 0, description: Integer cents }
+        credits: { type: integer, minimum: 0, description: Integer cents }
+        balance:
+          description: Integer cents. Debits - credits of an asset, credits - debits of a liability. Negative when a refund is recorded before its pay-in
+          type: integer
+      example: { account: mangopay_clearing, type: asset, currency: EUR, debits: 5000, credits: 1000, balance: 4000 }
     Entry:
       type: object
       additionalProperties: false

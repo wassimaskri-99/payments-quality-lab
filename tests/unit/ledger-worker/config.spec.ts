@@ -6,6 +6,7 @@ test.describe('ledger-worker main/config (unit)', () => {
     expect(loadWorkerConfig({})).toEqual({
       kafka: { brokers: ['localhost:9092'], topic: 'payments.events', group: 'ledger-worker' },
       port: 3100,
+      metricsPort: undefined,
       host: '127.0.0.1',
       database: undefined,
     });
@@ -33,6 +34,11 @@ test.describe('ledger-worker main/config (unit)', () => {
       expect(() => loadWorkerConfig(env)).toThrow(new RegExp(`^(?!.*top-secret).*${name}`));
     });
   }
+
+  test('METRICS_PORT: a port of its own, or none', () => {
+    expect(loadWorkerConfig({ METRICS_PORT: '9464' }).metricsPort).toBe(9464);
+    expect(() => loadWorkerConfig({ METRICS_PORT: '3100' })).toThrow('METRICS_PORT must not be WORKER_PORT (3100)');
+  });
 
   test('KAFKA_TOPIC_PREFIX isolates both the topic and the consumer group of a parallel run', () => {
     const { kafka } = loadWorkerConfig({ KAFKA_TOPIC_PREFIX: 'lane1.' });

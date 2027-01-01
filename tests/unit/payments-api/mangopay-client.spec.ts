@@ -2,11 +2,12 @@ import { test, expect } from '@playwright/test';
 import { ProviderFailure } from '@payments-api/application/ports/payment-provider';
 import { MangopayClient, type MangopayRequest } from '@payments-api/infrastructure/mangopay/mangopay-client';
 import { type ScriptedAnswer, startScriptedMangopay } from '@support/scripted-mangopay';
-import { context, fixedClock } from './fakes';
+import { context, fixedClock, RecordingMetrics } from './fakes';
 
 const NOW = '2026-12-25T10:00:00.000Z';
 const CREATED: ScriptedAnswer = { body: '{"Id":"user_m_1"}' };
 const creation: MangopayRequest = {
+  operation: 'create_payer',
   method: 'POST',
   path: '/sca/users/natural',
   body: { FirstName: 'Ada' },
@@ -24,6 +25,7 @@ interface Options {
 async function clientOf(script: ScriptedAnswer[], options: Options = {}) {
   const mangopay = await startScriptedMangopay(script, options.tokens);
   const waits: number[] = [];
+  const metrics = new RecordingMetrics();
   const client = new MangopayClient(
     {
       baseUrl: mangopay.url,
@@ -34,9 +36,9 @@ async function clientOf(script: ScriptedAnswer[], options: Options = {}) {
       backoffMs: 100,
       retryAfterMaxMs: options.retryAfterMaxMs ?? 2000,
     },
-    { clock: fixedClock(NOW), sleep: async ms => void waits.push(ms) },
+    { clock: fixedClock(NOW), sleep: async ms => void waits.push(ms), metrics },
   );
-  return { client, waits, mangopay };
+  return { client, waits, mangopay, metrics };
 }
 
 /** Sends one creation. */
@@ -242,4 +244,19 @@ test.describe('MangopayClient: too many requests (unit)', () => {
     const { waits } = await sendTo([tooMany('1'), CREATED], { retryAfterMaxMs: 0 });
     expect(waits).toEqual([100]);
   });
+});
+
+test('every call is counted, the token apart: no answer, a refusal, a success', async () => {
+  const { client, mangopay, metrics } = await clientOf([{ status: 503 }, CREATED, { status: 400 }]);
+  await client.send(creation);
+  await client.send({ ...creation, operation: 'create_payin' }).catch(() => undefined);
+  await mangopay.stop();
+  expect(metrics.recorded.map(({ name, labels }) => [name, labels])).toEqual(
+    [
+      { operation: 'token', outcome: 'success' },
+      { operation: 'create_payer', outcome: 'retryable_failure' },
+      { operation: 'create_payer', outcome: 'success' },
+      { operation: 'create_payin', outcome: 'final_failure' },
+    ].map(labels => ['provider_attempts_total', labels]),
+  );
 });

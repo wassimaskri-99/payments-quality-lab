@@ -62,6 +62,12 @@ One client for all (`MangopayClient`, `callWithRetry`): 3 attempts of 3 s, one a
 A creation sends a key derived from the operation, the caller's key and the body ([ADR
 0012](adr/0012-mangopay-idempotency.md)): asked twice, done once.
 
+### The same everywhere: too many calls
+
+Each instance limits what one person, or one address without a session, can ask: 30 creations, 20 passwords and 600 notifications a
+minute ([ADR 0016](adr/0016-rate-limits-and-headers.md)). Above, `429 TOO_MANY_ATTEMPTS` with `Retry-After`: nothing was done, and the key was not
+looked at. Again: the person, with the same key; Mangopay for a notification. Proved by `unit/payments-api/rate-limits.spec.ts`.
+
 ## 1. Sign-up, sign-in, session
 
 **Trigger.** The forms of `apps/checkout-web`. After a sign-up, the front signs in by itself.
@@ -226,6 +232,7 @@ changes from `CREATED`, so of two results the first stored wins, and the other o
 | --- | --- | --- | --- | --- |
 | Mangopay does not confirm, or is down | `502` or `504` | nothing | Mangopay for 3 days, then flow 5 | `integration/resilience/card-payin.spec.ts` |
 | PostgreSQL | `503 STORAGE_UNAVAILABLE` | nothing | Mangopay, then flow 5 | `persistence/outbox.spec.ts` |
+| More than 600 a minute from one address | `429 TOO_MANY_ATTEMPTS` | nothing | Mangopay, then flow 5 | `unit/payments-api/rate-limits.spec.ts` |
 | Kafka | `200` | the event waits in the outbox | flow 4 | `e2e-persistence/outbox.e2e.spec.ts` |
 | Kafka, with `memory` | `503 EVENT_BUS_UNAVAILABLE` | nothing, status undone | Mangopay, then flow 5 | `integration/resilience/event-bus-down.spec.ts`, `unit/payments-api/card-payin.spec.ts` |
 | Process killed before the commit | none | nothing | Mangopay, then flow 5 | `support/suites/unit-of-work.suite.ts` (the rollback) |
@@ -251,15 +258,18 @@ sequenceDiagram
   R->>D: published_at, commit
   K->>W: message
   W->>W: schema, key = resource id
-  W->>L: processed event + entry, one statement
+  W->>L: processed event + entry + its two postings, one statement
+  L->>L: at the commit, debits = credits or nothing is stored
   W->>K: commit the offset
 ```
 
-| Event | Entry in the ledger |
-| --- | --- |
-| `PAYIN_NORMAL_SUCCEEDED` with a pay-in `SUCCEEDED` | credit of the amount of the pay-in |
-| `PAYIN_REFUND_SUCCEEDED` with a refund `SUCCEEDED` | debit of the amount of the refund |
-| `PAYIN_NORMAL_FAILED`, `PAYIN_REFUND_FAILED`, any other, or without a pay-in | none, the event is only recorded |
+| Event | Entry in the ledger | Postings |
+| --- | --- | --- |
+| `PAYIN_NORMAL_SUCCEEDED` with a pay-in `SUCCEEDED` | credit of the amount of the pay-in | debit `mangopay_clearing`, credit `beneficiary_payable` |
+| `PAYIN_REFUND_SUCCEEDED` with a refund `SUCCEEDED` | debit of the amount of the refund | debit `beneficiary_payable`, credit `mangopay_clearing` |
+| `PAYIN_NORMAL_FAILED`, `PAYIN_REFUND_FAILED`, any other, or without a pay-in | none, the event is only recorded | none |
+
+`GET /balances` of the worker gives the balance of both accounts, always equal ([ADR 0017](adr/0017-double-entry-ledger.md)).
 
 **States of an event.** Pending, published (purged after 30 days). In the ledger: `recorded`, `duplicate`,
 `already-credited`, `already-debited`, or rejected (flow 9). A refund can be debited before its pay-in is credited: their
@@ -278,6 +288,7 @@ keys differ, and a sum does not mind.
 | Relay cut from the network | rows locked, then freed by PostgreSQL | any relay | `persistence/outbox.spec.ts` |
 | PostgreSQL of the ledger down | the message in Kafka, offset not committed | the worker: kafkajs restarts its consumer | `e2e-persistence/outbox.e2e.spec.ts`, `unit/ledger-worker/ledger.spec.ts` |
 | Worker killed between the entry and the offset | the entry | Kafka gives the message again: `duplicate` | `e2e/kafka.e2e.spec.ts` (the same message twice) |
+| An entry without its postings, or not balanced (defect, or a worker older than the schema) | nothing: refused at the commit, the message goes to the rejected topic | [send it again](#send-them-again) once repaired | `persistence/double-entry.spec.ts` |
 | The consumer cannot go on (right withdrawn, defect) | the messages in Kafka | the worker exits with 1, its supervisor starts it again | `unit/ledger-worker/kafka-runtime.spec.ts` |
 
 ### An event that Kafka always refuses
@@ -468,6 +479,7 @@ The ledger is read first: a result stored between the two readings is then a rec
 | `FAILURE_RATE_HIGH` | more than 10 % of at least 10 finished pay-ins of the period failed |
 | `PAYINS_WITHOUT_RESULT` | a pay-in is `CREATED` for more than 20 minutes |
 | `REFUNDS_WITHOUT_RESULT` | a refund is `CREATED` for more than 5 minutes |
+| `NOTIFICATIONS_MISSING` | the last 3 pay-ins that succeeded, or that failed, in 3 days at most, were settled without a notification |
 | `LEDGER_GAP` | the gap is more than what was settled in the last 5 minutes |
 | `LEDGER_UNAVAILABLE` | `LEDGER_URL` is not set, or the worker does not answer |
 

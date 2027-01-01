@@ -52,6 +52,12 @@ test('the credits of the ledger are the succeeded pay-ins of the API, currency b
   expect(given).toHaveLength(1);
   const debits = `SELECT refund_id, ${refunded} FROM app.ledger_entries WHERE direction = 'debit'`;
   expect(await sql(ledger, debits)).toEqual(given);
+  // each entry has its two postings: the commit checks that they are balanced, this one that none is missing
+  const [count] = await sql(
+    ledger,
+    'SELECT (SELECT 2 * count(*) FROM app.ledger_entries) = count(*) AS complete FROM app.ledger_postings',
+  );
+  expect(count).toEqual({ complete: true });
 });
 
 test('a second run changes nothing', async ({ freshDatabase, freshLedger }) => {
@@ -66,7 +72,8 @@ test('a second run changes nothing', async ({ freshDatabase, freshLedger }) => {
     )),
     ...(await sql(
       ledger,
-      `SELECT (SELECT count(*) FROM app.processed_events) AS events, (SELECT count(*) FROM app.ledger_entries) AS entries`,
+      `SELECT (SELECT count(*) FROM app.processed_events) AS events, (SELECT count(*) FROM app.ledger_entries) AS entries,
+              (SELECT count(*) FROM app.ledger_postings) AS postings`,
     )),
   ];
   const seedBoth = () => Promise.all([seed('payments', payments), seed('ledger', ledger)]);

@@ -7,6 +7,7 @@ import { SettleRefund } from '@payments-api/application/use-cases/settle-refund'
 import { settlePayin } from '@payments-api/domain/payin/payin';
 import { Money } from '@payments-api/domain/payin/value-objects';
 import { RefundId } from '@payments-api/domain/refund/refund';
+import { noopMetrics } from '@payments-api/infrastructure/metrics/noop-metrics';
 import { MangopayClient } from '@payments-api/infrastructure/mangopay/mangopay-client';
 import { MangopayRefundGateway } from '@payments-api/infrastructure/mangopay/mangopay-refund-gateway';
 import { aContext, aPayin } from '@support/payment-events';
@@ -26,7 +27,7 @@ const request = {
 async function answersOf<T>(script: ScriptedAnswer[], use: (gateway: MangopayRefundGateway) => Promise<T>) {
   const mangopay = await startScriptedMangopay(script);
   const config = { baseUrl: mangopay.url, clientId: 'c', apiKey: 'k', timeoutMs: 500, maxAttempts: 1 };
-  const time = { clock: fixedClock(), sleep: () => Promise.resolve() };
+  const time = { clock: fixedClock(), sleep: () => Promise.resolve(), metrics: noopMetrics };
   const gateway = new MangopayRefundGateway(new MangopayClient({ ...config, backoffMs: 0, retryAfterMaxMs: 0 }, time));
   const outcome = await use(gateway).catch((e: ProviderFailure) => `${e.kind} ${e.status ?? ''}`.trim());
   await mangopay.stop();
@@ -198,7 +199,7 @@ test.describe('A refund whose first answer was lost (unit, scripted Mangopay)', 
     });
     const mangopay = await startScriptedMangopay(script, tokens);
     const config = { baseUrl: mangopay.url, clientId: 'c', apiKey: 'k', timeoutMs: 500, maxAttempts: 1 };
-    const time = { clock, sleep: () => Promise.resolve() };
+    const time = { clock, sleep: () => Promise.resolve(), metrics: noopMetrics };
     const sender = () => {
       const provider = new MangopayRefundGateway(
         new MangopayClient({ ...config, backoffMs: 0, retryAfterMaxMs: 0 }, time),

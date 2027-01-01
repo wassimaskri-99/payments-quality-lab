@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Restore drill: proves that a backup is usable, with the real scripts and two throw-away containers.
-#   1. source databases: init script, migrations, payers and a webhook through the API, one ledger entry
+#   1. source databases: init script, migrations, payers and a webhook through the API, one ledger entry and its postings
 #   2. backup of both (pg_dump + SHA-256)
 #   3. a damaged file is refused
 #   4. restore both into a new container; a second restore is refused without --force, accepted with it
-#   5. same row count per table, same constraints, indexes and rights
+#   5. same row count per table, same constraints, indexes, triggers, functions and rights; the restored triggers still refuse
 #   6. the API started on the restored database is ready, lets the payers sign in and read themselves, and passes the smoke tests
 # Needs Docker and `npm ci`. Touches neither your .env, nor ./backups, nor the compose volumes.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 . scripts/person.sh
+. scripts/high-limits.sh
 IMAGE=postgres:18.7-alpine
 PAYERS=5
 offset=${PQL_PORT_OFFSET:-0}
@@ -69,6 +70,10 @@ structure() {
   query "SELECT indexdef FROM pg_indexes WHERE schemaname = 'app' ORDER BY 1"
   query "SELECT relname, relowner::regrole, array(SELECT unnest(relacl)::text ORDER BY 1) FROM pg_class
          WHERE relnamespace = 'app'::regnamespace AND relkind = 'r' ORDER BY 1"
+  query "SELECT pg_get_triggerdef(oid), tgenabled FROM pg_trigger
+         WHERE tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'app'::regnamespace) AND NOT tgisinternal ORDER BY 1"
+  query "SELECT pg_get_functiondef(oid), proowner::regrole, array(SELECT unnest(proacl)::text ORDER BY 1) FROM pg_proc
+         WHERE pronamespace = 'app'::regnamespace ORDER BY 1"
 }
 
 echo "--- 1. source database"
@@ -87,8 +92,12 @@ kill "$api_pid" && wait "$api_pid" || fail "the API did not stop cleanly"
 event=evt_$(openssl rand -hex 12)
 database=ledger query "INSERT INTO app.processed_events (event_id, type, resource_id, occurred_at, partition, \"offset\")
                        VALUES ('$event', 'PAYIN_NORMAL_SUCCEEDED', 'drill', now(), 0, 0)"
+# both in one transaction: an entry without its postings is refused at the commit
 database=ledger query "INSERT INTO app.ledger_entries (event_id, payin_id, amount_cents, currency, direction)
-                       VALUES ('$event', 'pay_0123456789ab', 2500, 'EUR', 'credit')"
+                       VALUES ('$event', 'pay_0123456789ab', 2500, 'EUR', 'credit');
+                       INSERT INTO app.ledger_postings (entry_id, account, direction, amount_cents, currency)
+                       SELECT id, account, CASE account WHEN 'mangopay_clearing' THEN 'debit' ELSE 'credit' END, amount_cents, currency
+                       FROM app.ledger_entries, unnest(ARRAY['mangopay_clearing', 'beneficiary_payable']) AS account"
 counts=$(row_counts)
 ledger_counts=$(database=ledger row_counts)
 structure >"$work/structure-source"
@@ -97,6 +106,7 @@ echo "$counts"
 echo "$ledger_counts"
 grep -qx "webhook_receipts 1" <<<"$counts" || fail "expected 1 webhook receipt in the source"
 grep -qx "ledger_entries 1" <<<"$ledger_counts" || fail "expected 1 ledger entry in the source"
+grep -qx "ledger_postings 2" <<<"$ledger_counts" || fail "expected 2 postings in the source"
 grep -qx "payers $PAYERS" <<<"$counts" || fail "expected $PAYERS payers in the source"
 
 echo "--- 2. backup"
@@ -134,10 +144,14 @@ scripts/db/restore.sh payments "$dump" --force
 
 echo "--- 5. same content"
 diff <(echo "$counts") <(row_counts) || fail "row counts differ"
-structure | diff "$work/structure-source" - || fail "constraints, indexes or rights differ"
+structure | diff "$work/structure-source" - || fail "constraints, indexes, triggers, functions or rights differ"
 diff <(echo "$ledger_counts") <(database=ledger row_counts) || fail "row counts of the ledger differ"
 database=ledger structure | diff "$work/structure-ledger" - || fail "structure of the ledger differs"
-echo "same rows, $(cat "$work"/structure-* | grep -c .) constraints, indexes and rights"
+echo "same rows, $(cat "$work"/structure-* | grep -c .) lines of constraints, indexes, rights, triggers and functions"
+if database=ledger query "DELETE FROM app.ledger_postings WHERE account = 'mangopay_clearing'" 2>"$work/refusal"; then
+  fail "the restored ledger accepts an entry that is not balanced"
+fi
+grep "missing or not balanced" "$work/refusal" || fail "refused for another reason: $(cat "$work/refusal")"
 
 echo "--- 6. API on the restored database"
 start_api

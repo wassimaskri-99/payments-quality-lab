@@ -26,6 +26,7 @@ export class MangopayPayinGateway implements PayinProvider {
     }
     const body = toCreateCardWebPayInDto(request, this.walletId);
     const answer = await this.client.send({
+      operation: 'create_payin',
       method: 'POST',
       path: CREATE_CARD_WEB_PAYIN,
       body,
@@ -36,7 +37,12 @@ export class MangopayPayinGateway implements PayinProvider {
   }
 
   async readPayinOutcome(id: string, amount: Money, ctx: RequestContext): Promise<PayinOutcome | undefined> {
-    const answer = await this.client.send({ method: 'GET', path: `/payins/${encodeURIComponent(id)}`, ctx });
+    const answer = await this.client.send({
+      operation: 'get_payin',
+      method: 'GET',
+      path: `/payins/${encodeURIComponent(id)}`,
+      ctx,
+    });
     return toPayinOutcome(answer, id, amount);
   }
 }

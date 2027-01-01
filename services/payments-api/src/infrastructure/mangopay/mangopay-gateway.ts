@@ -19,6 +19,7 @@ export class MangopayGateway implements PaymentProvider {
   ): Promise<{ providerUserId: string }> {
     const body = toCreateNaturalUserDto(identity);
     const answer = await this.client.send({
+      operation: 'create_payer',
       method: 'POST',
       path: CREATE_NATURAL_USER,
       body,

@@ -19,6 +19,8 @@ export interface ReadDashboardDeps {
 }
 
 const DAY_MS = 24 * 3_600_000;
+/** Less than the shortest retention of the receipts (WEBHOOK_RETENTION_DAYS, 4 days). */
+const NOTIFICATIONS_WATCHED_MS = 3 * DAY_MS;
 const LONGEST_PERIOD_MS = 90 * DAY_MS;
 
 /** Use case, for the admins: what happened in a period, what waits for a result, and what to look at. */
@@ -34,9 +36,10 @@ export class ReadDashboard {
     const { from, to } = periodOf(query, now);
     const recorded = await this.readLedger(ctx);
     const settledAfter = new Date(now.getTime() - LEDGER_DELAY_MS);
-    const limits = { latePayins: latePayins(now), lateRefunds: lateRefunds(now), settledAfter };
+    const endedAfter = new Date(now.getTime() - NOTIFICATIONS_WATCHED_MS);
+    const limits = { latePayins: latePayins(now), lateRefunds: lateRefunds(now), settledAfter, endedAfter };
     const figures = await this.deps.figures.read({ from, to, ...limits });
-    const { payinsWithoutResult, refundsWithoutResult } = figures;
+    const { payinsWithoutResult, refundsWithoutResult, endedWithoutNotification } = figures;
     const [succeeded, failed] = [countOf(figures, 'SUCCEEDED'), countOf(figures, 'FAILED')];
     const ledger = recorded && compare(figures, recorded);
     const comparisons = ledger?.map(({ currency, gap }) => ({ gap, recent: recentOf(figures, currency) }));
@@ -48,7 +51,7 @@ export class ReadDashboard {
       ...(succeeded + failed > 0 ? { failureRate: toFourDecimals(failed / (succeeded + failed)) } : {}),
       ...waiting,
       ...(ledger ? { ledger } : {}),
-      alerts: alertsFor({ succeeded, failed, ...waiting, comparisons }),
+      alerts: alertsFor({ succeeded, failed, ...waiting, endedWithoutNotification, comparisons }),
     };
   }
 

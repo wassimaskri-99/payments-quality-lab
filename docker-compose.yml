@@ -32,6 +32,11 @@ services:
       REFUNDS_ENABLED: ${REFUNDS_ENABLED:-1}
       SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-480}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-1}
+      RATE_LIMIT_CREATIONS_PER_MINUTE: ${RATE_LIMIT_CREATIONS_PER_MINUTE:-30}
+      RATE_LIMIT_PASSWORDS_PER_MINUTE: ${RATE_LIMIT_PASSWORDS_PER_MINUTE:-20}
+      RATE_LIMIT_WEBHOOK_PER_MINUTE: ${RATE_LIMIT_WEBHOOK_PER_MINUTE:-600}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      BEHIND_HTTPS: ${BEHIND_HTTPS:-0}
       HOST: 0.0.0.0
       PORT: 3000
       TEST_HOOKS: ${TEST_HOOKS:-0}
@@ -43,6 +48,8 @@ services:
       PAYIN_RECONCILE_INTERVAL_MS: ${PAYIN_RECONCILE_INTERVAL_MS:-300000}
       SHUTDOWN_REQUESTS_TIMEOUT_MS: ${SHUTDOWN_REQUESTS_TIMEOUT_MS:-80000}
       KAFKA_BROKERS: ${API_KAFKA_BROKERS:-}
+      # empty = no metrics. GET /metrics for a Prometheus of this network: never add this port to `ports`
+      METRICS_PORT: ${METRICS_PORT:-}
       # empty = the dashboard is shown without the ledger; http://ledger-worker:3100 with the profile kafka
       LEDGER_URL: ${LEDGER_URL:-}
       # memory (default) or postgres: then start with --profile db and run `npm run db:migrate` once
@@ -68,6 +75,8 @@ services:
       dockerfile: services/ledger-worker/Dockerfile
     environment:
       KAFKA_BROKERS: redpanda:29092
+      # like payments-api, and never in `ports` either
+      METRICS_PORT: ${METRICS_PORT:-}
       # like payments-api: memory (default) or postgres
       PERSISTENCE: ${PERSISTENCE:-memory}
       DB_HOST: postgres

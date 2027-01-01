@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { ProviderFailure } from '@payments-api/application/ports/payment-provider';
 import { ReceiveProviderNotification } from '@payments-api/application/use-cases/receive-provider-notification';
+import { ReadDashboard } from '@payments-api/application/use-cases/read-dashboard';
 import { ReconcilePayins } from '@payments-api/application/use-cases/reconcile-payins';
 import { SettlePayin } from '@payments-api/application/use-cases/settle-payin';
 import type { Payin, PayinOutcome } from '@payments-api/domain/payin/payin';
@@ -9,7 +10,15 @@ import { eventSchemaErrors } from '@support/events';
 import { toMessage } from '@payments-api/infrastructure/messaging/payment-event.message';
 import { aPayin } from '@support/payment-events';
 import { aPayer } from '@support/suites/payer-repository.suite';
-import { context, failure, FakePublisher, fixedClock, inMemoryStores, noRefundNotifications } from './fakes';
+import {
+  context,
+  failure,
+  FakePublisher,
+  fixedClock,
+  inMemoryStores,
+  noRefundNotifications,
+  RecordingMetrics,
+} from './fakes';
 
 const NOW = new Date('2026-12-17T15:00:00.000Z');
 const PASS = '33333333-3333-4333-8333-333333333333';
@@ -21,7 +30,7 @@ const SUCCEEDED: PayinOutcome = { status: 'SUCCEEDED' };
 /** The real in-memory storage; `answers` = what Mangopay says of each pay-in (nothing = still running). */
 async function setUp() {
   const publisher = new FakePublisher();
-  const { payers, unitOfWork } = inMemoryStores(publisher);
+  const { payers, unitOfWork, figures } = inMemoryStores(publisher);
   const payer = await payers.save(aPayer());
   const answers = new Map<string, PayinOutcome | ProviderFailure>();
   const read: string[] = [];
@@ -36,10 +45,12 @@ async function setUp() {
     },
   };
   const clock = fixedClock(NOW.toISOString());
+  const metrics = new RecordingMetrics();
   const reconcilerOf = () =>
     new ReconcilePayins({
       unitOfWork,
       settlePayin: new SettlePayin({ unitOfWork, provider, clock }),
+      metrics,
       clock,
       newRequestId: () => PASS,
     });
@@ -52,7 +63,21 @@ async function setUp() {
     return payins;
   };
   const statusOf = async ({ id }: Payin) => (await unitOfWork.run(({ payins }) => payins.findById(id)))?.status;
-  return { unitOfWork, provider, publisher, clock, answers, read, reconcilerOf, pass, stored, statusOf };
+  const reconciled = () => metrics.recorded.filter(({ name }) => name === 'payins_reconciled_total').length;
+  return {
+    reconciled,
+    figures,
+    unitOfWork,
+    provider,
+    publisher,
+    clock,
+    answers,
+    read,
+    reconcilerOf,
+    pass,
+    stored,
+    statusOf,
+  };
 }
 
 test.describe('The result of a pay-in, read by an instance whose clock is late (unit)', () => {
@@ -85,7 +110,7 @@ test.describe('The result of a pay-in, read by an instance whose clock is late (
 
 test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
   test('a result never notified: status, date and one event, as if it had been', async () => {
-    const { unitOfWork, publisher, answers, pass, stored } = await setUp();
+    const { unitOfWork, publisher, answers, pass, stored, reconciled } = await setUp();
     const [payin] = (await stored(21 * MINUTE)) as [Payin];
     answers.set(payin.providerPayinId, { status: 'FAILED', failureCode: '101109' });
     expect(await pass()).toEqual({ requestId: PASS, settled: 1, failures: [], unknown: 0, abandoned: 0 });
@@ -104,6 +129,33 @@ test.describe('ReconcilePayins use case (unit, in-memory storage)', () => {
     expect(publisher.requestIds).toEqual([CREATION.requestId]);
     expect((await pass()).settled).toBe(0);
     expect(publisher.sent).toHaveLength(1);
+    expect(reconciled()).toBe(1);
+  });
+
+  test('a dead webhook is told: 3 pay-ins in a row settled here; the first one notified again ends the alert', async () => {
+    const { unitOfWork, provider, figures, clock, answers, pass, stored } = await setUp();
+    const dashboard = new ReadDashboard({ figures, ledger: undefined, clock, onLedgerProblem: () => undefined });
+    const alerts = async () => (await dashboard.execute({}, CREATION)).alerts;
+    const settle = async (count: number) => {
+      const payins = await stored(...Array.from({ length: count }, () => 21 * MINUTE));
+      for (const { providerPayinId } of payins) answers.set(providerPayinId, { status: 'SUCCEEDED' });
+      await pass();
+      return payins;
+    };
+    await settle(2);
+    expect(await alerts()).not.toContain('NOTIFICATIONS_MISSING');
+    const [third] = (await settle(1)) as [Payin];
+    expect(await alerts()).toContain('NOTIFICATIONS_MISSING');
+    const receive = new ReceiveProviderNotification({
+      ...{ unitOfWork, provider, clock, refundNotifications: noRefundNotifications },
+      onUnknownSuccess: () => undefined,
+      onSuccessAfterFailure: () => undefined,
+    });
+    const notification = { eventType: 'PAYIN_NORMAL_SUCCEEDED', unixDate: NOW.getTime() / 1000 };
+    await receive.execute({ ...notification, resourceId: 'payin_of_nobody' }, CREATION);
+    expect(await alerts()).toContain('NOTIFICATIONS_MISSING');
+    await receive.execute({ ...notification, resourceId: third.providerPayinId }, CREATION);
+    expect(await alerts()).not.toContain('NOTIFICATIONS_MISSING');
   });
 
   test('read from 20 minutes to 7 days after the creation, the oldest first; the older ones are only counted', async () => {

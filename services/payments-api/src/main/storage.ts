@@ -62,7 +62,7 @@ function inMemoryStorage(publisher: PaymentEventPublisher): Storage {
     sessions,
     attempts: new InMemoryLoginAttempts(),
     unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins, payers, accounts, sessions, refunds }),
-    figures: new InMemoryDashboardFigures(payins, refunds),
+    figures: new InMemoryDashboardFigures(payins, refunds, receipts),
     pendingEvents: undefined,
     purgeEvents: before => receipts.purge(before),
     idempotencyRecords: new InMemoryIdempotencyRecords(),

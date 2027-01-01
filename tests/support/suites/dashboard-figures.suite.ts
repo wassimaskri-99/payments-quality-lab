@@ -1,6 +1,7 @@
 import { expect, type test as baseTest } from '@playwright/test';
 import type { DashboardFigures } from '@payments-api/application/ports/dashboard-figures';
 import { type PayinOutcome, settlePayin } from '@payments-api/domain/payin/payin';
+import { paymentEventFrom } from '@payments-api/domain/payment-event/payment-event';
 import { type Currency, Money } from '@payments-api/domain/payin/value-objects';
 import { acknowledgeRefund, refuseRefund } from '@payments-api/domain/refund/refund';
 import { aContext, aPayin } from '../payment-events';
@@ -22,6 +23,7 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
     latePayins: { from: at(0), to: at(5) },
     lateRefunds: { readFrom: at(0), askedFrom: at(3), to: at(5) },
     settledAfter: at(1),
+    endedAfter: at(1),
   };
   const setUp = async () => {
     const [payer, admin] = [await storage().payers.save(aPayer()), anAdmin()];
@@ -64,6 +66,7 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
         refunds: [],
         payinsWithoutResult: { count: 0, abandoned: 0 },
         refundsWithoutResult: { count: 0, abandoned: 0 },
+        endedWithoutNotification: 0,
         settled: [],
       });
     });
@@ -107,6 +110,30 @@ export function dashboardFiguresSuite(test: typeof baseTest, adapter: string, st
       const { payinsWithoutResult, refundsWithoutResult } = await storage().figures.read(query);
       expect(payinsWithoutResult).toEqual({ count: 2, abandoned: 1 });
       expect(refundsWithoutResult).toEqual({ count: 3, abandoned: 2 });
+    });
+
+    test('pay-ins ended without their notification: those since the last notified one, each result apart', async () => {
+      const { pay } = await setUp();
+      const silence = async () => (await storage().figures.read(query)).endedWithoutNotification;
+      const notified = (type: string, resourceId: string) =>
+        storage().unitOfWork.run(({ receipts }) =>
+          receipts.firstReceipt(paymentEventFrom({ eventType: type, resourceId, unixDate: 1_765_980_000 }, at(3))),
+        );
+      const SUCCEEDED = { status: 'SUCCEEDED' } as const;
+      await pay(0, 1, 'EUR', SUCCEEDED); // ended at 1, excluded
+      await pay(1, 1, 'EUR', SUCCEEDED);
+      const second = await pay(2, 1, 'EUR', SUCCEEDED);
+      await pay(3, 1, 'EUR', { status: 'FAILED' });
+      await pay(3, 1, 'EUR');
+      expect(await silence()).toBe(2);
+      // neither the notification of another result, nor the one of an id that nobody knows
+      await notified('PAYIN_NORMAL_FAILED', second.providerPayinId);
+      await notified('PAYIN_NORMAL_SUCCEEDED', 'payin_of_nobody');
+      expect(await silence()).toBe(2);
+      await notified('PAYIN_NORMAL_SUCCEEDED', second.providerPayinId);
+      expect(await silence()).toBe(1); // the failed one
+      for (const minute of [4, 5]) await pay(minute, 1, 'EUR', SUCCEEDED);
+      expect(await silence()).toBe(2);
     });
   });
 }

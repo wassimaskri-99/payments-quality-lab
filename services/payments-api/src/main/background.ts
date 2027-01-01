@@ -9,6 +9,8 @@ import type { AppConfig } from './config.js';
 import type { Container } from './container.js';
 
 const MAX_RELAY_PAUSE_MS = 5_000;
+/** Prometheus usually reads every 15 to 60 s, and the alerts wait for minutes. */
+const WATCH_INTERVAL_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /** How a pass is told in the logs. */
@@ -73,14 +75,28 @@ function startPurges(c: Container, cfg: AppConfig, log: FastifyBaseLogger): read
   ];
 }
 
-/** Work that no request asks for: relay of the outbox, reconciliation of pay-ins and refunds, purges. */
+/** The alerts of the dashboard and the gap with the ledger, for Prometheus; nothing without METRICS_PORT. */
+const startWatch = ({ prometheus, watchDashboard }: Container, log: FastifyBaseLogger): readonly RunningLoop[] =>
+  prometheus
+    ? [
+        startPassLoop({
+          intervalMs: WATCH_INTERVAL_MS,
+          pass: () => watchDashboard.execute(),
+          onError: error =>
+            log.warn({ reason: failureReason(error) }, 'dashboard not read for the metrics, next try soon'),
+        }),
+      ]
+    : [];
+
+/** Work that no request asks for: relay of the outbox, reconciliation of pay-ins and refunds, metrics of the dashboard, purges. */
 export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBaseLogger): BackgroundWork {
   const loop = { intervalMs: cfg.payinReconcileIntervalMs, log };
-  const reconciliations = [
+  const loops = [
+    ...startWatch(c, log),
     startReconciliation(c.reconcilePayins, PAYINS, loop),
     startReconciliation(c.reconcileRefunds, REFUNDS, loop),
   ];
-  const stopReconciliations = () => reconciliations.forEach(({ stop }) => stop());
+  const stopLoops = () => loops.forEach(({ stop }) => stop());
   const stopPurges = startPurges(c, cfg, log);
   const { relayOutbox } = c;
   const stopRelay =
@@ -94,12 +110,12 @@ export function startBackgroundWork(c: Container, cfg: AppConfig, log: FastifyBa
         log.warn({ ...failure, resourceId: loggableId(resourceId) }, 'outbox not published, next try soon'),
     });
   return {
-    beginStop: stopReconciliations,
+    beginStop: stopLoops,
     stop: async () => {
       for (const stop of stopPurges) stop();
-      stopReconciliations();
+      stopLoops();
       // the operations being settled and the running batch are finished before the connections close
-      await Promise.all([...reconciliations.map(({ ended }) => ended), stopRelay?.()]);
+      await Promise.all([...loops.map(({ ended }) => ended), stopRelay?.()]);
     },
   };
 }

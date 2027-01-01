@@ -12,7 +12,7 @@ export interface Rule {
   readonly definition: string;
 }
 
-/** Columns, constraints and indexes of schema app as PostgreSQL sees them (the migration tool's table excluded). */
+/** Columns, constraints, indexes, rights, triggers and functions of schema app as PostgreSQL sees them (the migration tool's table excluded). */
 export async function catalogueOf(database: string) {
   const db = adminSettings(database);
   const columns = await sql<Column>(
@@ -49,7 +49,19 @@ export async function catalogueOf(database: string) {
      WHERE n.nspname = 'app' AND c.relname <> 'pgmigrations' AND obj_description(c.oid) IS NULL
        AND (c.relkind = 'r' OR (c.relkind = 'i' AND c.relname NOT IN (SELECT conname FROM pg_constraint)))`,
   );
-  return { columns, constraints, indexes, rights, uncommented };
+  const triggers = await sql<Rule>(
+    db,
+    `SELECT c.relname AS table, t.tgname AS name,
+            regexp_replace(pg_get_triggerdef(t.oid), '^CREATE CONSTRAINT TRIGGER \\S+ | ON \\S+', '', 'g') AS definition
+     FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+     WHERE c.relnamespace = 'app'::regnamespace AND NOT t.tgisinternal ORDER BY 1, 2`,
+  );
+  const functions = await sql<{ name: string; definition: string; comment: string | null }>(
+    db,
+    `SELECT p.proname AS name, pg_get_functiondef(p.oid) AS definition, obj_description(p.oid, 'pg_proc') AS comment
+     FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace ORDER BY 1`,
+  );
+  return { columns, constraints, indexes, rights, uncommented, triggers, functions };
 }
 
 /** The CHECK constraints created again from their own text, as a restore does; the database is left as it was. */

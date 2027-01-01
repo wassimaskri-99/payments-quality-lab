@@ -50,12 +50,14 @@ the personal data of everybody. No e-mail is sent by this project, so an address
 **Alternatives rejected.** *JWT*: cannot be revoked without a table, which is a session. *Sign-up inside `POST /users`*: a
 required password is one more breaking change. *Token in `localStorage`*: readable by any script. *`SameSite=Strict`*: safer on
 paper, but depends on how browsers treat the reload after a payment. *First account = admin*: whoever comes first.
-*Limit per IP*: every caller has the address of the proxy; to put in the proxy when there is one.
+*Limit per IP*: every caller has the address of the proxy; to put in the proxy when there is one. **Changed by [ADR
+0016](0016-rate-limits-and-headers.md)**: there is one now, and the proxies to trust are a setting.
 
 **Consequences.** One read more in the database per request. With `memory`, a restart signs everybody out and loses the accounts,
 as it already loses the payers. Known limits: anybody can keep an address blocked by failing 10 times every 15 minutes;
 one try on each of many addresses is slowed down by scrypt only; about 12 anonymous calls per second (two hashes of 164 ms at a
-time) keep the queue full, and then most people get `429` at the sign-in and the sign-up, admins included: only a limit per IP in the proxy helps;
+time) keep the queue full, and then most people get `429` at the sign-in and the sign-up, admins included: one address can no longer do it alone
+([ADR 0016](0016-rate-limits-and-headers.md)), many together still can;
 whoever signs up first with the address of a future admin keeps it as a user; no reset of a lost password and no verification of the e-mail of a user; no
 second factor for admins. Passwords need HTTPS: none is configured here, so no real person before that.
 

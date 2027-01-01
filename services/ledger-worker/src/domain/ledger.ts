@@ -4,6 +4,8 @@ export interface PaymentEventFact {
   readonly type: string;
   readonly resourceId: string;
   readonly occurredAt: Date;
+  /** When payments-api learned it, by a notification or by its own reading. Only measured: never a reason to refuse. */
+  readonly receivedAt: Date;
   /** Only on the events of a pay-in known by payments-api. */
   readonly payin?: {
     readonly payinId: string;
@@ -51,3 +53,46 @@ export function entryFor({ eventId, type, payin, refund }: PaymentEventFact): Le
 }
 
 const cents = ({ value, currency }: Amount) => ({ amountCents: value, currency });
+
+/**
+ * The chart of accounts, closed (docs/adr/0017-double-entry-ledger.md): what Mangopay holds for the platform, and what the
+ * platform owes to whoever the payers paid. An asset grows by a debit, a liability by a credit.
+ */
+const ACCOUNT_TYPES = { mangopay_clearing: 'asset', beneficiary_payable: 'liability' } as const;
+export type Account = keyof typeof ACCOUNT_TYPES;
+
+/** One side of an entry, on one account, in integer cents. */
+export interface Posting {
+  readonly account: Account;
+  readonly direction: 'debit' | 'credit';
+  readonly amountCents: number;
+  readonly currency: string;
+}
+
+/** The two postings of an entry: the beneficiary in the direction of the entry, the money held by Mangopay in the other one. */
+export function postingsOf({ direction, amountCents, currency }: LedgerEntry): readonly Posting[] {
+  return [
+    { account: 'mangopay_clearing', direction: direction === 'credit' ? 'debit' : 'credit', amountCents, currency },
+    { account: 'beneficiary_payable', direction, amountCents, currency },
+  ];
+}
+
+/** Sums of the postings of one account in one currency since the beginning, in integer cents. */
+export interface AccountSums {
+  readonly account: Account;
+  readonly currency: string;
+  readonly debits: number;
+  readonly credits: number;
+}
+
+export interface AccountBalance extends AccountSums {
+  readonly type: (typeof ACCOUNT_TYPES)[Account];
+  /** In the normal direction of the account. Negative when a refund is booked before its pay-in. */
+  readonly balance: number;
+}
+
+export function balanceOf(sums: AccountSums): AccountBalance {
+  const type = ACCOUNT_TYPES[sums.account];
+  const balance = type === 'asset' ? sums.debits - sums.credits : sums.credits - sums.debits;
+  return { ...sums, type, balance };
+}

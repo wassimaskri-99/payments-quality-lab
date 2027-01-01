@@ -11,6 +11,11 @@ export interface Situation {
   readonly failed: number;
   readonly payinsWithoutResult: Waiting;
   readonly refundsWithoutResult: Waiting;
+  /**
+   * The pay-ins ended one after the other without their notification, up to now; 0 as soon as one is notified again. The larger
+   * number of the two results: Mangopay has one hook for each.
+   */
+  readonly endedWithoutNotification: number;
   /** One for each currency; undefined = no comparison possible. */
   readonly comparisons: readonly Comparison[] | undefined;
 }
@@ -28,11 +33,18 @@ export interface Comparison {
 }
 
 export type Alert =
-  'FAILURE_RATE_HIGH' | 'PAYINS_WITHOUT_RESULT' | 'REFUNDS_WITHOUT_RESULT' | 'LEDGER_GAP' | 'LEDGER_UNAVAILABLE';
+  | 'FAILURE_RATE_HIGH'
+  | 'PAYINS_WITHOUT_RESULT'
+  | 'REFUNDS_WITHOUT_RESULT'
+  | 'NOTIFICATIONS_MISSING'
+  | 'LEDGER_GAP'
+  | 'LEDGER_UNAVAILABLE';
 
 const HIGH_FAILURE_RATE = 0.1;
 /** With fewer, one card refused would be an alert. */
 const ENOUGH_FINISHED = 10;
+/** One can be lost. Several in a row: Mangopay no longer sends them, or cannot reach us (docs/runbooks/NOTIFICATIONS_MISSING.md). */
+const MISSING_IN_A_ROW = 3;
 /** Time left to an event to go through Kafka to the ledger. */
 export const LEDGER_DELAY_MS = 5 * 60_000;
 
@@ -43,6 +55,7 @@ export function alertsFor(situation: Situation): readonly Alert[] {
     ['FAILURE_RATE_HIGH', failsTooOften(situation)],
     ['PAYINS_WITHOUT_RESULT', isWaiting(payinsWithoutResult)],
     ['REFUNDS_WITHOUT_RESULT', isWaiting(refundsWithoutResult)],
+    ['NOTIFICATIONS_MISSING', situation.endedWithoutNotification >= MISSING_IN_A_ROW],
     ['LEDGER_GAP', (comparisons ?? []).some(isLasting)],
     ['LEDGER_UNAVAILABLE', comparisons === undefined],
   ];

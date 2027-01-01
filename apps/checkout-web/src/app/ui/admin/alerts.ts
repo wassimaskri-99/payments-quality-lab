@@ -39,6 +39,9 @@ const LINES: Readonly<Record<Alert, (dashboard: Dashboard) => Omit<AlertLine, 'a
     text: `${waitingText(refunds, 'remboursement', 'remboursements')} Ne les refaites pas : l'argent est peut-être déjà rendu.`,
     payments: { label: 'Voir les remboursements en cours', query: toAddress({ refundStatus: 'CREATED' }) },
   }),
+  NOTIFICATIONS_MISSING: () => ({
+    text: 'Mangopay ne nous prévient plus des résultats : nous allons les chercher nous-mêmes, avec 20 à 25 minutes de retard. Vérifiez les notifications (hooks) dans le tableau de bord de Mangopay.',
+  }),
   LEDGER_GAP: ({ ledger = [] }) => {
     const gaps = ledger.filter(({ gap }) => gap !== 0);
     const amounts = gaps.map(({ gap, currency }) => money(gap, currency)).join(', ');

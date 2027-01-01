@@ -43,9 +43,8 @@ seen a page; a refund moves money **as soon as it is asked**. So a crash or a lo
   - None fits: an event without a refund and, for a success, a warning, as before. Not confirmed, unknown to Mangopay (`404`) or
     Mangopay down: `502` or `504`, nothing stored, so it is notified again.
   - **Abuse.** Anybody can call the webhook, and each call with an unknown id now costs one read at Mangopay: one attempt, no
-    transaction open, nothing stored unless Mangopay confirms. No limit of our own: `POST /users` already costs a creation to a
-    caller without a session, and a notification about a running pay-in up to three reads. A limit per IP belongs to the proxy ([ADR
-    0014](0014-accounts-sessions-authorisation.md)).
+    transaction open, nothing stored unless Mangopay confirms. A notification about a running pay-in costs up to
+    three reads. The calls of each address are limited ([ADR 0016](0016-rate-limits-and-headers.md)).
 - **Reconciliation**, in the pass of [ADR 0013](0013-payin-reconciliation.md), for refunds `CREATED` for 5 minutes (a request lasts
   77 s at most): with Mangopay's id, read it, for 7 days; without it, send step 2 again with the same key, **only during the first 23 hours**.
   Mangopay forgets a key after 24 hours: later, the same request would be a second refund. Then nobody asks again, the amount stays
@@ -72,7 +71,7 @@ and says nothing of a partial one. *Totals of the ledger by events back to the A
 older worker refuses the unknown block (DLQ). A stuck refund needs a person, on purpose. When Mangopay did make it, its
 notification still records it, whenever it comes (see above); a refund that Mangopay never made cannot be closed: its amount
 stays reserved and the alert stays on.
-All this holds with `PERSISTENCE=postgres` only. With `memory` (today every file of `config/env/`), a restart forgets the pay-ins and
+All this holds with `PERSISTENCE=postgres` only. With `memory` (every file of `config/env/` until 2027-01-01), a restart forgets the pay-ins and
 the refunds, one without an answer included, and the ledger, which does not forget at the same moment, then shows a gap. No refund of a refund, no dispute.
 
 **To check in the official doc.** `Fees` of 0
@@ -88,4 +87,4 @@ steps 1 and 3 with one refund counted at the mock, the clock at 22 h 59 and 23 h
 
 **Decided by the owner (2026-12-25).** No refund on a deployed environment before PostgreSQL: `REFUNDS_ENABLED=0` in
 `config/env/*.env` answers `403 FORBIDDEN`. In memory, a restart forgets a refund and the amount it reserves, so it could be made
-twice. A test refuses `REFUNDS_ENABLED=1` with `PERSISTENCE=memory` in these files.
+twice. A test refuses `REFUNDS_ENABLED=1` with `PERSISTENCE=memory` in these files. Since 2027-01-01 they use PostgreSQL: open on `test`, still closed on `preprod` and `prod`, which can reach the sandbox (checks above).

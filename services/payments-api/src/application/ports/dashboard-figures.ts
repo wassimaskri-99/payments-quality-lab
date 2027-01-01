@@ -13,6 +13,8 @@ export interface FiguresQuery {
   readonly lateRefunds: Pick<UnsettledRefunds, 'readFrom' | 'askedFrom' | 'to'>;
   /** Excluded: what got its result later is `recent`. */
   readonly settledAfter: Date;
+  /** Excluded: older ends say nothing of the notifications of today. Later than the purge of the receipts. */
+  readonly endedAfter: Date;
 }
 
 /** A number of operations and their sum in integer cents. */
@@ -29,6 +31,10 @@ export interface Figures {
   /** Whatever the period. */
   readonly payinsWithoutResult: Waiting;
   readonly refundsWithoutResult: Waiting;
+  /**
+   * For SUCCEEDED and for FAILED, the pay-ins ended since the last one whose result was notified; here, the larger number.
+   */
+  readonly endedWithoutNotification: number;
   /** Since the beginning: successful pay-ins minus successful refunds, in integer cents. */
   readonly settled: readonly { readonly currency: Currency; readonly value: number; readonly recent: RecentMoves }[];
 }

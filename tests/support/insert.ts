@@ -10,3 +10,14 @@ export const insert = (table: string, row: Row) => ({
                 .join(', ')})`,
   values: Object.values(row),
 });
+
+/** INSERT of a ledger entry and its two postings, in one statement: without them, the commit is refused. */
+export function insertEntry(row: Row) {
+  const { statement, values } = insert('ledger_entries', row);
+  const postings = `
+    INSERT INTO app.ledger_postings (entry_id, account, direction, amount_cents, currency)
+    SELECT id, 'beneficiary_payable', direction, amount_cents, currency FROM entry
+    UNION ALL
+    SELECT id, 'mangopay_clearing', CASE direction WHEN 'credit' THEN 'debit' ELSE 'credit' END, amount_cents, currency FROM entry`;
+  return { statement: `WITH entry AS (${statement} RETURNING *) ${postings}`, values };
+}

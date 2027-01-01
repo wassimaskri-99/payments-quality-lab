@@ -9,7 +9,7 @@ it twice, and the memory of one process knew the duplicates.
 
 **The rule.** The webhook answers `200` only when the event can no longer be lost. How depends on `PERSISTENCE`:
 
-| | `postgres` | `memory` (default, and the deployed environments today) |
+| | `postgres` | `memory` (default) |
 | --- | --- | --- |
 | Where the event goes | outbox in PostgreSQL, then Kafka by the relay | straight to Kafka, before the answer; no outbox, no relay |
 | Kafka down: webhook | `200`, published when Kafka is back | `503 EVENT_BUS_UNAVAILABLE`, nothing kept: Mangopay retries |

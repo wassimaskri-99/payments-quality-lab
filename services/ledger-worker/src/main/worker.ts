@@ -4,7 +4,9 @@ import { KafkaDeadLetterPublisher } from '../infrastructure/kafka/kafka-dead-let
 import { KafkaRuntime } from '../infrastructure/kafka/kafka-runtime.js';
 import { InMemoryLedgerRepository } from '../infrastructure/persistence/in-memory-ledger-repository.js';
 import { PostgresLedgerRepository } from '../infrastructure/persistence/postgres/postgres-ledger-repository.js';
+import { PrometheusMetrics } from '../infrastructure/prometheus-metrics.js';
 import { startLedgerView } from '../interface/http/ledger-view.js';
+import { listenForMetrics } from '../interface/http/metrics-listener.js';
 import { loadWorkerConfig } from './config.js';
 import { createEventValidator } from './event-validator.js';
 
@@ -19,14 +21,20 @@ const runtime = new KafkaRuntime(kafka, error => {
   console.error(`ledger-worker stopped: its consumer cannot go on (${error.message})`);
   process.exit(1);
 });
-const processEvent = new ProcessPaymentEvent(
+const metrics = new PrometheusMetrics();
+const processEvent = new ProcessPaymentEvent({
   ledger,
-  createEventValidator(),
-  new KafkaDeadLetterPublisher(runtime.producer, kafka.topic),
-);
+  validator: createEventValidator(),
+  deadLetters: new KafkaDeadLetterPublisher(runtime.producer, kafka.topic),
+  metrics,
+  clock: { now: () => new Date() },
+});
+
+let stopMetrics: (() => void) | undefined;
 
 async function stop(): Promise<void> {
   await runtime.stop(); // the message being processed is finished first
+  stopMetrics?.();
   await postgres?.close();
 }
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
@@ -47,7 +55,8 @@ async function handle(message: IncomingMessage): Promise<void> {
 
 runtime
   .start(handle)
-  .then(() => {
+  .then(async () => {
+    if (cfg.metricsPort !== undefined) stopMetrics = await listenForMetrics(metrics, { port: cfg.metricsPort, host });
     startLedgerView({ ledger, stats: () => processEvent.stats }, port, host);
     const storage = postgres ? 'postgres' : 'memory';
     console.log(`ledger-worker on :${port}, consuming ${kafka.topic} as ${kafka.group}, storage: ${storage}`);

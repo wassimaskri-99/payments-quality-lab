@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { APIRequestContext } from '@playwright/test';
 import { ProcessPaymentEvent } from '@ledger-worker/application/use-cases/process-payment-event';
 import { AjvEventValidator } from '@ledger-worker/infrastructure/ajv-event-validator';
+import { PrometheusMetrics } from '@ledger-worker/infrastructure/prometheus-metrics';
 import { PostgresLedgerRepository } from '@ledger-worker/infrastructure/persistence/postgres/postgres-ledger-repository';
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
@@ -131,8 +132,12 @@ test.describe('A refund notified after everybody stopped asking (persistence)', 
     );
     const schema = JSON.parse(readFileSync('contracts/events/payment-event.schema.json', 'utf8')) as object;
     const refused: string[] = [];
-    const worker = new ProcessPaymentEvent(ledger, new AjvEventValidator(schema), {
-      send: (_message, reason) => Promise.resolve(void refused.push(reason)),
+    const worker = new ProcessPaymentEvent({
+      ledger,
+      validator: new AjvEventValidator(schema),
+      deadLetters: { send: (_message, reason) => Promise.resolve(void refused.push(reason)) },
+      metrics: new PrometheusMetrics(),
+      clock: { now: () => new Date() },
     });
     for (const [i, { aggregate_id: key, payload }] of [...left, ...left].entries()) {
       await worker.execute({ key, value: JSON.stringify(payload), partition: 0, offset: String(i) });

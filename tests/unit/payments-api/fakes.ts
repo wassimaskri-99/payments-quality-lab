@@ -220,7 +220,7 @@ export function inMemoryStores(publisher: PaymentEventPublisher = new FakePublis
     sessions,
     attempts: new InMemoryLoginAttempts(),
     receipts,
-    figures: new InMemoryDashboardFigures(payins, refunds),
+    figures: new InMemoryDashboardFigures(payins, refunds, receipts),
     unitOfWork: new InMemoryUnitOfWork({ outbox, receipts, payins, payers, accounts, sessions, refunds }),
   };
 }

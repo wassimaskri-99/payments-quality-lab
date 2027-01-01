@@ -112,6 +112,7 @@ docs/                   guide.md · aws.md · architecture.md · flows.md · git
 ## Limits, and what comes next
 
 - Mangopay is simulated. Before any real refund, two of its answers must be checked in its sandbox ([ADR 0015](docs/adr/0015-refunds.md)).
-- The deployed environments keep their data in memory, so refunds are closed there. PostgreSQL and HTTPS come first.
-- No metrics yet: problems are seen in the logs and on the dashboard.
+- The pipeline deploys to the GitHub runner, with a PostgreSQL that lives as long as the run: no real data, and no HTTPS.
+- The limit of requests is counted by each instance, in memory: a proxy must still stop a flood ([ADR 0016](docs/adr/0016-rate-limits-and-headers.md)).
+- Metrics, SLO and alert rules exist ([ADR 0018](docs/adr/0018-metrics-and-slo.md)); no Prometheus server reads them yet.
 - Planned: performance (k6, JMeter), Python tests (pytest), banking domain (BIAN), AI-assisted testing.

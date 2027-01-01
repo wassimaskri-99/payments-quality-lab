@@ -17,7 +17,8 @@ test.describe('Migrations (persistence)', () => {
         'SELECT count(*)::int AS n FROM app.pgmigrations',
       );
       await migrate(service, database, 'down', done!.n);
-      const nothing = { columns: [], constraints: [], indexes: [], rights: [], uncommented: [] };
+      const lists = ['columns', 'constraints', 'indexes', 'rights', 'uncommented', 'triggers', 'functions'];
+      const nothing = Object.fromEntries(lists.map(name => [name, []]));
       expect(await catalogueOf(database)).toEqual(nothing);
 
       await migrate(service, database, 'up');

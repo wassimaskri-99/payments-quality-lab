@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
+import { HIGH_LIMITS } from '../support/limits';
 import { LANE } from '../support/ports';
 import { adminAccounts } from './admin-account';
 
@@ -69,6 +70,7 @@ export default defineConfig({
         RETURN_URL_ORIGINS: `${front},${frontAsAnotherSite}`, // as in scripts/front.sh: the payer still comes back
         SESSION_COOKIE_SECURE: '0', // no HTTPS here
         ADMIN_ACCOUNTS,
+        ...HIGH_LIMITS,
       },
     },
     {

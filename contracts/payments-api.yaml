@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: payments-api
-  version: 0.7.0
+  version: 0.8.0
   description: >
     Public API of the Payments Quality Lab. Every response is validated against this contract in tests.
     Correlation: every response carries X-Request-Id. A valid UUID sent by the client is reused, anything else
@@ -16,6 +16,10 @@ info:
     POST /session, else 401 UNAUTHENTICATED. /admin/* also needs the role admin, else 403 FORBIDDEN. What belongs to
     somebody else answers exactly like what does not exist. A POST, a PUT or a DELETE sent by the page of another site
     (Sec-Fetch-Site) gets 403 FORBIDDEN. Every answer carries Cache-Control: no-store.
+    Limits (docs/adr/0016-rate-limits-and-headers.md): an operation that declares 429 counts the calls of each person, or
+    of each address without a session. Refused, nothing was done: send the same request again, with the same
+    Idempotency-Key, after Retry-After seconds.
+    Every answer carries X-Content-Type-Options, Referrer-Policy and Content-Security-Policy.
     The operations served before 0.6.0 refuse a request without a session from PQL-23 only.
     Lists: the newest first, `limit` items at most (default 20); `nextCursor` is present when there are others: send it back
     as `cursor` with the same filters. An unknown query parameter of a list is refused with 400.
@@ -67,6 +71,7 @@ paths:
         The event published on Kafka follows contracts/events/payment-event.schema.json; its key is the RessourceId.
         For PAYIN_NORMAL_SUCCEEDED and PAYIN_NORMAL_FAILED the pay-in is read again at Mangopay before its status
         changes: the notification itself is never trusted (docs/adr/0006-card-web-payin.md).
+        429 = not accepted, like any answer other than 200: Mangopay sends the notification again.
       parameters:
         - { name: EventType, in: query, required: true, schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{2,63}$' } }
         - { name: RessourceId, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
@@ -85,6 +90,8 @@ paths:
                 $ref: '#/components/schemas/HookAck'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           description: >
             The result of this pay-in could not be confirmed at Mangopay (PROVIDER_UNAVAILABLE or PROVIDER_REJECTED), so the
@@ -135,6 +142,8 @@ paths:
           $ref: '#/components/responses/IdempotencyRequestInProgress'
         '422':
           $ref: '#/components/responses/IdempotencyKeyReused'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           $ref: '#/components/responses/ProviderFailed'
         '503':
@@ -253,6 +262,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           $ref: '#/components/responses/ProviderFailed'
         '503':
@@ -628,6 +639,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/StorageUnavailable'
   /admin/payers:
@@ -791,7 +804,16 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     TooManyAttempts:
-      description: Too many attempts for this e-mail, or too many at once on the server (TOO_MANY_ATTEMPTS). Same answer for an unknown e-mail
+      description: Too many attempts for this e-mail, from this caller, or at once on the server (TOO_MANY_ATTEMPTS). Same answer for an unknown e-mail
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: Too many calls of this person, or of this address without a session (TOO_MANY_ATTEMPTS). Nothing was done
       headers:
         X-Request-Id: { $ref: '#/components/headers/RequestId' }
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
@@ -1349,11 +1371,12 @@ components:
           type: array
           description: >
             FAILURE_RATE_HIGH: above 10 % with at least 10 finished pay-ins. PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT: a count or
-            an abandoned above 0. LEDGER_GAP: in one currency, a gap larger than what was settled in the last 5 minutes, which the ledger
+            an abandoned above 0. NOTIFICATIONS_MISSING: the last 3 pay-ins that succeeded, or the last 3 that failed, in 3 days at most, got
+            their result without the notification of Mangopay. LEDGER_GAP: in one currency, a gap larger than what was settled in the last 5 minutes, which the ledger
             may not have recorded yet: above the pay-ins, or below minus the refunds. LEDGER_UNAVAILABLE: no comparison possible
           items:
             type: string
-            enum: [FAILURE_RATE_HIGH, PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT, LEDGER_GAP, LEDGER_UNAVAILABLE]
+            enum: [FAILURE_RATE_HIGH, PAYINS_WITHOUT_RESULT, REFUNDS_WITHOUT_RESULT, NOTIFICATIONS_MISSING, LEDGER_GAP, LEDGER_UNAVAILABLE]
       example:
         from: '2026-12-17T00:00:00.000Z'
         to: '2026-12-18T00:00:00.000Z'

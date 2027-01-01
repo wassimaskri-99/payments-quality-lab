@@ -7,6 +7,7 @@ import { loadConfig } from '@payments-api/main/config';
 import { adminSettings, appSettings, refusal, sql } from '@support/database';
 import { insert, type Row } from '@support/insert';
 import { newKey } from '@support/keys';
+import { HIGH_LIMITS } from '@support/limits';
 import { expect, test } from '@support/persistence-test';
 import { LANE } from '@support/ports';
 import { cookieFrom } from '@support/sessions';
@@ -30,6 +31,7 @@ test.describe('Sessions and admins (persistence)', () => {
     [apps, logs] = [[], []];
     start = async (env = {}) => {
       const settings = {
+        ...HIGH_LIMITS,
         PERSISTENCE: 'postgres',
         DB_PORT: String(LANE.postgres),
         DB_NAME: freshDatabase,

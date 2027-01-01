@@ -3,12 +3,13 @@ import { expect, test } from '@playwright/test';
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
 import { newKey } from '@support/keys';
+import { HIGH_LIMITS } from '@support/limits';
 import { startScriptedMangopay } from '@support/scripted-mangopay';
 
 // Defects of the sign-in found by the attacks of T2 (docs/adr/0014-accounts-sessions-authorisation.md).
 async function started() {
   const mangopay = await startScriptedMangopay([{ body: '{"Id":"user_m_1"}' }]);
-  const app = buildApp(loadConfig({ LOG: 'off', MANGOPAY_BASE_URL: mangopay.url }));
+  const app = buildApp(loadConfig({ ...HIGH_LIMITS, LOG: 'off', MANGOPAY_BASE_URL: mangopay.url }));
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   const post = (path: string, body: object, key = newKey()) =>
     fetch(url + path, {

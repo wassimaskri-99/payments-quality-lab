@@ -23,6 +23,7 @@ test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
     failed: 1,
     payinsWithoutResult: { count: 0, abandoned: 0 },
     refundsWithoutResult: { count: 0, abandoned: 0 },
+    endedWithoutNotification: 0,
     comparisons: [quietGap(0), quietGap(0)],
   };
   for (const [what, change, expected] of [
@@ -34,6 +35,8 @@ test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
     ['a pay-in given up', { payinsWithoutResult: { count: 0, abandoned: 1 } }, ['PAYINS_WITHOUT_RESULT']],
     ['a refund late', { refundsWithoutResult: { count: 1, abandoned: 0 } }, ['REFUNDS_WITHOUT_RESULT']],
     ['a refund given up', { refundsWithoutResult: { count: 0, abandoned: 1 } }, ['REFUNDS_WITHOUT_RESULT']],
+    ['two pay-ins in a row without their notification', { endedWithoutNotification: 2 }, []],
+    ['three', { endedWithoutNotification: 3 }, ['NOTIFICATIONS_MISSING']],
     ['a cent missing, nothing recent', { comparisons: [quietGap(0), quietGap(1)] }, ['LEDGER_GAP']],
     ['a cent too many, nothing recent', { comparisons: [quietGap(-1)] }, ['LEDGER_GAP']],
     ['opposite gaps of two currencies', { comparisons: [quietGap(-1), quietGap(1)] }, ['LEDGER_GAP']],
@@ -56,12 +59,14 @@ test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
       failed: 10,
       payinsWithoutResult: waiting,
       refundsWithoutResult: waiting,
+      endedWithoutNotification: 3,
       comparisons: undefined,
     };
     expect(alertsFor(worst)).toEqual([
       'FAILURE_RATE_HIGH',
       'PAYINS_WITHOUT_RESULT',
       'REFUNDS_WITHOUT_RESULT',
+      'NOTIFICATIONS_MISSING',
       'LEDGER_UNAVAILABLE',
     ]);
   });
@@ -73,6 +78,7 @@ test.describe('ReadDashboard use case (unit)', () => {
     refunds: [],
     payinsWithoutResult: { count: 0, abandoned: 0 },
     refundsWithoutResult: { count: 0, abandoned: 0 },
+    endedWithoutNotification: 0,
     settled: [],
   };
   function setUp(figures: Partial<Figures> = {}, ledger?: LedgerReader['totals']) {
@@ -109,6 +115,7 @@ test.describe('ReadDashboard use case (unit)', () => {
         latePayins: { from: before(7 * DAY), to: before(20 * MINUTE) },
         lateRefunds: { readFrom: before(7 * DAY), askedFrom: before(23 * 60 * MINUTE), to: before(5 * MINUTE) },
         settledAfter: before(5 * MINUTE),
+        endedAfter: before(3 * DAY),
       },
     ]);
   });

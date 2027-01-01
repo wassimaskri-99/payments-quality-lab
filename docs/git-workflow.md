@@ -65,4 +65,4 @@ Apart from these three: started by hand (`.github/workflows/aws.yml`), from any 
 
 ## Honest limits of the lab
 
-The "deployment" runs the Docker stack inside the GitHub runner (an ephemeral environment) and tests it there; images are pushed to GHCR (`ghcr.io/<owner>/pql-payments-api:<env|sha|version>`). A real setup would deploy those same images to a cluster. Mangopay's sandbox only accepts allow-listed IPs, which GitHub runners don't have, so preprod/prod fall back to the mock unless run from an allow-listed machine.
+The "deployment" runs the Docker stack inside the GitHub runner (an ephemeral environment) and tests it there, on a PostgreSQL created for the run (`scripts/deploy-stack.sh`); images are pushed to GHCR (`ghcr.io/<owner>/pql-payments-api:<env|sha|version>`). A real setup would deploy those same images to a cluster. Mangopay's sandbox only accepts allow-listed IPs, which GitHub runners don't have, so preprod/prod fall back to the mock unless run from an allow-listed machine.
