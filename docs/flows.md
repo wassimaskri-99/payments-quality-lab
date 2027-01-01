@@ -62,6 +62,12 @@ One client for all (`MangopayClient`, `callWithRetry`): 3 attempts of 3 s, one a
 A creation sends a key derived from the operation, the caller's key and the body ([ADR
 0012](adr/0012-mangopay-idempotency.md)): asked twice, done once.
 
+### The same everywhere: too many calls
+
+Each instance limits what one person, or one address without a session, can ask: 30 creations, 20 passwords and 600 notifications a
+minute ([ADR 0016](adr/0016-rate-limits-and-headers.md)). Above, `429 TOO_MANY_ATTEMPTS` with `Retry-After`: nothing was done, and the key was not
+looked at. Again: the person, with the same key; Mangopay for a notification. Proved by `unit/payments-api/rate-limits.spec.ts`.
+
 ## 1. Sign-up, sign-in, session
 
 **Trigger.** The forms of `apps/checkout-web`. After a sign-up, the front signs in by itself.
@@ -226,6 +232,7 @@ changes from `CREATED`, so of two results the first stored wins, and the other o
 | --- | --- | --- | --- | --- |
 | Mangopay does not confirm, or is down | `502` or `504` | nothing | Mangopay for 3 days, then flow 5 | `integration/resilience/card-payin.spec.ts` |
 | PostgreSQL | `503 STORAGE_UNAVAILABLE` | nothing | Mangopay, then flow 5 | `persistence/outbox.spec.ts` |
+| More than 600 a minute from one address | `429 TOO_MANY_ATTEMPTS` | nothing | Mangopay, then flow 5 | `unit/payments-api/rate-limits.spec.ts` |
 | Kafka | `200` | the event waits in the outbox | flow 4 | `e2e-persistence/outbox.e2e.spec.ts` |
 | Kafka, with `memory` | `503 EVENT_BUS_UNAVAILABLE` | nothing, status undone | Mangopay, then flow 5 | `integration/resilience/event-bus-down.spec.ts`, `unit/payments-api/card-payin.spec.ts` |
 | Process killed before the commit | none | nothing | Mangopay, then flow 5 | `support/suites/unit-of-work.suite.ts` (the rollback) |

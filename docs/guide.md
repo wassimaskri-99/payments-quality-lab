@@ -55,6 +55,11 @@ Non-secret values per environment: `config/env/*.env`. Secrets (Mangopay keys) o
 | `REFUNDS_ENABLED` | payments-api | `1` | `0`: `POST /admin/payins/{id}/refunds` answers `403`. Closed on the three deployed environments while they use `PERSISTENCE=memory` ([ADR 0015](adr/0015-refunds.md)) |
 | `SESSION_TTL_MINUTES` | payments-api | `480` (1–10080) | Life of a session, never prolonged |
 | `SESSION_COOKIE_SECURE` | payments-api | `1` | `0` = the session cookie also goes over `http`: this machine only |
+| `RATE_LIMIT_CREATIONS_PER_MINUTE` | payments-api | `30` (1–1000000) | Pay-ins, refunds and `POST /users` of one person, or of one address without a session, on each instance. Above: `429` with `Retry-After` ([ADR 0016](adr/0016-rate-limits-and-headers.md)) |
+| `RATE_LIMIT_PASSWORDS_PER_MINUTE` | payments-api | `20` (1–1000000) | The same for sign-ins and sign-ups of one address together, and for the changes of password of one person. Not the limit per e-mail below |
+| `RATE_LIMIT_WEBHOOK_PER_MINUTE` | payments-api | `600` (1–1000000) | The same for the notifications of one address. Refused, Mangopay sends them again |
+| `TRUSTED_PROXIES` | payments-api | none: `X-Forwarded-For` is ignored | Comma-separated addresses or networks (`10.0.0.0/8`) of **every** proxy in front. One forgotten: all its callers share one limit |
+| `BEHIND_HTTPS` | payments-api | `0` | `1` = the proxy in front only serves HTTPS: answers carry `Strict-Transport-Security`. Needs `TRUSTED_PROXIES` |
 | `RETURN_URL_ORIGINS` | payments-api | none: any `http(s)` site | Comma-separated origins (`https://shop.example.com,http://localhost:5173`) a payer may be sent back to; another `returnUrl` gets `400` ([ADR 0006](adr/0006-card-web-payin.md)) |
 | `KAFKA_BROKERS` | both | API: none (development only: events wait in the outbox with `postgres`, go nowhere with `memory`) · worker: `localhost:9092` | Comma-separated brokers |
 | `KAFKA_TOPIC` | both | `payments.events` | Topic of payment events (the DLQ is `<topic>.dlq`) |
@@ -150,7 +155,7 @@ database of docker compose. Each test worker gets its own database.
 ([ADR 0014](adr/0014-accounts-sessions-authorisation.md)). The password (12 to 128 characters) is only stored as a salted
 scrypt hash. At most 2 hashes run and 20 wait per process, then `429`.
 `POST /session` signs in and sets the cookie `session` (opaque token, `HttpOnly; Secure; SameSite=Lax`); `GET /session` says who is
-signed in, `DELETE /session` signs out. 10 attempts per e-mail in 15 minutes, then `429`. Admins only come from
+signed in, `DELETE /session` signs out. 10 attempts per e-mail in 15 minutes, and 20 a minute per address, then `429`. Admins only come from
 `ADMIN_ACCOUNTS`. `GET /users/{id}`, `POST /payins` and `GET /payins/{id}` need a session (**breaking**, PQL-23): a user only reaches its own payer and
 pay-ins, those of somebody else answer like unknown ones; an admin reads everything and cannot pay. `/health`, `/ready` and
 the webhook stay open. `GET /payins` lists the pay-ins of the person; `GET /admin/payins` (filters), `/admin/payins/{id}` and
@@ -171,7 +176,7 @@ read -rs P && printf %s "$P" | npm run -s password:hash; unset P   # the hash of
 `tests/postman/payments-api.postman_collection.json` + `tests/postman/local.postman_environment.json`: 41 requests, 57 assertions, + 13 requests and 17 assertions (Kafka down, admin) when `persistence` is set (54 and 74 in all) (status, JSON schema, idempotency replay, 4xx codes incl. unreadable bodies, webhook duplicate, readiness, X-Request-Id, response time).
 
 - **Postman app**: File > Import both files, pick the environment "payments-quality-lab local", then *Run collection* (keep the order: requests share `idemKey`, `userId`, `payinId`).
-- **CLI**: start the API (`docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). With the Kafka outage: start the API with `TEST_HOOKS=1`, add `-- --env-var persistence=memory` (or `postgres`, like the API). The CI runs both modes on every push.
+- **CLI**: start the API with high limits, because all the calls come from one address (`. scripts/high-limits.sh`, then `docker compose up` or `npm run mock` + `npm run api`), then `npm run test:postman` (JUnit report in `reports/`). With the Kafka outage: start the API with `TEST_HOOKS=1`, add `-- --env-var persistence=memory` (or `postgres`, like the API). The CI runs both modes on every push.
 
 ## Checkout front-end
 
@@ -186,7 +191,7 @@ npm run test:front   # unit tests, then a browser on the real chain (once: npx p
 
 ## Karate (Gherkin API tests)
 
-`tests/karate/` is a Maven project that covers the whole API from A to Z: 179 scenarios by default (health, correlation, accounts and sessions, payers, validation, unreadable bodies, idempotency, webhook, Kafka down, dashboard, client journey), 14 on refunds (`npm run test:karate:refunds`), 29 `@resilience` scenarios (Mangopay faults through WireMock), 7 `@kafka` scenarios (webhook -> Kafka -> ledger, a payment and its refund to the cent) and 19 `@outage` scenarios (PostgreSQL cut: 503 everywhere, then everything works again). Every answer is also compared with the contract: an undeclared status or a missing `X-Request-Id` fails the run. Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](../tests/karate/README.md).
+`tests/karate/` is a Maven project that covers the whole API from A to Z: 183 scenarios by default (health, security headers, correlation, accounts and sessions, payers, validation, unreadable bodies, idempotency, webhook, Kafka down, dashboard, client journey), 14 on refunds (`npm run test:karate:refunds`), 29 `@resilience` scenarios (Mangopay faults through WireMock), 7 `@kafka` scenarios (webhook -> Kafka -> ledger, a payment and its refund to the cent) and 19 `@outage` scenarios (PostgreSQL cut: 503 everywhere, then everything works again). Every answer is also compared with the contract: an undeclared status or a missing `X-Request-Id` fails the run. Response schemas are read from `contracts/*.yaml`, never copied. Feature files say *what* is checked; the Java `support` package (with its own JUnit tests) says *how*. Details: [tests/karate/README.md](../tests/karate/README.md).
 
 ```bash
 # needs Java 17+ and Maven (macOS: brew install openjdk@21 maven); the script starts and stops what it needs
@@ -194,7 +199,7 @@ npm run test:karate                 # API + Prism mock (PERSISTENCE=postgres for
 npm run test:karate:resilience      # + WireMock fault injection
 npm run test:karate:kafka           # + ledger-worker on a broker (KAFKA_BROKERS, default localhost:9092)
 npm run test:karate:outage          # both services on a PostgreSQL that is cut (Docker, and a broker)
-mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # an API already running (+ -Dpersistence=memory|postgres with TEST_HOOKS=1 TEST_SESSIONS=1)
+mvn -B -f tests/karate/pom.xml test -DbaseUrl=http://127.0.0.1:3000   # an API already running, started after `. scripts/high-limits.sh` (+ -Dpersistence=memory|postgres with TEST_HOOKS=1 TEST_SESSIONS=1)
 open reports/karate/index.html      # dashboard of the five suites, written after each run (npm run karate:dashboard)
 open tests/karate/target/karate-reports/karate-summary.html
 ```
