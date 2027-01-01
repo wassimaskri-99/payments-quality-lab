@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { loadConfig } from '@payments-api/main/config';
 
@@ -55,4 +56,30 @@ test.describe('main/config, HTTP (unit)', () => {
         expect(() => loadConfig({ [variable]: value })).toThrow(new RegExp(variable));
     });
   }
+});
+
+test.describe('config/env, limits (unit)', () => {
+  const settings = (path: string) =>
+    Object.fromEntries(
+      [...readFileSync(path, 'utf8').matchAll(/^([A-Z_]+)=(.*)$/gm)].map(([, key, value]) => [key!, value!]),
+    );
+  const limitsOf = (name: string) => {
+    const env = settings(`config/env/${name}.env`);
+    return loadConfig({ ...env, PROVIDER_MODE: 'mock' }).http.limitsPerMinute;
+  };
+
+  test('prod keeps the limits by default; test and preprod let their suites pass', () => {
+    expect(limitsOf('prod')).toEqual(loadConfig({}).http.limitsPerMinute);
+    for (const name of ['test', 'preprod'])
+      expect(Math.min(...Object.values(limitsOf(name))), name).toBeGreaterThanOrEqual(10_000);
+  });
+
+  test('docker compose passes each of these settings to the API, or the files would change nothing', () => {
+    const compose = readFileSync('docker-compose.yml', 'utf8');
+    const names = Object.keys(settings('config/env/prod.env')).filter(name =>
+      /^(RATE_LIMIT_|TRUSTED_|BEHIND_)/.test(name),
+    );
+    expect(names).toHaveLength(5);
+    for (const name of names) expect(compose).toContain(`      ${name}: \${${name}:-`);
+  });
 });

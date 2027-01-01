@@ -12,6 +12,7 @@
 #   PQL_PORT_OFFSET              moves every port, like the Playwright lanes (tests/support/ports.ts)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+. scripts/high-limits.sh
 
 mode=${1:-}
 case "$mode" in default | resilience | kafka | refunds | outage) shift ;; *) echo "usage: scripts/karate.sh default|resilience|kafka|refunds|outage" >&2; exit 2 ;; esac

@@ -55,7 +55,7 @@ jobs:
         run: |
           npm run mock > /tmp/mock.log 2>&1 &
           # TEST_HOOKS: the collections cut the event bus; TEST_SESSIONS: the admin of Karate; persistence says which answers they expect
-          MANGOPAY_BASE_URL=http://127.0.0.1:4010 LOG=off TEST_HOOKS=1 TEST_SESSIONS=1 PERSISTENCE=memory npm run api > /tmp/api.log 2>&1 &
+          MANGOPAY_BASE_URL=http://127.0.0.1:4010 LOG=off TEST_HOOKS=1 TEST_SESSIONS=1 PERSISTENCE=memory RATE_LIMIT_CREATIONS_PER_MINUTE=100000 RATE_LIMIT_PASSWORDS_PER_MINUTE=100000 RATE_LIMIT_WEBHOOK_PER_MINUTE=100000 npm run api > /tmp/api.log 2>&1 &
           npx wait-on -t 60000 tcp:127.0.0.1:4010 http://127.0.0.1:3000/health
           npm run test:postman -- --env-var baseUrl=http://127.0.0.1:3000 --env-var persistence=memory
           echo "--- Karate (same running API) ---"
