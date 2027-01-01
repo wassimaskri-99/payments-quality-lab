@@ -27,6 +27,12 @@ export function payerRepositorySuite(test: typeof baseTest, adapter: string, rep
       expect(await repository().findById(payer.id)).toEqual(payer);
     });
 
+    test('a name of 100 characters outside the basic plane is stored whole', async () => {
+      const payer = aPayer({ firstName: PersonName.parse('\u{20BB7}'.repeat(100), 'firstName') });
+      await repository().save(payer);
+      expect(await repository().findById(payer.id)).toEqual(payer);
+    });
+
     test('an unknown id gives undefined', async () => {
       expect(await repository().findById(aPayer().id)).toBeUndefined();
     });
