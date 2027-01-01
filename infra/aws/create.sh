@@ -28,6 +28,27 @@ deploy() { # stack, template, region, parameters...
     fail "stack $stack: see the first line in red of its events, in the console (CloudFormation, $region)"
 }
 
+# AWS refuses CloudFront to many new accounts until its support has looked at them. Better known now than after 20 minutes and
+# a whole rollback: this asks for a distribution that is off, which is free, and deleted at the end.
+check_cloudfront() {
+  local config error
+  config='{"CallerReference": "'$STACK'-check", "Comment": "'$STACK'-check", "Enabled": false,
+    "Origins": {"Quantity": 1, "Items": [{"Id": "none", "DomainName": "example.com", "CustomOriginConfig":
+      {"HTTPPort": 80, "HTTPSPort": 443, "OriginProtocolPolicy": "https-only"}}]},
+    "DefaultCacheBehavior": {"TargetOriginId": "none", "ViewerProtocolPolicy": "https-only",
+      "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"}}'
+  error=$(aws cloudfront create-distribution --distribution-config "$config" 2>&1 >/dev/null) ||
+    fail "CloudFront refuses this account (docs/aws.md, \"CloudFront refuse\"): $error"
+}
+delete_check() {
+  local id
+  id=$(aws cloudfront list-distributions --output text --query "DistributionList.Items[?Comment=='$STACK-check'].Id | [0]")
+  [[ $id == E* ]] || return 0
+  aws cloudfront wait distribution-deployed --id "$id"
+  aws cloudfront delete-distribution --id "$id" \
+    --if-match "$(aws cloudfront get-distribution --id "$id" --query ETag --output text)"
+}
+
 immutable=${GITHUB_IMMUTABLE:-$(immutable_name)}
 
 echo "1/4 alerts on the cost"
@@ -48,6 +69,7 @@ state_of_stack() {
 while state=$(state_of_stack) && [[ $state == *_IN_PROGRESS ]]; do echo "    $state"; sleep 30; done
 [ "$state" != ROLLBACK_COMPLETE ] || fail "the first creation failed: read its events, then infra/aws/destroy.sh, then this script again"
 if [ "$state" = none ]; then
+  check_cloudfront
   # only the first time: another image would replace the instance, and a provider of this stack would be taken for another one
   image=$(aws ssm get-parameter --query Parameter.Value --output text \
     --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64)
@@ -63,6 +85,7 @@ group=$(aws ec2 describe-security-groups --query 'SecurityGroups[0].GroupId' --o
   --filters "Name=vpc-id,Values=$(output VpcId)" 'Name=group-name,Values=CloudFront-VPCOrigins-Service-SG*')
 [[ $group == sg-* ]] || fail "AWS has not made the group CloudFront-VPCOrigins-Service-SG yet: run this script again"
 deploy "$STACK" template.yml "$AWS_DEFAULT_REGION" CloudFrontSecurityGroupId="$group"
+delete_check
 
 echo
 echo "address                 $(output Url)  (empty until the first deployment)"

@@ -29,6 +29,7 @@ left "addresses" aws ec2 describe-addresses --query 'Addresses[].PublicIp'
 left "databases" aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier'
 left "copies of databases" aws rds describe-db-snapshots --query 'DBSnapshots[].DBSnapshotIdentifier'
 left "backups of deleted databases" aws rds describe-db-instance-automated-backups --query 'DBInstanceAutomatedBackups[].DBInstanceIdentifier'
+left "distributions" aws cloudfront list-distributions --query "DistributionList.Items[?starts_with(Comment, '$STACK')].Id"
 left "images" aws ecr describe-repositories --query 'repositories[].repositoryName'
 echo "ok   the alerts on the cost stay. To delete them: aws cloudformation delete-stack --stack-name $STACK-budgets --region us-east-1"
 echo "     On GitHub, delete the variable AWS_ROLE_ARN: the workflow \`aws\` then does nothing"
