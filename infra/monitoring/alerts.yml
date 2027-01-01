@@ -160,17 +160,28 @@ groups:
         annotations:
           summary: '{{ $labels.job }} does not answer to Prometheus'
           runbook: docs/runbooks/TargetDown.md
-      # Mangopay counts as failed what is not a 200 within 2 s, and stops the hook after 100 in a row: this is the time left to act
+      # Mangopay counts as failed what is not a 200 within 2 s, and stops the hook after 100 in a row: this is the time left to act.
+      # Our own limit refuses with a 429: the other 4xx are calls that Mangopay never makes
       - alert: WebhookFailing
         expr: |
           1 - (sum(rate(http_request_duration_seconds_bucket{route="/hooks/mangopay",status_class="2xx",le="2"}[15m])) or vector(0))
-            / sum(rate(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx|aborted"}[15m])) > 0.5
-          and sum(increase(http_request_duration_seconds_count{route="/hooks/mangopay"}[15m])) >= 10
+            / ((sum(rate(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx|aborted"}[15m])) or vector(0))
+              + sum(rate(rate_limited_total{limit="webhook"}[15m]))) > 0.5
+          and (sum(increase(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx|aborted"}[15m])) or vector(0))
+            + sum(increase(rate_limited_total{limit="webhook"}[15m])) >= 10
         for: 5m
         labels: { severity: page }
         annotations:
           summary: Most notifications of Mangopay are refused or answered too late
           runbook: docs/runbooks/WebhookFailing.md
+      - alert: CallersRefused
+        expr: |
+          sum by (limit) (increase(rate_limited_total[15m])) >= 20
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Callers are refused by our own limit: {{ $labels.limit }}'
+          runbook: docs/runbooks/CallersRefused.md
       - alert: WebhookDuplicatesHigh
         expr: |
           sum(rate(webhooks_deduplicated_total[15m]))

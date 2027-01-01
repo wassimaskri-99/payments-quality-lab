@@ -24,7 +24,8 @@ then repairs every pay-in, 20 to 25 minutes late, and hides the cause.
 - **`NOTIFICATIONS_MISSING`**: the last 3 pay-ins that succeeded, or the last 3 that failed, got their result without a notification, in 3 days at
   most. A pay-in that has ended and has no receipt of its result was settled by our own reading. Each result apart, because Mangopay has
   one hook for each event type. One notified pay-in of ours ends the alert. A notification for an id that is not ours changes nothing: anybody can send one.
-- **`WebhookFailing`** comes before it: we answer errors, or later than the 2 s that Mangopay accepts, or it has already left. That is the time left before the hook is cut.
+- **`WebhookFailing`** comes before it: we answer errors, or later than the 2 s that Mangopay accepts, or it has already left, or our own limit refuses it
+  ([ADR 0016](0016-rate-limits-and-headers.md)). `CallersRefused` tells the refusals of each limit. That is the time left before the hook is cut.
 - **SLO and burn rate**: [slo.md](../quality/slo.md), `infra/monitoring/alerts.yml`, one sheet per alert in [docs/runbooks](../runbooks/README.md).
 
 **Alternatives rejected.** *Age of the last notification while pay-ins wait*: the reconciliation leaves a pay-in waiting for 5 minutes at most, so

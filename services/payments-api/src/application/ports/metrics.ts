@@ -57,6 +57,7 @@ export const KPI_CATALOGUE = {
     type: 'counter',
     labels: { operation: ['create_payer', 'create_account', 'create_payin', 'create_refund'] },
   },
+  rate_limited_total: { type: 'counter', labels: { limit: ['creations', 'passwords', 'webhook'] } },
   webhooks_deduplicated_total: {
     type: 'counter',
     labels: {

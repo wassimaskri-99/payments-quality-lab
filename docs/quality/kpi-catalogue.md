@@ -25,6 +25,7 @@ par alerte dans [docs/runbooks/](../runbooks/README.md).
 | `http_request_duration_seconds` | histogram | `method` ∈ GET, POST, PUT, DELETE, OTHER ; `route` ∈ les chemins du contrat, unmatched ; `status_class` ∈ 2xx, 4xx, 5xx, aborted | secondes | p95 < 300 ms et 5xx < 0,5 % (seuils de PQL-06, mode mock) ; SLO 1 et 2. `aborted` = l'appelant est parti avant la réponse complète | payments-api |
 | `provider_attempts_total` | counter | `operation` ∈ token, create_payer, create_payin, get_payin, create_refund, get_refund ; `outcome` ∈ success, retryable_failure, final_failure | appels Mangopay | retryable_failure (pas de réponse utilisable : délai, 429, 5xx) < 5 % des appels ; final_failure (refusé, 4xx) < 0,5 % | payments-api |
 | `idempotent_replays_total` | counter | `operation` ∈ create_payer, create_account, create_payin, create_refund | requêtes rejouées | Suivi ; alerte si > 10 % des créations sur 15 min (client qui rejoue en boucle) | payments-api |
+| `rate_limited_total` | counter | `limit` ∈ creations, passwords, webhook | requêtes refusées (`429`) | ≈ 0 ; alerte à 20 en 15 min. Seulement les limites par appelant de l'[ADR 0016](../adr/0016-rate-limits-and-headers.md), pas celle des essais par e-mail | payments-api |
 | `webhooks_deduplicated_total` | counter | `event_type` ∈ PAYIN_NORMAL_CREATED, PAYIN_NORMAL_SUCCEEDED, PAYIN_NORMAL_FAILED, PAYIN_REFUND_SUCCEEDED, PAYIN_REFUND_FAILED, OTHER | notifications reçues deux fois | Suivi ; alerte si > 50 % des notifications sur 15 min (Mangopay ne reçoit plus nos 200) | payments-api |
 | `ledger_entries_total` | counter | `outcome` ∈ recorded, no_entry, already_credited, already_debited, duplicate | événements | `already_credited` : suivi, sans alerte (second événement pour un pay-in déjà crédité ; normal quand une notification arrive après la relecture de l'[ADR 0013](../adr/0013-payin-reconciliation.md), jamais un second crédit ; un crédit manquant ou en trop se voit dans `reconciliation_gap`) ; `already_debited` : le même suivi pour un remboursement déjà débité ([ADR 0015](../adr/0015-refunds.md)) ; `no_entry` = événement sans mouvement d'argent ; `recorded` (une écriture créée, crédit ou débit) sur 1 h = `payins_total{status="SUCCEEDED"}` + remboursements réussis sur 1 h (voir `reconciliation_gap`) | ledger-worker |
 | `dlq_messages_total` | counter | `reason` ∈ invalid_json, schema_violation, key_mismatch, storage_refused | messages | 0 en régime normal ; alerte dès 1 | ledger-worker |
@@ -38,6 +39,7 @@ par alerte dans [docs/runbooks/](../runbooks/README.md).
 
 ## Ajouts de PQL-55, et pourquoi
 
+- `rate_limited_total` : un `429` est un `4xx` comme un autre. Sans elle, un proxy oublié refuse tout le monde en silence.
 - `refunds_total`, les routes et les opérations des comptes, de l'admin et des remboursements : ajoutés au produit après ce catalogue.
 - `payins_reconciled_total` : sans elle, un hook mort ne se voit pas, puisque la réconciliation répare tout avec 20 minutes de retard.
 - `ledger_delay_seconds` : le seul SLO qui traverse les deux services. Le retard du groupe Kafka n'est pas mesuré : il demanderait un

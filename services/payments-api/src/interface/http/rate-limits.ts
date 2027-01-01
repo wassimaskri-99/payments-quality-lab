@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ApplicationError } from '../../application/application-error.js';
+import type { MetricLabels, Metrics } from '../../application/ports/metrics.js';
 import type { Clock } from '../../application/ports/system.js';
 import { RateLimiter } from './rate-limiter.js';
 
@@ -8,7 +9,7 @@ import { RateLimiter } from './rate-limiter.js';
  * What is limited, each with its own count: what makes Mangopay work, what compares or hashes a password, the webhook.
  * A route asks for one with `config.limit`.
  */
-export type LimitName = 'creations' | 'passwords' | 'webhook';
+export type LimitName = MetricLabels['rate_limited_total']['limit'];
 
 declare module 'fastify' {
   interface FastifyContextConfig {
@@ -20,6 +21,7 @@ export interface RateLimits {
   /** Calls a minute of one caller to this instance. */
   readonly perMinute: Readonly<Record<LimitName, number>>;
   readonly clock: Clock;
+  readonly metrics: Pick<Metrics, 'increment'>;
 }
 
 /** About 2 MB for the three limits: an attacker who changes address takes no more. */
@@ -29,7 +31,7 @@ const MAX_CALLERS = 10_000;
  * Refuses a caller that asks too much, before its body is read and before anything else is done: the same request can be sent
  * again, with the same key. Call it after registerAccess: a session is known then, and who has none is already refused.
  */
-export function registerRateLimits(app: FastifyInstance, { perMinute, clock }: RateLimits): void {
+export function registerRateLimits(app: FastifyInstance, { perMinute, clock, metrics }: RateLimits): void {
   const limiter = (name: LimitName) => new RateLimiter({ perMinute: perMinute[name], maxCallers: MAX_CALLERS, clock });
   const limiters: Readonly<Record<LimitName, RateLimiter>> = {
     creations: limiter('creations'),
@@ -41,6 +43,7 @@ export function registerRateLimits(app: FastifyInstance, { perMinute, clock }: R
     if (!limit) return;
     const retryAfterSeconds = limiters[limit].take(callerOf(req));
     if (retryAfterSeconds === undefined) return;
+    metrics.increment('rate_limited_total', { limit });
     req.log.warn({ limit }, 'too many requests, refused');
     throw new ApplicationError('TOO_MANY_ATTEMPTS', 'Too many requests, wait before trying again', {
       retryAfterSeconds,

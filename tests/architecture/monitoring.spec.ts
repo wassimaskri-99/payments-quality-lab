@@ -119,6 +119,11 @@ test.describe('infra/monitoring/alerts.yml', () => {
     }
   });
 
+  test('a caller above its limit: told for each limit, and a failure for the notifications of Mangopay', () => {
+    expect(exprOf('CallersRefused')).toContain('rate_limited_total');
+    expect(exprOf('WebhookFailing')).toContain('rate_limited_total{limit="webhook"}');
+  });
+
   test('a recorded ratio is used by an alert', () => {
     const used = alerts.map(({ expr }) => expr).join('\n');
     expect(recorded.filter(name => !used.includes(name))).toEqual([]);

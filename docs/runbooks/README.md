@@ -21,6 +21,7 @@ worker et PostgreSQL. Les requêtes SQL ne font que lire. Les dates des logs et 
 | [DashboardNotRead](DashboardNotRead.md) | ticket |
 | [OutboxStuck](OutboxStuck.md) | ticket |
 | [DeadLetters](DeadLetters.md) | ticket |
+| [CallersRefused](CallersRefused.md) | ticket |
 | [WebhookDuplicatesHigh](WebhookDuplicatesHigh.md) | ticket |
 | [ReplaysHigh](ReplaysHigh.md) | ticket |
 
