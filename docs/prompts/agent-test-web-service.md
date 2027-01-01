@@ -6,7 +6,7 @@ Objectif : tester le web service `services/payments-api` **fonction par fonction
 ## Contexte du repo (lis-le avant d'agir)
 - API : Fastify + TypeScript (`services/payments-api/src/` : `app.ts`, `mangopay.ts`, `idempotency.ts`, `server.ts`).
 - Contrat public : `contracts/payments-api.yaml` (OpenAPI 3.0). Mock fournisseur : `contracts/mangopay-subset.yaml` (Prism, :4010) derrière WireMock (:4020) pour injecter des pannes.
-- Tests : Playwright (`tests/api`, `tests/resilience`), Pact (`tests/contract/consumer|provider`), helpers dans `tests/support/`.
+- Tests : Playwright (`tests/integration/api`, `tests/integration/resilience`), Pact (`tests/contract/consumer|provider`), helpers dans `tests/support/`.
 - Lancer : `npm ci` puis `npx playwright test` (démarre mock + WireMock + API tout seul). CI : `.github/workflows/ci.yml`.
 
 ## Règles non négociables

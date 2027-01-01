@@ -1,0 +1,44 @@
+@let payer = record().payer;
+<div #told tabindex="-1" class="told">
+  @if (outcome(); as sentence) {
+  <p class="outcome" role="status">{{ sentence }}</p>
+  } @if (failure() && asked() === undefined) {
+  <app-failure-notice attempt="refund" [failure]="failure()!" />
+  }
+</div>
+@if (asked(); as cents) {
+<section #question class="question" tabindex="-1" aria-labelledby="question-title">
+  <h3 id="question-title">Rembourser {{ cents | money: currency() }} à {{ payer.firstName }} {{ payer.lastName }} ?</h3>
+  <p>{{ payer.email }}. L'argent est rendu dès que vous confirmez : un remboursement ne peut pas être annulé.</p>
+  @if (failure(); as failed) {
+  <app-failure-notice attempt="refund" [failure]="failed" [busy]="sending()" (retry)="confirm()" />
+  } @else {
+  <button type="button" [attr.aria-disabled]="sending()" (click)="confirm()">
+    {{ sending() ? 'Remboursement…' : 'Confirmer le remboursement' }}
+  </button>
+  }
+  <button type="button" class="secondary" [attr.aria-disabled]="sending()" (click)="cancel()">Annuler</button>
+</section>
+} @else if (left() > 0) {
+<form class="refund" [formGroup]="form" (ngSubmit)="ask()" novalidate>
+  <h3>Rembourser</h3>
+  @if (unanswered(); as cents) {
+  <p class="outcome">
+    Un remboursement de {{ cents | money: currency() }} a été demandé ici, sans réponse. Vérifiez la liste ci-dessus. Le
+    même montant, demandé de nouveau, ne sera pas rendu deux fois.
+  </p>
+  }
+  <app-text-field
+    name="amount"
+    label="Montant à rembourser"
+    inputmode="decimal"
+    required
+    [control]="form.controls.amount"
+    [problem]="message()"
+    [hint]="'Il reste ' + (left() | money: currency()) + ' à rembourser.'"
+  />
+  <button type="submit">Rembourser…</button>
+</form>
+} @else {
+<p>Il ne reste rien à rembourser.</p>
+}

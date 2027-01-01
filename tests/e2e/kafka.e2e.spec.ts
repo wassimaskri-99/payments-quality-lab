@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { Kafka, logLevel } from 'kafkajs';
 import { KAFKA_BROKERS, WORKER, eventSchemaErrors, hookUrl, newResourceId } from '@support/events';
+import { newPayin } from '@support/payins';
+import { payinIs } from '@support/wiremock';
 import { TOPIC } from '@support/ports';
 
 // End to end with a real broker: webhook -> payments-api -> Kafka -> ledger-worker.
@@ -41,7 +43,9 @@ async function readTopic(topic: string, keep: (key: string) => boolean, expected
 }
 
 const ledger = async (resourceId: string) =>
-  (await fetch(`${WORKER}/entries?resourceId=${resourceId}`)).json() as Promise<{ type: string; partition: number }[]>;
+  (await fetch(`${WORKER}/entries?resourceId=${resourceId}`)).json() as Promise<
+    { type: string; partition: number; amount?: object }[]
+  >;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -106,11 +110,26 @@ test.describe('Kafka end to end (Redpanda)', () => {
       .toBeGreaterThan(before.duplicates);
   });
 
+  test('a paid pay-in is credited once in the ledger, with the amount of our request', async ({ request }) => {
+    const { payin } = await newPayin(request);
+    await payinIs(payin, { Status: 'SUCCEEDED' });
+    for (const date of [DATE, DATE, DATE + 1]) {
+      const url = hookUrl({ EventType: 'PAYIN_NORMAL_SUCCEEDED', RessourceId: payin.providerPayinId, Date: date });
+      expect((await request.get(url)).status()).toBe(200);
+    }
+    const amounts = async () => (await ledger(payin.providerPayinId)).map(e => e.amount);
+    await expect.poll(amounts, { timeout: 15_000 }).toEqual([payin.amount, undefined]);
+  });
+
   test('a poison message goes to the DLQ with the reason, and the worker keeps processing', async ({ request }) => {
     const poisonKey = newResourceId('poison_');
+    const requestId = randomUUID();
     const producer = kafka().producer();
     await producer.connect();
-    await producer.send({ topic: TOPIC, messages: [{ key: poisonKey, value: '{"not": "an event"' }] });
+    await producer.send({
+      topic: TOPIC,
+      messages: [{ key: poisonKey, value: '{"not": "an event"', headers: { 'x-request-id': requestId } }],
+    });
     await producer.disconnect();
 
     const dead = await readTopic(DLQ, k => k === poisonKey, 1);
@@ -118,6 +137,7 @@ test.describe('Kafka end to end (Redpanda)', () => {
     const [deadLetter] = dead;
     expect(deadLetter!.headers['error']).toContain('invalid JSON');
     expect(deadLetter!.headers['original-topic']).toBe(TOPIC);
+    expect(deadLetter!.headers['x-request-id']).toBe(requestId);
 
     // the worker is not stuck behind the poison message
     const rid = newResourceId();
@@ -129,7 +149,7 @@ test.describe('Kafka end to end (Redpanda)', () => {
     request,
   }) => {
     const rid = newResourceId();
-    const types = ['PAYIN_NORMAL_CREATED', 'PAYIN_NORMAL_SUCCEEDED', 'PAYIN_REFUND_SUCCEEDED'];
+    const types = ['PAYIN_NORMAL_CREATED', 'PAYIN_NORMAL_SUCCEEDED', 'PAYIN_REFUND_CREATED'];
     for (const [i, type] of types.entries()) {
       expect((await request.get(hookUrl({ EventType: type, RessourceId: rid, Date: DATE + i }))).status()).toBe(200);
     }

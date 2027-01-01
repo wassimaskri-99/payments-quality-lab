@@ -1,10 +1,11 @@
 openapi: 3.0.3
 info:
   title: ledger-view
-  version: 0.1.0
+  version: 0.4.0
   description: >
     Read-only HTTP view of ledger-worker (tests and humans). The ledger itself is fed by Kafka
-    (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded.
+    (contracts/events/payment-event.schema.json). Used by the end-to-end tests to check what was recorded,
+    and by the admin dashboard of payments-api (GET /totals). No personal data, no authentication: internal network only.
     Fields marked `x-planned-in` are part of the contract but not produced yet.
 servers:
   - url: http://127.0.0.1:3100
@@ -14,7 +15,8 @@ paths:
       operationId: ledgerHealth
       responses:
         '200':
-          description: Worker up and consuming
+          description: >
+            Worker up: it stops by itself when it cannot consume any more. Says nothing of Kafka or of the database, which it waits for
           content:
             application/json:
               schema:
@@ -44,15 +46,79 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '200':
-          description: Entries in the order they were recorded (empty list when nothing matches)
+          description: The latest entries (1000 at most) in the order they were recorded (empty list when nothing matches)
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Entry'
+        '400':
+          description: resourceId cannot be a resource id (VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /totals:
+    get:
+      operationId: ledgerTotals
+      summary: Sums of the ledger since the beginning
+      responses:
+        '200':
+          description: One item per currency with at least one entry
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Total'
+        '503':
+          description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /balances:
+    get:
+      operationId: ledgerBalances
+      summary: Balance of each account since the beginning (double entry)
+      description: >
+        Proves that the ledger is balanced. In each currency, the debits of all accounts equal their credits, and the balance of
+        the asset equals the balance of the liability.
+      responses:
+        '200':
+          description: One item per account and currency with at least one posting, by account then currency
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AccountBalance'
+              example:
+                - { account: beneficiary_payable, type: liability, currency: EUR, debits: 1000, credits: 5000, balance: 4000 }
+                - { account: mangopay_clearing, type: asset, currency: EUR, debits: 5000, credits: 1000, balance: 4000 }
+        '503':
+          description: The database of the ledger is down or too slow (STORAGE_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string, enum: [VALIDATION_ERROR, STORAGE_UNAVAILABLE] }
+        message: { type: string }
+      example: { code: STORAGE_UNAVAILABLE, message: 'Storage unavailable, retry later' }
     Stats:
       type: object
       additionalProperties: false
@@ -62,6 +128,32 @@ components:
         duplicates: { type: integer, minimum: 0 }
         deadLettered: { type: integer, minimum: 0 }
       example: { processed: 3, duplicates: 1, deadLettered: 0 }
+    Total:
+      type: object
+      additionalProperties: false
+      required: [currency, credits, debits]
+      properties:
+        currency: { type: string, enum: [EUR, USD, GBP] }
+        credits: { type: integer, minimum: 0, description: Integer cents }
+        debits: { type: integer, minimum: 0, description: Integer cents }
+      example: { currency: EUR, credits: 5000, debits: 1000 }
+    AccountBalance:
+      type: object
+      additionalProperties: false
+      required: [account, type, currency, debits, credits, balance]
+      properties:
+        account:
+          description: mangopay_clearing = money held by Mangopay, beneficiary_payable = money owed to the beneficiary
+          type: string
+          enum: [mangopay_clearing, beneficiary_payable]
+        type: { type: string, enum: [asset, liability] }
+        currency: { type: string, enum: [EUR, USD, GBP] }
+        debits: { type: integer, minimum: 0, description: Integer cents }
+        credits: { type: integer, minimum: 0, description: Integer cents }
+        balance:
+          description: Integer cents. Debits - credits of an asset, credits - debits of a liability. Negative when a refund is recorded before its pay-in
+          type: integer
+      example: { account: mangopay_clearing, type: asset, currency: EUR, debits: 5000, credits: 1000, balance: 4000 }
     Entry:
       type: object
       additionalProperties: false
@@ -74,14 +166,17 @@ components:
         partition: { type: integer, minimum: 0 }
         offset: { type: string, pattern: '^[0-9]+$' }
         amount:
-          x-planned-in: PQL-07
-          description: Amount booked by a pay-in event, in integer cents
+          description: Amount this event credited or debited, in integer cents. Only on the event that made the entry
           type: object
           additionalProperties: false
           required: [value, currency]
           properties:
             value: { type: integer, minimum: 1, maximum: 1000000 }
             currency: { type: string, enum: [EUR, USD, GBP] }
+        direction:
+          description: With `amount` - credit = pay-in, debit = refund
+          type: string
+          enum: [credit, debit]
         requestId:
           x-planned-in: PQL-04
           description: x-request-id header of the Kafka message (correlation id)

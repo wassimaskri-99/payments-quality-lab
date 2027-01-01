@@ -13,7 +13,7 @@ backups contain names and emails.
 - **Encrypted** before leaving the server, key in a secret manager, separate from the backups.
 - Stored in **another location and account** than the database, write-once, 35 days.
 - The **restore drill** runs every month on a real backup, and an alert fires when the newest backup or WAL is too old.
-- `PERSISTENCE=memory` in `config/env/` until this exists.
+- No real data until this exists. (2027-01-01: `config/env/` uses PostgreSQL, created for each deployment inside the runner and gone with it.)
 
 **Alternatives rejected.** More frequent `pg_dump`: still loses the time between two dumps and loads the database.
 A replica alone: it copies a wrong `DELETE` at once, so it is not a backup.

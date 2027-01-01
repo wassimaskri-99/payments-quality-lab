@@ -23,10 +23,37 @@ test.describe('Database roles (persistence)', () => {
     'TRUNCATE app.payers',
     'UPDATE app.payers SET first_name = first_name',
     'DELETE FROM app.payers',
+    'DELETE FROM app.accounts',
+    'TRUNCATE app.accounts',
     'SELECT * FROM app.pgmigrations',
+    'UPDATE app.payin_status_history SET occurred_at = now()',
+    'DELETE FROM app.payin_status_history',
+    'DELETE FROM app.payins',
+    'UPDATE app.webhook_receipts SET received_at = now()',
   ]) {
     test(`role app is refused: ${statement}`, async () => {
       expect((await refusal(appSettings('payments'), statement))?.code).toBe(INSUFFICIENT_PRIVILEGE);
+    });
+  }
+
+  for (const statement of [
+    'UPDATE app.ledger_entries SET amount_cents = 1',
+    'DELETE FROM app.ledger_entries',
+    'TRUNCATE app.ledger_entries',
+    'UPDATE app.ledger_postings SET amount_cents = 1',
+    'DELETE FROM app.ledger_postings',
+    'TRUNCATE app.ledger_postings',
+    'ALTER TABLE app.ledger_entries DISABLE TRIGGER chk_ledger_entries_balanced',
+    'DROP FUNCTION app.check_ledger_entry_balanced() CASCADE',
+    'SET session_replication_role = replica',
+    'UPDATE app.processed_events SET type = type',
+    'DELETE FROM app.processed_events',
+    'TRUNCATE app.processed_events',
+    'CREATE TABLE app.intruder (id int)',
+    'DROP TABLE app.ledger_entries',
+  ]) {
+    test(`role app of the ledger is refused: ${statement}`, async () => {
+      expect((await refusal(ledgerAppSettings('ledger'), statement))?.code).toBe(INSUFFICIENT_PRIVILEGE);
     });
   }
 
