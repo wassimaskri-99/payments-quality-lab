@@ -10,6 +10,13 @@ const STATUS: Readonly<Record<ApplicationErrorCode, number>> = {
   IDEMPOTENCY_REQUEST_IN_PROGRESS: 409,
   NOT_FOUND: 404,
   PAYER_NOT_FOUND: 422,
+  UNAUTHENTICATED: 401,
+  INVALID_CREDENTIALS: 401,
+  FORBIDDEN: 403,
+  EMAIL_ALREADY_USED: 409,
+  TOO_MANY_ATTEMPTS: 429,
+  PAYIN_NOT_REFUNDABLE: 409,
+  REFUND_EXCEEDS_PAYIN: 422,
   PROVIDER_UNAVAILABLE: 502,
   PROVIDER_REJECTED: 502,
   PROVIDER_TIMEOUT: 504,
@@ -27,7 +34,7 @@ export function registerErrorPresenter(app: FastifyInstance): void {
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof ApplicationError) {
       const { attempts, retryAfterSeconds } = err.details;
-      if (attempts !== undefined) reply.header('Provider-Attempts', String(attempts));
+      if (attempts) reply.header('Provider-Attempts', String(attempts));
       if (retryAfterSeconds !== undefined) reply.header('Retry-After', String(retryAfterSeconds));
       // a dependency failed: the cause (SQLSTATE, attempts) goes to the log, never to the client
       if (STATUS[err.code] >= 500) req.log.warn({ code: err.code, details: err.details }, 'request failed');
@@ -57,4 +64,8 @@ const isUnreadableBody = (err: unknown): boolean =>
   err !== null &&
   'code' in err &&
   typeof (err as { code: unknown }).code === 'string' &&
-  (err as { code: string }).code.startsWith('FST_ERR_CTP_');
+  ((err as { code: string }).code.startsWith('FST_ERR_CTP_') || isCutBody(err));
+
+/** The client left, or was too slow, before the end of its body: nobody reads the answer, and nothing is broken here. */
+const isCutBody = (err: { code?: unknown; statusCode?: unknown }): boolean =>
+  err.code === 'ECONNRESET' && err.statusCode === 400;

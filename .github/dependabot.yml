@@ -1,0 +1,42 @@
+# Updates arrive as pull requests to develop, once a week, and pass the same CI as any change.
+# Cooldown: a release less than 7 days old is not proposed (security fixes are, at once): a hijacked package is usually found in days.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      npm-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /apps/checkout-web
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      front-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories: [/services/payments-api, /services/ledger-worker]
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+
+  - package-ecosystem: maven
+    directory: /tests/karate
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }

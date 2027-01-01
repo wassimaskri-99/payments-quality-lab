@@ -1,0 +1,230 @@
+# Prometheus rules of docs/quality/slo.md. One sheet per alert: docs/runbooks/. No Prometheus is deployed from this repository.
+# tests/architecture/monitoring.spec.ts: every metric, label value and bucket used here exists, every alert has its sheet.
+# Burn rate = how many times faster than allowed the error budget of 30 days is spent. Two windows: the long one says that it
+# matters, the short one that it is still going on (SRE workbook, chapter 5). 14.4 = 2 % of the budget in 1 h, 6 = 5 % in 6 h, 1 = 10 % in 3 days.
+groups:
+  - name: slo-ratios
+    rules:
+      - record: slo:api_errors:ratio_rate5m
+        expr: |
+          sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched",status_class="5xx"}[5m]))
+          / sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[5m]))
+      - record: slo:api_errors:ratio_rate30m
+        expr: |
+          sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched",status_class="5xx"}[30m]))
+          / sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[30m]))
+      - record: slo:api_errors:ratio_rate1h
+        expr: |
+          sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched",status_class="5xx"}[1h]))
+          / sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[1h]))
+      - record: slo:api_errors:ratio_rate6h
+        expr: |
+          sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched",status_class="5xx"}[6h]))
+          / sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[6h]))
+      - record: slo:api_errors:ratio_rate3d
+        expr: |
+          sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched",status_class="5xx"}[3d]))
+          / sum(rate(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[3d]))
+      - record: slo:payment_slow:ratio_rate5m
+        expr: |
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[5m])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[5m]))
+      - record: slo:payment_slow:ratio_rate30m
+        expr: |
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[30m])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[30m]))
+      - record: slo:payment_slow:ratio_rate1h
+        expr: |
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[1h])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[1h]))
+      - record: slo:payment_slow:ratio_rate6h
+        expr: |
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[6h])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[6h]))
+      - record: slo:payment_slow:ratio_rate3d
+        expr: |
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/payins",method="POST",status_class="2xx",le="2.5"}[3d])) or vector(0))
+          / sum(rate(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[3d]))
+      - record: slo:ledger_late:ratio_rate5m
+        expr: |
+          1 - sum(rate(ledger_delay_seconds_bucket{le="60"}[5m]))
+          / sum(rate(ledger_delay_seconds_count[5m]))
+      - record: slo:ledger_late:ratio_rate30m
+        expr: |
+          1 - sum(rate(ledger_delay_seconds_bucket{le="60"}[30m]))
+          / sum(rate(ledger_delay_seconds_count[30m]))
+      - record: slo:ledger_late:ratio_rate1h
+        expr: |
+          1 - sum(rate(ledger_delay_seconds_bucket{le="60"}[1h]))
+          / sum(rate(ledger_delay_seconds_count[1h]))
+      - record: slo:ledger_late:ratio_rate6h
+        expr: |
+          1 - sum(rate(ledger_delay_seconds_bucket{le="60"}[6h]))
+          / sum(rate(ledger_delay_seconds_count[6h]))
+      - record: slo:ledger_late:ratio_rate3d
+        expr: |
+          1 - sum(rate(ledger_delay_seconds_bucket{le="60"}[3d]))
+          / sum(rate(ledger_delay_seconds_count[3d]))
+  # below 20 requests (or entries) in the hour, one failure alone would be a page: it is left to the ticket of 3 days
+  - name: slo-burn-rate
+    rules:
+      - alert: ApiErrorBudgetBurn
+        expr: |
+          (
+            (slo:api_errors:ratio_rate1h > 14.4 * 0.005 and slo:api_errors:ratio_rate5m > 14.4 * 0.005)
+            or
+            (slo:api_errors:ratio_rate6h > 6 * 0.005 and slo:api_errors:ratio_rate30m > 6 * 0.005)
+          )
+          and sum(increase(http_request_duration_seconds_count{route!~"/health|/ready|/hooks/mangopay|unmatched"}[1h])) >= 20
+        labels: { severity: page }
+        annotations:
+          summary: The API answers 5xx too often (SLO 1, 99.5 %)
+          runbook: docs/runbooks/ApiErrorBudgetBurn.md
+      - alert: ApiErrorBudgetBurn
+        expr: |
+          slo:api_errors:ratio_rate3d > 0.005 and slo:api_errors:ratio_rate6h > 0.005
+        labels: { severity: ticket }
+        annotations:
+          summary: The API answers 5xx too often (SLO 1, 99.5 %), slowly
+          runbook: docs/runbooks/ApiErrorBudgetBurn.md
+      - alert: PaymentLatencyBudgetBurn
+        expr: |
+          (
+            (slo:payment_slow:ratio_rate1h > 14.4 * 0.05 and slo:payment_slow:ratio_rate5m > 14.4 * 0.05)
+            or
+            (slo:payment_slow:ratio_rate6h > 6 * 0.05 and slo:payment_slow:ratio_rate30m > 6 * 0.05)
+          )
+          and sum(increase(http_request_duration_seconds_count{route="/payins",method="POST",status_class=~"2xx|aborted"}[1h])) >= 20
+        labels: { severity: page }
+        annotations:
+          summary: Payments start too slowly (SLO 2, 95 % under 2.5 s)
+          runbook: docs/runbooks/PaymentLatencyBudgetBurn.md
+      - alert: PaymentLatencyBudgetBurn
+        expr: |
+          slo:payment_slow:ratio_rate3d > 0.05 and slo:payment_slow:ratio_rate6h > 0.05
+        labels: { severity: ticket }
+        annotations:
+          summary: Payments start too slowly (SLO 2, 95 % under 2.5 s), slowly
+          runbook: docs/runbooks/PaymentLatencyBudgetBurn.md
+      - alert: LedgerDelayBudgetBurn
+        expr: |
+          (
+            (slo:ledger_late:ratio_rate1h > 14.4 * 0.01 and slo:ledger_late:ratio_rate5m > 14.4 * 0.01)
+            or
+            (slo:ledger_late:ratio_rate6h > 6 * 0.01 and slo:ledger_late:ratio_rate30m > 6 * 0.01)
+          )
+          and sum(increase(ledger_delay_seconds_count[1h])) >= 20
+        labels: { severity: page }
+        annotations:
+          summary: Results reach the ledger too late (SLO 3, 99 % under 60 s)
+          runbook: docs/runbooks/LedgerDelayBudgetBurn.md
+      - alert: LedgerDelayBudgetBurn
+        expr: |
+          slo:ledger_late:ratio_rate3d > 0.01 and slo:ledger_late:ratio_rate6h > 0.01
+        labels: { severity: ticket }
+        annotations:
+          summary: Results reach the ledger too late (SLO 3, 99 % under 60 s), slowly
+          runbook: docs/runbooks/LedgerDelayBudgetBurn.md
+  - name: causes
+    rules:
+      # SLO 4: no budget. LEDGER_GAP leaves to the events on their way the amount settled in the last 5 minutes: with payments that
+      # follow each other, a smaller loss stays below it for ever. LedgerGapLasting sees it, because the gap then never comes back to 0
+      - alert: DashboardAlert
+        expr: |
+          max by (alert) (dashboard_alerts{alert="LEDGER_GAP"}) == 1
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: The ledger and the payments do not agree (SLO 4)
+          runbook: docs/runbooks/{{ $labels.alert }}.md
+      - alert: DashboardAlert
+        expr: |
+          max by (alert) (dashboard_alerts{alert!="LEDGER_GAP"}) == 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $labels.alert }} on the admin dashboard'
+          runbook: docs/runbooks/{{ $labels.alert }}.md
+      - alert: LedgerGapLasting
+        expr: |
+          max by (currency) (min_over_time(reconciliation_gap[30m])) > 0
+          or min by (currency) (max_over_time(reconciliation_gap[30m])) < 0
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: 'The ledger and the payments have not agreed once in 30 minutes, in {{ $labels.currency }} (SLO 4)'
+          runbook: docs/runbooks/LedgerGapLasting.md
+      # each instance apart: one that still reads must not hide another one, whose old values stay in the other rules
+      - alert: DashboardNotRead
+        expr: |
+          time() - dashboard_read_timestamp_seconds > 300
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'The alerts of the dashboard and the gap with the ledger are out of date on {{ $labels.instance }}'
+          runbook: docs/runbooks/DashboardNotRead.md
+      - alert: TargetDown
+        expr: |
+          up{job=~"payments-api|ledger-worker"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: '{{ $labels.job }} does not answer to Prometheus'
+          runbook: docs/runbooks/TargetDown.md
+      # Mangopay counts as failed what is not a 200 within 2 s, and stops the hook after 100 in a row: this is the time left to act.
+      # Our own limit refuses with a 429: the other 4xx are calls that Mangopay never makes
+      - alert: WebhookFailing
+        expr: |
+          1 - (sum(rate(http_request_duration_seconds_bucket{route="/hooks/mangopay",status_class="2xx",le="2"}[15m])) or vector(0))
+            / ((sum(rate(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx|aborted"}[15m])) or vector(0))
+              + sum(rate(rate_limited_total{limit="webhook"}[15m]))) > 0.5
+          and (sum(increase(http_request_duration_seconds_count{route="/hooks/mangopay",status_class=~"2xx|5xx|aborted"}[15m])) or vector(0))
+            + sum(increase(rate_limited_total{limit="webhook"}[15m])) >= 10
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: Most notifications of Mangopay are refused or answered too late
+          runbook: docs/runbooks/WebhookFailing.md
+      - alert: CallersRefused
+        expr: |
+          sum by (limit) (increase(rate_limited_total[15m])) >= 20
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Callers are refused by our own limit: {{ $labels.limit }}'
+          runbook: docs/runbooks/CallersRefused.md
+      - alert: WebhookDuplicatesHigh
+        expr: |
+          sum(rate(webhooks_deduplicated_total[15m]))
+            / sum(rate(http_request_duration_seconds_count{route="/hooks/mangopay",status_class="2xx"}[15m])) > 0.5
+          and sum(increase(webhooks_deduplicated_total[15m])) >= 10
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: Mangopay sends again notifications that were accepted
+          runbook: docs/runbooks/WebhookDuplicatesHigh.md
+      - alert: OutboxStuck
+        expr: |
+          max(outbox_oldest_age_seconds) > 60 or max(outbox_pending) > 100
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: Events wait in the outbox
+          runbook: docs/runbooks/OutboxStuck.md
+      - alert: DeadLetters
+        expr: |
+          sum by (reason) (increase(dlq_messages_total[15m])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: 'The ledger refused a message: {{ $labels.reason }}'
+          runbook: docs/runbooks/DeadLetters.md
+      - alert: ReplaysHigh
+        expr: |
+          sum(rate(idempotent_replays_total[15m]))
+            / sum(rate(http_request_duration_seconds_count{method="POST",route=~"/users|/accounts|/payins|/admin/payins/{id}/refunds",status_class="2xx"}[15m])) > 0.1
+          and sum(increase(idempotent_replays_total[15m])) >= 10
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: A client sends the same creations again and again
+          runbook: docs/runbooks/ReplaysHigh.md
