@@ -44,7 +44,11 @@ minutes for an hour, then every 8 hours for 3 days, and disables the hook after 
 - Even with the hook disabled, the result of a pay-in or of a refund of ours is read by the reconciliation ([ADR
   0013](0013-payin-reconciliation.md)), 20 minutes later for a pay-in, 5 for a refund. What only a notification tells would wait for a person: a refund
   made in Mangopay itself, and a pay-in that we do not know.
-- Each refusal writes `too many requests, refused` with `limit: webhook`: raise `RATE_LIMIT_WEBHOOK_PER_MINUTE` if they come from Mangopay.
+- Each refusal writes `too many requests, refused` with `limit: webhook` and adds 1 to `rate_limited_total` ([ADR 0018](0018-metrics-and-slo.md)).
+  Raise `RATE_LIMIT_WEBHOOK_PER_MINUTE` if they come from Mangopay. The address is never in our logs, so it is the announced resource that tells:
+  the line `incoming request` with the same `requestId` has it in `resource`. The id of a pay-in or a refund of ours: Mangopay, because a stranger
+  cannot guess it. An id that we do not know: somebody else. The commands are in [WebhookFailing](../runbooks/WebhookFailing.md). The access log of the
+  proxy, once there is one, has the addresses.
 
 **Decision: headers.** On every answer, errors, `404` and unreadable requests included:
 
