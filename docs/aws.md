@@ -9,7 +9,7 @@ Compter une heure la première fois, dont 40 minutes d'attente.
 | --- | --- |
 | Coût | environ **15 $ par mois**, pris sur les 100 $ de crédits. Aucune carte n'est débitée avec l'offre « Free plan » |
 | Fin | le compte **ferme** quand les crédits sont épuisés, ou le 22/06/2027 |
-| Horaires | allumé de 8 h à 20 h (Tunis), du lundi au vendredi. En dehors, le site s'ouvre et dit que le service est indisponible |
+| Horaires | allumé de 8 h à 20 h (Tunis), du lundi au vendredi. En dehors, le site s'ouvre et dit « Le service de paiement ne répond pas » |
 | À ne jamais faire | accepter AWS Organizations, Control Tower ou « Upgrade plan » : le compte passe au plan payant, sans retour |
 
 ## 1. Protéger le compte (5 min)
@@ -119,7 +119,7 @@ Rester entre 7 h et 16 h au moins : la sauvegarde de la base se fait à 13 h, sa
 
 | Ce qu'on voit | Quoi faire |
 | --- | --- |
-| « Service indisponible » | `status`. Hors horaires, c'est normal. Juste après 8 h, la base met environ 5 minutes |
+| « Le service de paiement ne répond pas » | `status`. Hors horaires, c'est normal. Juste après 8 h, la base met environ 5 minutes |
 | Le workflow est gris, « skipped » | la variable `AWS_ROLE_ARN` du dépôt n'existe pas (étape 3) |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | l'environnement GitHub ne s'appelle pas `aws`, ou les numéros du dépôt sont faux : relancer `create.sh` avec `GITHUB_IMMUTABLE` |
 | `ERROR the first start failed` | le premier démarrage de la machine n'a pas fini : lire `/var/log/cloud-init-output.log` comme ci-dessous |
