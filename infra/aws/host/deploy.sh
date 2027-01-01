@@ -52,7 +52,15 @@ done
 PGUSER=postgres PGPASSWORD=$(read_parameter db-master-password) ops \
   -e PAYMENTS_MIGRATOR_PASSWORD -e PAYMENTS_APP_PASSWORD -e LEDGER_MIGRATOR_PASSWORD -e LEDGER_APP_PASSWORD \
   "$OPS" node init-rds.mjs
-ops -e PAYMENTS_MIGRATOR_PASSWORD -e LEDGER_MIGRATOR_PASSWORD "$OPS" ./migrate.sh
+# The worker of before writes no double entry: once the ledger is migrated, each of its events would go to the DLQ (ADR 0017).
+# The events wait in Kafka. The API of before goes on: its migrations only add.
+docker compose stop ledger-worker
+if ! ops -e PAYMENTS_MIGRATOR_PASSWORD -e LEDGER_MIGRATOR_PASSWORD "$OPS" ./migrate.sh; then
+  # the ledger is the last one migrated, in one transaction: it has not changed. Nothing to start the first time
+  docker compose start ledger-worker || true
+  echo "ERROR the migrations have failed: the version of before goes on" >&2
+  exit 1
+fi
 
 docker compose up -d --remove-orphans --wait --wait-timeout 300 || { docker compose logs --tail 30 --no-color >&2; exit 1; }
 for ((i = 1; i <= 30; i++)); do

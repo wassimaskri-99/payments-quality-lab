@@ -8,7 +8,7 @@ const ACCOUNT = 'admin@example.com=scrypt:hash';
 
 /**
  * infra/aws/host/deploy.sh with false `aws` and `docker`: parameters are files of `store`, each call is a line of `calls`.
- * FAIL_PUT: Parameter Store refuses to write.
+ * FAIL_PUT: Parameter Store refuses to write. MIGRATION_STATUS: what the migrations end with.
  */
 function instance() {
   const folder = mkdtempSync(join(tmpdir(), 'deploy-'));
@@ -26,7 +26,13 @@ case "$2" in
   put-parameter) [ -z "\${FAIL_PUT:-}" ] && [ ! -e "${store}/$name" ] && cat >"${store}/$name" ;;
 esac`,
   );
-  command('docker', `case "$*" in *hash-password*) cat >/dev/null; echo scrypt:hash ;; esac`);
+  command(
+    'docker',
+    `case "$*" in
+  *hash-password*) cat >/dev/null; echo scrypt:hash ;;
+  *migrate.sh) exit "\${MIGRATION_STATUS:-0}" ;;
+esac`,
+  );
   for (const name of ['curl', 'timeout', 'sleep']) command(name, 'exit 0');
   writeFileSync(join(store, 'db-host'), 'db.example.com');
   writeFileSync(join(store, 'public-url'), 'https://demo.example.com');
@@ -69,7 +75,10 @@ test('first deployment: makes the secrets, and shows them nowhere', () => {
 
 test('the database is ready and migrated before the new version starts', () => {
   const { calls } = instance().deploy();
-  const order = ['init-rds.mjs', './migrate.sh', 'compose up', 'image prune'].map(step => calls.indexOf(step));
+  // the worker of before would send each event to the DLQ once the ledger is migrated (ADR 0017)
+  const order = ['init-rds.mjs', 'compose stop ledger-worker', './migrate.sh', 'compose up', 'image prune'].map(step =>
+    calls.indexOf(step),
+  );
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
@@ -86,4 +95,11 @@ test('a secret that cannot be stored stops everything before the database is tou
   const { status, calls } = instance().deploy({ FAIL_PUT: '1' });
   expect(status).not.toBe(0);
   expect(calls).not.toContain('docker');
+});
+
+test('a migration that fails gives the worker of before its work back, and starts nothing new', () => {
+  const { status, calls } = instance().deploy({ MIGRATION_STATUS: '1' });
+  expect(status).not.toBe(0);
+  expect(calls.indexOf('compose start ledger-worker')).toBeGreaterThan(calls.indexOf('./migrate.sh'));
+  expect(calls).not.toContain('compose up');
 });
