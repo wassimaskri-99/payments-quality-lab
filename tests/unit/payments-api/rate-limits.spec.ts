@@ -211,7 +211,9 @@ test.describe('The limit of the webhook (unit)', () => {
 });
 
 test.describe('Limits and contract', () => {
-  type Operation = { readonly responses: Readonly<Record<string, { readonly $ref?: string }>> };
+  interface Operation {
+    readonly responses: Readonly<Record<string, object>>;
+  }
   const { paths } = yaml.load(readFileSync('contracts/payments-api.yaml', 'utf8')) as {
     paths: Record<string, Record<string, Operation>>;
   };
