@@ -16,7 +16,8 @@ docker compose exec postgres psql -U postgres -d payments -c "SELECT id, event_t
 
 - Tous les événements attendent : Kafka. `docker compose --profile kafka up -d redpanda`, puis `docker compose exec redpanda rpk cluster health`.
 - Un seul, avec beaucoup d'`attempts` : Kafka le refuse pour lui-même. Suivre [flows.md](../flows.md#an-event-that-kafka-always-refuses).
-- Aucune ligne de log : `KAFKA_BROKERS` est vide, le relais ne tourne pas.
+- Aucune ligne de log : `KAFKA_BROKERS` est vide, le relais ne tourne pas. Un avertissement le dit au démarrage. Le renseigner
+  (`API_KAFKA_BROKERS` dans docker compose) et redémarrer l'API : rien n'est perdu.
 
 ## Vérifier
 

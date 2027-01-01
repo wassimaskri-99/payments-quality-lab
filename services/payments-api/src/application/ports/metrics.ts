@@ -42,7 +42,8 @@ export const KPI_CATALOGUE = {
     labels: {
       method: ['GET', 'POST', 'PUT', 'DELETE', 'OTHER'],
       route: HTTP_ROUTES,
-      status_class: ['2xx', '4xx', '5xx'],
+      // aborted: the caller left before the whole answer was sent
+      status_class: ['2xx', '4xx', '5xx', 'aborted'],
     },
   },
   provider_attempts_total: {
@@ -56,6 +57,7 @@ export const KPI_CATALOGUE = {
     type: 'counter',
     labels: { operation: ['create_payer', 'create_account', 'create_payin', 'create_refund'] },
   },
+  rate_limited_total: { type: 'counter', labels: { limit: ['creations', 'passwords', 'webhook'] } },
   webhooks_deduplicated_total: {
     type: 'counter',
     labels: {

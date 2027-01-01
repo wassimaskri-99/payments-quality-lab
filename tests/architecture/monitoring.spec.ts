@@ -109,6 +109,30 @@ test.describe('infra/monitoring/alerts.yml', () => {
     }
   });
 
+  const exprOf = (name: string) => alerts.find(({ alert }) => alert === name)?.expr ?? '';
+
+  test('what the caller did not wait for is a failure: notifications of Mangopay and payments', () => {
+    const slow = rules.filter(({ record }) => record?.startsWith('slo:payment_slow:'));
+    expect(slow.length).toBeGreaterThan(0);
+    for (const expr of [exprOf('WebhookFailing'), ...slow.map(rule => rule.expr)]) {
+      expect(expr).toMatch(/_count\{[^}]*status_class=~"[^"]*aborted/);
+    }
+  });
+
+  test('a caller above its limit: told for each limit, and a failure for the notifications of Mangopay', () => {
+    expect(exprOf('CallersRefused')).toContain('rate_limited_total');
+    expect(exprOf('WebhookFailing')).toContain('rate_limited_total{limit="webhook"}');
+  });
+
+  test('a gap that never comes back to 0 is told, in both directions: the dashboard is silent while payments follow each other', () => {
+    expect(exprOf('LedgerGapLasting')).toMatch(/min_over_time\(reconciliation_gap\[30m\]\)\) > 0/);
+    expect(exprOf('LedgerGapLasting')).toMatch(/max_over_time\(reconciliation_gap\[30m\]\)\) < 0/);
+  });
+
+  test('an instance that no longer reads is told, even when another one still does', () => {
+    expect(exprOf('DashboardNotRead')).not.toMatch(/\b(max|min|avg|sum)\b/);
+  });
+
   test('a recorded ratio is used by an alert', () => {
     const used = alerts.map(({ expr }) => expr).join('\n');
     expect(recorded.filter(name => !used.includes(name))).toEqual([]);

@@ -58,7 +58,7 @@ test.describe('KPI catalogue (unit)', () => {
     expect(coded()).toHaveLength(Object.keys(API_KPIS).length + Object.keys(LEDGER_KPIS).length);
   });
 
-  test('the catalogue has the 12 metrics asked for, and those of PQL-55', () => {
+  test('the catalogue has the 12 metrics asked for, and those added since', () => {
     expect(
       documentedMetrics()
         .map(m => m.name)
@@ -78,6 +78,7 @@ test.describe('KPI catalogue (unit)', () => {
       'payins_reconciled_total',
       'payins_total',
       'provider_attempts_total',
+      'rate_limited_total',
       'reconciliation_gap',
       'refunds_total',
       'webhooks_deduplicated_total',

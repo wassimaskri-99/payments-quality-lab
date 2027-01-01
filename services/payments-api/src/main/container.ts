@@ -21,6 +21,7 @@ import { ReceiveProviderNotification } from '../application/use-cases/receive-pr
 import { ReconcilePayins } from '../application/use-cases/reconcile-payins.js';
 import { RelayOutbox } from '../application/use-cases/relay-outbox.js';
 import { WatchDashboard } from '../application/use-cases/watch-dashboard.js';
+import { WatchOutbox } from '../application/use-cases/watch-outbox.js';
 import { OpenSession } from '../application/use-cases/open-session.js';
 import { ReadDashboard } from '../application/use-cases/read-dashboard.js';
 import { ReadSession } from '../application/use-cases/read-session.js';
@@ -173,13 +174,15 @@ function buildRefunds(
 const LEDGER_TIMEOUT_MS = 2000;
 
 /** Read by an admin, and for the metrics (docs/adr/0018-metrics-and-slo.md). */
-function buildDashboard({ ledgerUrl: url }: AppConfig, { figures }: Storage, { alerts, metrics }: Told) {
+function buildDashboard({ ledgerUrl: url }: AppConfig, { figures, pendingEvents }: Storage, { alerts, metrics }: Told) {
   const clock = systemClock;
   const { onLedgerProblem } = alerts;
   const ledger = url === undefined ? undefined : new HttpLedgerReader({ url, timeoutMs: LEDGER_TIMEOUT_MS });
   const readDashboard = new ReadDashboard({ figures, ledger, clock, onLedgerProblem });
   return {
     readDashboard,
+    /** undefined = an event never waits (memory). */
+    watchOutbox: pendingEvents && new WatchOutbox({ pendingEvents, metrics }),
     watchDashboard: new WatchDashboard({ dashboard: readDashboard, metrics, clock, newRequestId: randomUUID }),
   };
 }

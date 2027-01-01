@@ -8,6 +8,7 @@ import { callerAddress, registerRateLimits } from '@payments-api/interface/http/
 import { webhookRoutes } from '@payments-api/interface/http/routes/webhooks.routes';
 import { validateAgainst } from '@support/contract';
 import { appWithCapturedLogs } from './captured-logs';
+import { RecordingMetrics } from './fakes';
 
 const LOW = {
   RATE_LIMIT_CREATIONS_PER_MINUTE: '3',
@@ -172,7 +173,9 @@ test.describe('The limit of the webhook (unit)', () => {
     const app = Fastify();
     registerErrorPresenter(app);
     registerAccess(app, { execute: () => Promise.reject(new Error('the webhook ignores sessions')) });
+    const metrics = new RecordingMetrics();
     registerRateLimits(app, {
+      metrics,
       perMinute: { creations: 1, passwords: 1, webhook },
       clock: { now: () => new Date(now) },
     });
@@ -184,15 +187,17 @@ test.describe('The limit of the webhook (unit)', () => {
     };
     webhookRoutes(app, { receive: receive as unknown as Parameters<typeof webhookRoutes>[1]['receive'] });
     const notify = (remoteAddress: string) => app.inject({ url: HOOK, remoteAddress });
-    return { app, asked, notify, pass: (ms: number) => void (now += ms) };
+    return { app, metrics, asked, notify, pass: (ms: number) => void (now += ms) };
   }
 
   test('refused, a notification is not accepted: 429, Mangopay not asked; sent again 10 minutes later, it is published', async () => {
-    const { app, asked, notify, pass } = await aWebhook(2);
+    const { app, metrics, asked, notify, pass } = await aWebhook(2);
     const mangopay = '203.0.113.1';
     for (let i = 0; i < 2; i++) await notify(mangopay);
+    expect(metrics.recorded).toEqual([]);
     const refused = await notify(mangopay);
     expect([refused.statusCode, refused.headers['retry-after']]).toEqual([429, '30']);
+    expect(metrics.recorded).toEqual([{ name: 'rate_limited_total', value: 1, labels: { limit: 'webhook' } }]);
     expect(asked).toHaveLength(2);
     pass(600_000);
     const again = await notify(mangopay);

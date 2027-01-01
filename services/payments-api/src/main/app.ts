@@ -111,7 +111,7 @@ function registerForEveryRequest(
   registerErrorPresenter(app);
   registerUnknownRoute(app);
   registerAccess(app, c.readSession);
-  registerRateLimits(app, { perMinute: cfg.http.limitsPerMinute, clock: systemClock });
+  registerRateLimits(app, { perMinute: cfg.http.limitsPerMinute, clock: systemClock, metrics: c.metrics });
 }
 
 /** Before the API answers: a port already taken stops the start. */

@@ -12,19 +12,22 @@ then repairs every pay-in, 20 to 25 minutes late, and hides the cause.
 - **`prom-client` 15.1.3 behind the port `Metrics`**, in `infrastructure/` only. The names, labels and label values are one constant per service: the
   types, the adapter and the test of the catalogue all come from it. No default metric of Node: the catalogue is closed.
 - **Counted where it is stored.** `MeteredUnitOfWork` wraps the unit of work: pay-ins, refunds and duplicate notifications are counted once
-  the transaction is committed, whoever wrote them. No use case knows about it. Requests are measured by one hook of Fastify,
-  calls to Mangopay by `MangopayClient`, one for each attempt.
+  the transaction is committed, whoever wrote them. No use case knows about it. Requests are measured on their connection
+  (`request-metrics.ts`), because Fastify calls no hook when the caller leaves first (`status_class="aborted"`): Mangopay leaves after 2 s. Calls to Mangopay by `MangopayClient`, one for each attempt.
 - **`GET /metrics` on `METRICS_PORT`**, its own listener. Off by default. The API refuses to start when it is the public port or is taken. Why not a
   route of the API: the numbers tell the volume of payments, the failures of Mangopay and the moment when the service is weak. A
   route is one forgotten `access` or one proxy rule from the internet; a port that is not published is not. docker compose passes
   the variable and publishes nothing. Same for the worker: `:3100` is published by docker compose.
 - **One set of alert rules.** Every minute, `WatchDashboard` reads the dashboard like an admin, and puts its alerts in `dashboard_alerts` and the gap in
-  `reconciliation_gap`. Only with `METRICS_PORT`. Prometheus and the admin space cannot disagree. `dashboard_read_timestamp_seconds` tells when
+  `reconciliation_gap`. Only with `METRICS_PORT`. Prometheus and the admin space cannot disagree. One
+  rule is for Prometheus only, because it needs several readings: `LedgerGapLasting`, a gap that never comes back to 0 in 30 minutes. One reading
+  cannot tell a lost credit from an event on its way, and `LEDGER_GAP` stays silent about it while payments follow each other. `dashboard_read_timestamp_seconds` tells when
   this reading has stopped.
 - **`NOTIFICATIONS_MISSING`**: the last 3 pay-ins that succeeded, or the last 3 that failed, got their result without a notification, in 3 days at
   most. A pay-in that has ended and has no receipt of its result was settled by our own reading. Each result apart, because Mangopay has
   one hook for each event type. One notified pay-in of ours ends the alert. A notification for an id that is not ours changes nothing: anybody can send one.
-- **`WebhookFailing`** comes before it: we answer errors, or later than the 2 s that Mangopay accepts. That is the time left before the hook is cut.
+- **`WebhookFailing`** comes before it: we answer errors, or later than the 2 s that Mangopay accepts, or it has already left, or our own limit refuses it
+  ([ADR 0016](0016-rate-limits-and-headers.md)). `CallersRefused` tells the refusals of each limit. That is the time left before the hook is cut.
 - **SLO and burn rate**: [slo.md](../quality/slo.md), `infra/monitoring/alerts.yml`, one sheet per alert in [docs/runbooks](../runbooks/README.md).
 
 **Alternatives rejected.** *Age of the last notification while pay-ins wait*: the reconciliation leaves a pay-in waiting for 5 minutes at most, so

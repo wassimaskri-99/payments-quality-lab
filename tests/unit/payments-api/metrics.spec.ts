@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { expect, test } from '@playwright/test';
 import Fastify from 'fastify';
 import type { Figures } from '@payments-api/application/ports/dashboard-figures';
@@ -12,6 +12,7 @@ import { registerRequestMetrics } from '@payments-api/interface/http/request-met
 import { buildApp } from '@payments-api/main/app';
 import { loadConfig } from '@payments-api/main/config';
 import { aContext, anEvent, aPayin } from '@support/payment-events';
+import { freePort } from '@support/ports';
 import { aPayer } from '@support/suites/payer-repository.suite';
 import { aRefund } from '@support/suites/refund-repository.suite';
 import { anAdmin } from '@support/suites/session-storage.suite';
@@ -163,15 +164,72 @@ test('an answer that repeats the first one is counted, by what it created (unit)
   await app.close();
 });
 
-test.describe('GET /metrics (unit, real app and real HTTP)', () => {
-  /** A port that nobody uses now. */
-  async function freePort(): Promise<number> {
-    const server = createServer().listen(0, '127.0.0.1');
-    await new Promise(resolve => server.once('listening', resolve));
-    const { port } = server.address() as AddressInfo;
-    await new Promise(resolve => server.close(resolve));
-    return port;
+test.describe('A caller that leaves before the answer (unit, real sockets)', () => {
+  function signal<T>() {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>(done => (resolve = done));
+    return { promise, resolve };
   }
+
+  /** An API whose answer comes when the test says so; the caller opens its request, then cuts the connection. */
+  async function cutRequest() {
+    const metrics = new RecordingMetrics();
+    const app = Fastify();
+    registerRequestMetrics(app, metrics);
+    const reached = signal<true>();
+    const answer = signal<object>();
+    const cut = signal<true>();
+    app.get('/hooks/mangopay', (_req, reply) => {
+      reply.raw.once('close', () => cut.resolve(true));
+      reached.resolve(true);
+      return answer.promise;
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    const caller = connect(port, '127.0.0.1');
+    caller.write('GET /hooks/mangopay?RessourceId=payin_m_1 HTTP/1.1\r\nHost: api\r\n\r\n');
+    await reached.promise;
+    caller.destroy();
+    await cut.promise;
+    return { app, metrics, answer };
+  }
+  const aborted = [
+    {
+      name: 'http_request_duration_seconds',
+      value: expect.any(Number) as unknown,
+      labels: { method: 'GET', route: '/hooks/mangopay', status_class: 'aborted' },
+    },
+  ];
+
+  test('is measured when it leaves, even if nothing is ever answered', async () => {
+    const { app, metrics, answer } = await cutRequest();
+    expect(metrics.recorded).toEqual(aborted);
+    answer.resolve({});
+    await app.close();
+  });
+
+  test('is measured once, also when the answer is ready afterwards', async () => {
+    const { app, metrics, answer } = await cutRequest();
+    answer.resolve({ status: 'published' });
+    await app.close(); // waits for the handler
+    expect(metrics.recorded).toEqual(aborted);
+  });
+
+  test('an answer that was sent is measured once, when the connection closes too', async () => {
+    const metrics = new RecordingMetrics();
+    const app = Fastify();
+    registerRequestMetrics(app, metrics);
+    app.get('/health', () => Promise.resolve({}));
+    const url = await app.listen({ port: 0, host: '127.0.0.1' });
+    await (await fetch(`${url}/health`)).text();
+    await app.close();
+    expect(metrics.recorded.map(({ labels }) => labels)).toEqual([
+      { method: 'GET', route: '/health', status_class: '2xx' },
+    ]);
+  });
+});
+
+test.describe('GET /metrics (unit, real app and real HTTP)', () => {
   const appOn = (port: number | undefined) =>
     buildApp(loadConfig({ LOG: 'off', TEST_HOOKS: '1', ...(port ? { METRICS_PORT: String(port) } : {}) }));
 

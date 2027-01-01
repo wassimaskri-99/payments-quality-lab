@@ -16,7 +16,8 @@ L'étiquette `operation` dit quelle création.
 ## Réparer
 
 - Nos réponses sont lentes : le client abandonne et recommence. Voir [PaymentLatencyBudgetBurn](PaymentLatencyBudgetBurn.md).
-- Nos réponses sont rapides : le client boucle. Prévenir celui qui l'exploite ; une limite par adresse IP se pose au proxy.
+- Nos réponses sont rapides : le client boucle. L'API le limite elle-même, rejeux compris : 30 créations par minute et par personne
+  (`RATE_LIMIT_CREATIONS_PER_MINUTE`), puis `429` ([CallersRefused](CallersRefused.md)). Prévenir celui qui l'exploite.
 
 ## Vérifier
 

@@ -14,6 +14,8 @@ docker compose exec postgres psql -U postgres -d ledger -c "SELECT payin_id, ref
 
 Écart positif : il manque un crédit. Écart négatif : il manque un débit, ou l'API a perdu des paiements (restauration, redémarrage en `memory`).
 
+`LEDGER_GAP` éteint ne prouve pas que tout est juste quand des paiements se suivent : voir [LedgerGapLasting](LedgerGapLasting.md).
+
 ## Réparer
 
 Suivre le chemin, dans cet ordre :
