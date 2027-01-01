@@ -19,7 +19,9 @@ then repairs every pay-in, 20 to 25 minutes late, and hides the cause.
   route is one forgotten `access` or one proxy rule from the internet; a port that is not published is not. docker compose passes
   the variable and publishes nothing. Same for the worker: `:3100` is published by docker compose.
 - **One set of alert rules.** Every minute, `WatchDashboard` reads the dashboard like an admin, and puts its alerts in `dashboard_alerts` and the gap in
-  `reconciliation_gap`. Only with `METRICS_PORT`. Prometheus and the admin space cannot disagree. `dashboard_read_timestamp_seconds` tells when
+  `reconciliation_gap`. Only with `METRICS_PORT`. Prometheus and the admin space cannot disagree. One
+  rule is for Prometheus only, because it needs several readings: `LedgerGapLasting`, a gap that never comes back to 0 in 30 minutes. One reading
+  cannot tell a lost credit from an event on its way, and `LEDGER_GAP` stays silent about it while payments follow each other. `dashboard_read_timestamp_seconds` tells when
   this reading has stopped.
 - **`NOTIFICATIONS_MISSING`**: the last 3 pay-ins that succeeded, or the last 3 that failed, got their result without a notification, in 3 days at
   most. A pay-in that has ended and has no receipt of its result was settled by our own reading. Each result apart, because Mangopay has

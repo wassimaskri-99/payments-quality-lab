@@ -11,6 +11,7 @@ worker et PostgreSQL. Les requêtes SQL ne font que lire. Les dates des logs et 
 | [PaymentLatencyBudgetBurn](PaymentLatencyBudgetBurn.md) | page ou ticket |
 | [LedgerDelayBudgetBurn](LedgerDelayBudgetBurn.md) | page ou ticket |
 | [LEDGER_GAP](LEDGER_GAP.md) | page |
+| [LedgerGapLasting](LedgerGapLasting.md) | page |
 | [TargetDown](TargetDown.md) | page |
 | [WebhookFailing](WebhookFailing.md) | page |
 | [NOTIFICATIONS_MISSING](NOTIFICATIONS_MISSING.md) | ticket |

@@ -41,7 +41,9 @@ test.describe('Alerts of the dashboard (unit): each one at its limit', () => {
     ['a cent too many, nothing recent', { comparisons: [quietGap(-1)] }, ['LEDGER_GAP']],
     ['opposite gaps of two currencies', { comparisons: [quietGap(-1), quietGap(1)] }, ['LEDGER_GAP']],
     ['all that was just received is not recorded yet', { comparisons: [busyGap(2500)] }, []],
-    ['a cent more is missing, whatever the traffic', { comparisons: [busyGap(2501)] }, ['LEDGER_GAP']],
+    ['a cent more is missing than what was just received', { comparisons: [busyGap(2501)] }, ['LEDGER_GAP']],
+    // the limit of this rule: LedgerGapLasting (infra/monitoring/alerts.yml) tells it after 40 minutes
+    ['a credit lost for ever, hidden by what was just received', { comparisons: [busyGap(1)] }, []],
     ['all that was just given back is not recorded yet', { comparisons: [busyGap(-1000)] }, []],
     ['a cent more than that too many', { comparisons: [busyGap(-1001)] }, ['LEDGER_GAP']],
     ['traffic in another currency', { comparisons: [busyGap(0), quietGap(1)] }, ['LEDGER_GAP']],
@@ -200,7 +202,7 @@ test.describe('ReadDashboard use case (unit)', () => {
     expect(problems).toEqual([]);
   });
 
-  test('steady traffic: silent while the gap can be what was just settled, told as soon as it cannot', async () => {
+  test('steady traffic: silent while the gap is not larger than what was just settled, even if a credit is lost', async () => {
     const recent = { received: 2500, given: 0 };
     const gapOf = (credits: number, currency: 'EUR' | 'GBP' = 'EUR') =>
       setUp({ settled: [{ currency: 'EUR', value: 10_000, recent }] }, () =>

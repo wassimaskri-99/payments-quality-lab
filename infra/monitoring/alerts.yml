@@ -127,7 +127,8 @@ groups:
           runbook: docs/runbooks/LedgerDelayBudgetBurn.md
   - name: causes
     rules:
-      # SLO 4: no budget. LEDGER_GAP already leaves 5 minutes to the events on their way
+      # SLO 4: no budget. LEDGER_GAP leaves to the events on their way the amount settled in the last 5 minutes: with payments that
+      # follow each other, a smaller loss stays below it for ever. LedgerGapLasting sees it, because the gap then never comes back to 0
       - alert: DashboardAlert
         expr: |
           max by (alert) (dashboard_alerts{alert="LEDGER_GAP"}) == 1
@@ -144,6 +145,15 @@ groups:
         annotations:
           summary: '{{ $labels.alert }} on the admin dashboard'
           runbook: docs/runbooks/{{ $labels.alert }}.md
+      - alert: LedgerGapLasting
+        expr: |
+          max by (currency) (min_over_time(reconciliation_gap[30m])) > 0
+          or min by (currency) (max_over_time(reconciliation_gap[30m])) < 0
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: 'The ledger and the payments have not agreed once in 30 minutes, in {{ $labels.currency }} (SLO 4)'
+          runbook: docs/runbooks/LedgerGapLasting.md
       - alert: DashboardNotRead
         expr: |
           time() - max(dashboard_read_timestamp_seconds) > 300

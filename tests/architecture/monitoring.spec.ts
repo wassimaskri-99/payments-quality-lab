@@ -124,6 +124,11 @@ test.describe('infra/monitoring/alerts.yml', () => {
     expect(exprOf('WebhookFailing')).toContain('rate_limited_total{limit="webhook"}');
   });
 
+  test('a gap that never comes back to 0 is told, in both directions: the dashboard is silent while payments follow each other', () => {
+    expect(exprOf('LedgerGapLasting')).toMatch(/min_over_time\(reconciliation_gap\[30m\]\)\) > 0/);
+    expect(exprOf('LedgerGapLasting')).toMatch(/max_over_time\(reconciliation_gap\[30m\]\)\) < 0/);
+  });
+
   test('a recorded ratio is used by an alert', () => {
     const used = alerts.map(({ expr }) => expr).join('\n');
     expect(recorded.filter(name => !used.includes(name))).toEqual([]);

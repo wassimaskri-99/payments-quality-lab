@@ -70,7 +70,8 @@ function failsTooOften({ succeeded, failed }: Situation): boolean {
 const isWaiting = ({ count, abandoned }: Waiting): boolean => count > 0 || abandoned > 0;
 
 /**
- * Events on their way explain a gap up to what was just received, or down to what was just given back. Beyond, something settled
- * for longer is missing, however many payments follow each other.
+ * Events on their way can explain a gap up to what was just received, or down to what was just given back. Beyond, something
+ * settled for longer is missing for sure. Below, nobody knows: with payments that follow each other, a smaller loss is not told here.
+ * One reading cannot tell it, several can: LedgerGapLasting (infra/monitoring/alerts.yml).
  */
 const isLasting = ({ gap, recent }: Comparison): boolean => gap > recent.received || gap < -recent.given;

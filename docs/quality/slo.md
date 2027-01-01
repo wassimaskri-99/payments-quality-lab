@@ -8,7 +8,7 @@ Quatre promesses, sur 30 jours glissants. Mesurées avec les métriques du [cata
 | 1. Disponibilité | part des requêtes des clients sans `5xx` : `http_request_duration_seconds_count` | 99,5 % | 0,5 % : 5 requêtes sur 1 000, ou 3 h 36 de panne totale |
 | 2. Latence du paiement | part des `POST /payins` réussis en moins de 2,5 s, parmi les réussis et les abandonnés : `http_request_duration_seconds_bucket` | 95 % | 5 % |
 | 3. Délai jusqu'au ledger | part des écritures enregistrées moins de 60 s après que l'API connaît le résultat : `ledger_delay_seconds_bucket` | 99 % | 1 % |
-| 4. Argent juste | le ledger et les paiements sont d'accord au centime : `dashboard_alerts{alert="LEDGER_GAP"}`, détail dans `reconciliation_gap` | toujours | **aucun** |
+| 4. Argent juste | le ledger et les paiements sont d'accord au centime : `dashboard_alerts{alert="LEDGER_GAP"}` et `reconciliation_gap` | toujours | **aucun** |
 
 ## Ce qui n'est pas compté, et pourquoi
 
@@ -21,7 +21,10 @@ Quatre promesses, sur 30 jours glissants. Mesurées avec les métriques du [cata
 - **SLO 3** : commence quand l'API connaît le résultat, par une notification ou par sa propre lecture. Le temps que Mangopay met à
   notifier n'y est pas : [NOTIFICATIONS_MISSING](../runbooks/NOTIFICATIONS_MISSING.md) le surveille. Un worker arrêté n'enregistre rien,
   donc ne mesure rien : c'est le SLO 4 qui le voit.
-- **SLO 4** : `LEDGER_GAP` laisse 5 minutes aux événements en route, puis l'alerte attend 10 minutes. Un centime perdu n'a pas de budget.
+- **SLO 4** : un centime perdu n'a pas de budget. Deux règles, car une seule ne suffit pas :
+  - `LEDGER_GAP` : l'écart dépasse ce qui a été réglé dans les 5 dernières minutes. Rapide, mais muette sur une perte plus petite que ce
+    montant tant que des paiements se suivent ;
+  - [LedgerGapLasting](../runbooks/LedgerGapLasting.md) : l'écart n'est pas repassé par 0 en 30 minutes. Elle voit cette perte, en 40 minutes.
 
 ## Quand on alerte
 
@@ -41,6 +44,9 @@ l'heure ; en dessous, seul le ticket reste. Une panne totale sans trafic se voit
 
 ## Limites connues
 
+- SLO 4 : deux erreurs qui se compensent (un crédit et un débit perdus, du même montant et de la même devise) ne se voient pas dans une
+  somme. Au-delà d'environ un résultat par seconde en continu, l'écart ne repasse plus par 0 et LedgerGapLasting se lève sans perte : il
+  faudra alors comparer les paiements un par un, ou jusqu'à une date donnée.
 - Ces objectifs viennent des seuils du catalogue et du mode mock, pas d'un trafic réel. À revoir après un mois de vraies mesures.
 - Les compteurs repartent de 0 à chaque redémarrage. Prometheus le sait ; une lecture à la main, non.
 - La toute première requête d'une route avec un nouveau statut ne compte pas dans un taux : sa série n'existait pas avant elle.
