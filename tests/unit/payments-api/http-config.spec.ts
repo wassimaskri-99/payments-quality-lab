@@ -65,7 +65,7 @@ test.describe('config/env, limits (unit)', () => {
     );
   const limitsOf = (name: string) => {
     const env = settings(`config/env/${name}.env`);
-    return loadConfig({ ...env, PROVIDER_MODE: 'mock' }).http.limitsPerMinute;
+    return loadConfig({ ...env, PROVIDER_MODE: 'mock', DB_PASSWORD: 'x' }).http.limitsPerMinute;
   };
 
   test('prod keeps the limits by default; test and preprod let their suites pass', () => {
