@@ -38,7 +38,9 @@ flowchart LR
   stack, in `us-east-1`: CloudFormation has none in Stockholm.
 - **CloudFront** gives HTTPS and an address without a domain. Two functions: one takes `/api` away, one gives `index.html` to the addresses of
   Angular. No "custom error response": it would also replace the 403 and 404 of the API. API: no cache, every header, cookie and query
-  sent. Security headers on every answer; no inline script is allowed, so Angular no longer inlines its critical CSS.
+  sent. Security headers on every answer. Each content policy is written once: the one of the pages in `index.html`
+  ([ADR 0016](0016-rate-limits-and-headers.md)), those of the API and of the payment page by themselves. CloudFront only adds
+  `frame-ancestors 'none'` to the pages, which a `<meta>` cannot say, and never replaces what the origin sends.
 - **One port.** AWS answers 409 to a second VPC origin for the same instance (seen in
   [these tests against AWS](https://github.com/ministackorg/ministack/pull/2324); its documentation does not say it). The payment page and the API
   are therefore behind `infra/aws/gateway.mjs`: 40 lines of Node, rather than one more image to approve and follow.
@@ -63,6 +65,12 @@ flowchart LR
 - **Deployment**: workflow `aws.yml`, by hand. GitHub proves who it is (OIDC). The role is for the environment `aws` of this repository, and can
   run one document on one instance, with a commit as its only parameter. The role accepts both identities of the repository: those created since
   2026-07-15 have [numbers in it](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/).
+- **Order of a deployment**: images and pages built, then the front-end, because a page older than the API has no words for a new alert
+  ([ADR 0018](0018-metrics-and-slo.md)); then, on the instance, the worker stopped, the migrations, the new services, because a worker of before
+  sends each event to the DLQ once the ledger is in double entry ([ADR 0017](0017-double-entry-ledger.md)). Its events wait in Kafka. If the migrations
+  fail, it starts again and the API of before has never stopped; the new pages stay, since the contract only grows.
+- **Limits of production** (30 creations, 20 passwords, 600 notifications a minute): the address is public. No `METRICS_PORT`: no Prometheus reads it, and
+  it would make the dashboard read every pay-in each minute.
 - **Hours**: 8:00 to 20:00, Monday to Friday; the stop is every day. A stopped RDS starts again by itself
   [after 7 days](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_StopInstance.html): it is stopped the same evening.
 
@@ -123,6 +131,6 @@ instance (30 MB for each service) and nobody is warned of an outage, only of the
 load would cost [0.075 dollar for each vCPU-hour](https://aws.amazon.com/rds/postgresql/pricing).
 
 **Consequences.** A second way to start the services to keep true: `infra/aws/compose.yml`, compared with `docker-compose.yml` by
-`tests/unit/aws`. The limits for each address (PQL-53) need `TRUSTED_PROXIES`, already set to the network of the containers: the address of the caller
-is the last one of `X-Forwarded-For`, [added by CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html).
+`tests/unit/aws`. The limits for each address ([ADR 0016](0016-rate-limits-and-headers.md)) need `TRUSTED_PROXIES`, set to the network of the containers: the address of
+the caller is the last one of `X-Forwarded-For`, which the gateway leaves as it is (`tests/unit/aws/caller-address.spec.ts`), [added by CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html).
 Anybody can sign up on the demonstration: no real personal data must be typed there.

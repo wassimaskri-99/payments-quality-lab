@@ -71,7 +71,7 @@ Aucune clé : GitHub prouve son identité à AWS à chaque exécution.
 ## 4. Déployer (15 min)
 
 **Actions > aws > Run workflow** : choisir la branche, l'action `deploy`, puis **Run**. Le workflow allume l'environnement s'il dort,
-construit les images, migre la base, démarre les services, publie les pages, puis teste l'adresse publique : les smoke tests, et un vrai
+construit les images, publie les pages, arrête le worker, migre la base, démarre les services, puis teste l'adresse publique : les smoke tests, et un vrai
 parcours (inscription, page de paiement, retour, notification).
 
 Tout est vert : ouvrir l'adresse. Le premier déploiement crée les mots de passe.
@@ -123,6 +123,8 @@ Rester entre 7 h et 16 h au moins : la sauvegarde de la base se fait à 13 h, sa
 | Le workflow est gris, « skipped » | la variable `AWS_ROLE_ARN` du dépôt n'existe pas (étape 3) |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | l'environnement GitHub ne s'appelle pas `aws`, ou les numéros du dépôt sont faux : relancer `create.sh` avec `GITHUB_IMMUTABLE` |
 | `ERROR the first start failed` | le premier démarrage de la machine n'a pas fini : lire `/var/log/cloud-init-output.log` comme ci-dessous |
+| « Trop de tentatives » (429) | 20 connexions ou inscriptions par minute et par adresse : attendre une minute. Un bureau entier partage la même adresse |
+| `ERROR the migrations have failed` | la version d'avant continue de tourner, seules les pages sont nouvelles : corriger la migration, redéployer |
 | Une erreur de l'application | console > **EC2** > cocher `pql-demo` > **Connect > Session Manager**, puis `sudo docker ps` et `sudo docker logs pql-payments-api-1` |
 
 Revenir en arrière : relancer `deploy` sur une branche où le code précédent est rétabli (`git revert`). Les migrations ne se défont pas
