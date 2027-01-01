@@ -102,6 +102,7 @@ jobs:
         env:
           MANGOPAY_CLIENT_ID: ${{ secrets.MANGOPAY_CLIENT_ID }}
           MANGOPAY_API_KEY: ${{ secrets.MANGOPAY_API_KEY }}
+          ADMIN_ACCOUNTS: ${{ secrets.ADMIN_ACCOUNTS }} # not set = no admin
         run: |
           docker compose --env-file config/env/$ENV_NAME.env --profile kafka up -d --build
           npx wait-on -t 120000 http://127.0.0.1:3000/health http://127.0.0.1:3100/health

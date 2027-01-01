@@ -43,12 +43,25 @@ et crée le dossier `backups/` avant.
 Les écritures faites après la sauvegarde sont perdues. Un payeur créé entre-temps existe encore chez Mangopay ;
 l'API ne le connaît plus.
 
+### Cas de la base `ledger`
+
+Même procédure avec `ledger` (arrêter `ledger-worker` à l'étape 1). Les événements reçus après la sauvegarde manquent
+dans la base, mais Kafka considère qu'ils sont lus. Avant de redémarrer le worker, faire relire le topic depuis le début :
+
+```bash
+docker compose --profile kafka exec redpanda rpk group seek ledger-worker --to start
+```
+
+Les événements déjà enregistrés sont ignorés (clé primaire `event_id`). Ceux que Kafka n'a plus (rétention du topic)
+sont perdus. Après une restauration de `payments`, les événements encore en attente dans la sauvegarde sont publiés une
+seconde fois : le worker les ignore aussi.
+
 ## Migration en échec
 
-`npm run db:migrate` sauvegarde d'abord, puis applique toutes les migrations en attente dans une transaction.
+`npm run db:migrate` sauvegarde d'abord, puis applique toutes les migrations en attente dans une transaction, pour `payments` puis pour `ledger`.
 
 1. La migration échoue : rien n'est appliqué, corriger le fichier SQL et relancer.
-2. La migration passe mais elle est mauvaise : `npm run db:migrate:down` annule la dernière.
+2. La migration passe mais elle est mauvaise : `npm run db:migrate:down` annule la dernière de `payments` (`db:migrate:down:ledger` pour `ledger`).
 3. Le `down` ne suffit pas (données perdues) : restaurer le fichier `-premigrate` affiché, avec `--force`.
 
 ## Preuve
